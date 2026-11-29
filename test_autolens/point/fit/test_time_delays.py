@@ -54,7 +54,9 @@ def test__fit_time_delays__model_time_delays_correct_with_real_isothermal_tracer
     )
 
     assert fit.model_time_delays.in_list[1] == pytest.approx(-573.994580905, 1.0e-4)
-    assert fit.log_likelihood == pytest.approx(-22600.81488747, 1.0e-4)
+    # The position (0.0, 0.0) sits exactly on the IsothermalSph centre, where the deflection is 0 by convention
+    # (PyAutoGalaxy#771); it was the arbitrary arctan2(0, 0) value (0, 2 * einstein_radius) before.
+    assert fit.log_likelihood == pytest.approx(-18307.316595965, 1.0e-4)
 
 
 def test__fit_time_delays_solved__solved_reference_time_equals_brute_force_scan():
