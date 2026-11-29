@@ -436,7 +436,14 @@ def test__positions_likelihood_from__mass_centre_radial_distance_min(
                     centre=(0.1, 0.0), einstein_radius=1.0, ell_comps=(0.0, 0.0)
                 ),
             ),
-            al.Galaxy(redshift=1.0, bulge=al.lp.SersicSph(centre=(0.0, 0.0))),
+            # The source sits 0.01" off the lens's mirror axis (x = 0) on purpose. With the
+            # source exactly on that axis the true images fall on the point solver's triangle
+            # edges, so float round-off decided how many images it found: the pinned positions
+            # moved after PyAutoArray#519 and PyAutoGalaxy#631 (PyAutoLens#721), and a 5e-13
+            # change in Isothermal deflections (PyAutoGalaxy#769) made it find one image and
+            # fall back to the (1.0, 1.0) placeholder. Off the axis the result does not depend
+            # on round-off.
+            al.Galaxy(redshift=1.0, bulge=al.lp.SersicSph(centre=(0.0, 0.01))),
         ]
     )
 
@@ -450,18 +457,11 @@ def test__positions_likelihood_from__mass_centre_radial_distance_min(
 
     assert isinstance(positions_likelihood, al.PositionsLH)
     assert len(positions_likelihood.positions) == 2
-    # Knife-edge pin: the fixture is exactly mirror-symmetric (lens centre and source on
-    # x = 0), so the point solver's branch is decided by sub-ULP tie-breaking; PyAutoArray#519's
-    # exact identity transform at angle 0 selected the other branch (positions_threshold
-    # 0.0019501455 -> 0.0019534291, positions[1].x sign flip, magnitude bit-identical). Values
-    # are the exact-transform branch; a 1e-15 centre nudge flips them. The positions moved
-    # again (branch and order) when the Isothermal q <= 0.99999 clamp was removed
-    # (PyAutoGalaxy#631), as the fixture is now exactly circular. See PyAutoLens#721.
     assert positions_likelihood.positions[0] == pytest.approx(
-        (9.99023438e-01, 5.63818622e-04), 1.0e-4
+        (-9.95117188e-01, 1.08816994e-01), 1.0e-4
     )
     assert positions_likelihood.positions[1] == pytest.approx(
-        (-1.00000000e00, 1.12763724e-03), 1.0e-4
+        (9.95117188e-01, -8.85195237e-02), 1.0e-4
     )
 
 
