@@ -177,7 +177,9 @@ def test__figure_of_merit__linear_basis_with_regularization__inversion__expected
     fit = al.FitImaging(dataset=masked_imaging_7x7, tracer=tracer)
 
     assert fit.perform_inversion is True
-    assert fit.figure_of_merit == pytest.approx(-41.8721611469, 1.0e-4)
+    # The 7x7 mask's central pixel sits exactly on the IsothermalSph centre, where the deflection is 0 by convention
+    # (PyAutoGalaxy#771); it was the arbitrary arctan2(0, 0) value (0, 2 * einstein_radius) before.
+    assert fit.figure_of_merit == pytest.approx(-40.0169682672, 1.0e-4)
 
 
 def test__figure_of_merit__linear_profiles_with_pixelization__inversion__expected_log_evidence(
@@ -754,11 +756,13 @@ def test__galaxy_model_image_dict__linear_light_profiles__model_images_sum_to_mo
     tracer = al.Tracer(galaxies=[g0_linear, g1_linear, g2])
     fit = al.FitImaging(dataset=masked_imaging_7x7, tracer=tracer)
 
+    # The 7x7 mask's central pixel sits exactly on the IsothermalSph centre, where the deflection is 0 by convention
+    # (PyAutoGalaxy#771); it was the arbitrary arctan2(0, 0) value (0, 2 * einstein_radius) before.
     assert fit.galaxy_model_image_dict[g0_linear][4] == pytest.approx(
-        -4.99645959e-01, 1.0e-2
+        -1.49948268e00, 1.0e-2
     )
     assert fit.galaxy_model_image_dict[g1_linear][4] == pytest.approx(
-        1.9986499980, 1.0e-2
+        2.9986612047, 1.0e-2
     )
     assert (fit.galaxy_model_image_dict[g2] == np.zeros(9)).all()
     assert fit.model_data == pytest.approx(
