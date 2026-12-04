@@ -135,6 +135,7 @@ from .point.fit.positions.source.separations import FitPositionsSourceSolved
 from .point.max_separation import SourceMaxSeparation
 from .point.model.analysis import AnalysisPoint
 from .point.solver import PointSolver
+from .point.solver.certified import CertifiedPointSolver
 from .point.solver.shape_solver import ShapeSolver
 from .weak.dataset import WeakDataset
 from .weak.fit import FitWeak

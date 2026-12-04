@@ -1,0 +1,255 @@
+{
+ "set": "galaxy",
+ "model": "galaxy (one model, 60 sources)",
+ "provenance": {
+  "project": "Science/development/point_solver_robust (PyAutoLens#909)",
+  "problems": "run_phase7.set_problems",
+  "oracle": "results/truth/galaxy.json (project oracle, truth.py / _oracle.solve)",
+  "frozen_run": "results/phase7/val_galaxy__K128_s0.01_ck_sr4_mf0.1_p5_pc_kc_fc_co_slR7_rp4-4-6-20.json (rows[label]: flag = refused or overflow or n_unresolved > 0)",
+  "fallback_run": null,
+  "model_check": "rebuilt tracer's traced grids (every plane) equal the problem tracer's to < 1e-12 at 2,000 points"
+ },
+ "field": {
+  "y_min": -3.5,
+  "y_max": 3.5,
+  "x_min": -3.5,
+  "x_max": 3.5
+ },
+ "scale": 0.4,
+ "cosmology": {
+  "class": "Planck15",
+  "kwargs": {}
+ },
+ "galaxies": [
+  {
+   "redshift": 0.5,
+   "mass": [
+    {
+     "class": "Isothermal",
+     "kwargs": {
+      "centre": [
+       0.0,
+       0.0
+      ],
+      "ell_comps": [
+       0.1,
+       0.05
+      ],
+      "einstein_radius": 1.6
+     }
+    },
+    {
+     "class": "ExternalShear",
+     "kwargs": {
+      "gamma_1": 0.05,
+      "gamma_2": -0.03
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 1.0,
+   "mass": []
+  }
+ ],
+ "sources": [
+  {
+   "label": "galaxy/src000",
+   "beta": [
+    -0.08294951389620013,
+    0.2578460874399291
+   ],
+   "redshift": 1.0,
+   "oracle_images": [
+    {
+     "position": [
+      -0.9405836787529959,
+      1.7489289532958283
+     ],
+     "magnification": 3.500552320353634
+    },
+    {
+     "position": [
+      -0.31474833378776435,
+      -1.3101286114797275
+     ],
+     "magnification": -4.019126317567126
+    }
+   ],
+   "frozen_flag": false,
+   "frozen_n_images": 2
+  },
+  {
+   "label": "galaxy/src001",
+   "beta": [
+    -0.21746997561174664,
+    0.6504698962814179
+   ],
+   "redshift": 1.0,
+   "oracle_images": [
+    {
+     "position": [
+      0.12159542965701162,
+      -0.9464177604703075
+     ],
+     "magnification": -1.6846292439457604
+    },
+    {
+     "position": [
+      -0.9864490501223133,
+      2.215490481658321
+     ],
+     "magnification": 2.447951559569502
+    }
+   ],
+   "frozen_flag": false,
+   "frozen_n_images": 2
+  },
+  {
+   "label": "galaxy/src002",
+   "beta": [
+    0.09795808584193404,
+    -0.18735679693084603
+   ],
+   "redshift": 1.0,
+   "oracle_images": [
+    {
+     "position": [
+      1.05796844237719,
+      -1.6078510103472357
+     ],
+     "magnification": 3.711639762276227
+    },
+    {
+     "position": [
+      0.35957689085637967,
+      1.3739370721709896
+     ],
+     "magnification": -5.231307817996719
+    }
+   ],
+   "frozen_flag": false,
+   "frozen_n_images": 2
+  },
+  {
+   "label": "galaxy/src008",
+   "beta": [
+    0.07926615893291265,
+    -0.11371279689791164
+   ],
+   "redshift": 1.0,
+   "oracle_images": [
+    {
+     "position": [
+      -1.0735767456403793,
+      1.1163875953638633
+     ],
+     "magnification": 10.17819571911245
+    },
+    {
+     "position": [
+      0.5953931192768671,
+      1.3462827690203556
+     ],
+     "magnification": -5.216084843252191
+    },
+    {
+     "position": [
+      1.103618933594147,
+      -1.479780132877461
+     ],
+     "magnification": 4.14622815198376
+    },
+    {
+     "position": [
+      -1.4187763484691513,
+      -0.30282245149454323
+     ],
+     "magnification": -6.992372145482389
+    }
+   ],
+   "frozen_flag": false,
+   "frozen_n_images": 4
+  },
+  {
+   "label": "galaxy/src014",
+   "beta": [
+    -0.02850498111560918,
+    0.1490488155239487
+   ],
+   "redshift": 1.0,
+   "oracle_images": [
+    {
+     "position": [
+      -0.6740069779101499,
+      -1.2392174978610726
+     ],
+     "magnification": -3.8338192625313727
+    },
+    {
+     "position": [
+      1.449820459645109,
+      -0.4878780792143186
+     ],
+     "magnification": 25.996413804760348
+    },
+    {
+     "position": [
+      1.508636555125695,
+      -0.028274303379527275
+     ],
+     "magnification": -24.27484980714535
+    },
+    {
+     "position": [
+      -0.9033459688191268,
+      1.6221991304568273
+     ],
+     "magnification": 4.209715686751721
+    }
+   ],
+   "frozen_flag": false,
+   "frozen_n_images": 4
+  },
+  {
+   "label": "galaxy/src024",
+   "beta": [
+    -0.13190027020284192,
+    0.06169011238937733
+   ],
+   "redshift": 1.0,
+   "oracle_images": [
+    {
+     "position": [
+      -0.44939773116480103,
+      -1.4844679399407827
+     ],
+     "magnification": -9.864508390310743
+    },
+    {
+     "position": [
+      0.4987437784764306,
+      -1.5080428510884474
+     ],
+     "magnification": 12.075267967394485
+    },
+    {
+     "position": [
+      -1.3157125637402485,
+      1.2681655529084659
+     ],
+     "magnification": 4.262594501358139
+    },
+    {
+     "position": [
+      1.304152605082641,
+      0.47895665715471963
+     ],
+     "magnification": -4.322836178873904
+    }
+   ],
+   "frozen_flag": false,
+   "frozen_n_images": 4
+  }
+ ]
+}

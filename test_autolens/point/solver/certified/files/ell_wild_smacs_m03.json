@@ -1,0 +1,1203 @@
+{
+ "set": "ell_wild_smacs",
+ "model": "ell_wild_smacs/m03",
+ "provenance": {
+  "project": "Science/development/point_solver_robust (PyAutoLens#909)",
+  "problems": "run_phase7.set_problems",
+  "oracle": "results/truth/ell_wild_smacs.json (project oracle, truth.py / _oracle.solve)",
+  "frozen_run": "results/phase7/val_ell_wild_smacs__K128_s0.01_ck_sr4_mf0.1_p5_pc_kc_fc_co_slR7_rp4-4-6-20.json (rows[label]: flag = refused or overflow or n_unresolved > 0)",
+  "fallback_run": "results/phase7/val_ell_wild_smacs__K128_s0.01_ck_sr4_mf0.1_p5_pc_kc_fc_co_slR7_rp4-4-6-20.json summary.fallback {\"flagged\": 3, \"still_flagged\": 0, \"wall_s\": 11.593838857000264, \"oracle_lost\": 0, \"oracle_silent\": 0, \"oracle_spurious\": 0, \"numpy_lost\": 0, \"numpy_silent\": 0, \"numpy_extra\": 0, \"numpy_compared\": 3}",
+  "model_check": "rebuilt tracer's traced grids (every plane) equal the problem tracer's to < 1e-12 at 2,000 points"
+ },
+ "field": {
+  "y_min": -50.0,
+  "y_max": 50.0,
+  "x_min": -50.0,
+  "x_max": 50.0
+ },
+ "scale": 2.0,
+ "cosmology": {
+  "class": "FlatLambdaCDM",
+  "kwargs": {
+   "H0": 70.0,
+   "Om0": 0.3,
+   "Tcmb0": 2.7255,
+   "Neff": 3.046,
+   "m_nu": 0.0,
+   "Ob0": 0.04897
+  }
+ },
+ "galaxies": [
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -0.7431726692723863,
+       -3.9289345856069566
+      ],
+      "ellipticity": 0.21218312300222106,
+      "angle_pos": -44.54157634255499,
+      "sigma": 992.3487767475376,
+      "r_core": 11.898876056909907,
+      "r_cut": 283.553087264071,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       0.0,
+       0.0
+      ],
+      "ellipticity": 0.161,
+      "angle_pos": 29.2,
+      "sigma": 258.4073313404191,
+      "r_core": 0.7500657103737379,
+      "r_cut": 83.72909182866118,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       19.81825351273647,
+       31.058248383132703
+      ],
+      "ellipticity": 0.15684142516356056,
+      "angle_pos": 49.218525007291504,
+      "sigma": 44.330217561919724,
+      "r_core": 0.19381420756559006,
+      "r_cut": 31.87392873432208,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -9.136584365424543,
+       36.78960896765092
+      ],
+      "ellipticity": 0.42833862693371866,
+      "angle_pos": 54.275947800413974,
+      "sigma": 563.524124064064,
+      "r_core": 3.0095079592398375,
+      "r_cut": 156.38204603850124,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -4.42368,
+       -13.636774
+      ],
+      "ellipticity": 0.4328800438241338,
+      "angle_pos": 71.02001901235496,
+      "sigma": 208.40440377914888,
+      "r_core": 1.618628909396141,
+      "r_cut": 2.4321377178977555,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       1.1627999999802796,
+       -0.21631353030418124
+      ],
+      "ellipticity": 0.27999999999999997,
+      "angle_pos": 20.0,
+      "sigma": 155.39288328875398,
+      "r_core": 0.0283553087264071,
+      "r_cut": 12.839957515131683,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -0.9971999999891068,
+       1.2189421209575428
+      ],
+      "ellipticity": 0.30810810810810807,
+      "angle_pos": 45.0,
+      "sigma": 126.89108912817973,
+      "r_core": 0.0283553087264071,
+      "r_cut": 8.561770587505128,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -9.358369823910586,
+       -29.770538826742357
+      ],
+      "ellipticity": 0.1681439685602389,
+      "angle_pos": -32.98937893981438,
+      "sigma": 101.81797020570029,
+      "r_core": 0.0283553087264071,
+      "r_cut": 5.512520359861355,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       29.93222074985505,
+       -21.07424067624961
+      ],
+      "ellipticity": 0.000831796049188982,
+      "angle_pos": 24.336521076457657,
+      "sigma": 89.9928478472992,
+      "r_core": 0.0283553087264071,
+      "r_cut": 4.306429357755749,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       12.143806476654682,
+       -16.677388371782932
+      ],
+      "ellipticity": 0.38513062968001055,
+      "angle_pos": -33.9283336047391,
+      "sigma": 73.95855613224549,
+      "r_core": 0.0283553087264071,
+      "r_cut": 2.9085610546850043,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -15.023068659084892,
+       18.917004385068473
+      ],
+      "ellipticity": 0.22314437520255626,
+      "angle_pos": 5.587344770480897,
+      "sigma": 49.67807156041205,
+      "r_core": 0.0283553087264071,
+      "r_cut": 1.3122929454105847,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -32.179467311469175,
+       10.916578830627408
+      ],
+      "ellipticity": 0.13986181024944955,
+      "angle_pos": 46.64445900083726,
+      "sigma": 51.49776968080936,
+      "r_core": 0.0283553087264071,
+      "r_cut": 1.4101917767036558,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -26.054912585657682,
+       1.2738599415357186
+      ],
+      "ellipticity": 0.3220546085483693,
+      "angle_pos": 27.021777456597576,
+      "sigma": 147.43756292910518,
+      "r_core": 0.0283553087264071,
+      "r_cut": 11.55892973909491,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       1.8844685939841455,
+       -32.39214208518036
+      ],
+      "ellipticity": 0.3383716033167646,
+      "angle_pos": -79.37557456503743,
+      "sigma": 105.7862319065215,
+      "r_core": 0.0283553087264071,
+      "r_cut": 5.9505845793188,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -18.40968151561766,
+       25.73659338800526
+      ],
+      "ellipticity": 0.4878258231125086,
+      "angle_pos": -71.55511329923985,
+      "sigma": 113.81871128616422,
+      "r_core": 0.0283553087264071,
+      "r_cut": 6.8885634765196375,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -3.527804220697295,
+       -23.50937791301005
+      ],
+      "ellipticity": 0.3189806551126954,
+      "angle_pos": -41.047659912420414,
+      "sigma": 54.54425205269599,
+      "r_core": 0.0283553087264071,
+      "r_cut": 1.5819739153518497,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -7.2609491432133915,
+       11.034895201410166
+      ],
+      "ellipticity": 0.09560363274343397,
+      "angle_pos": 8.525413631057916,
+      "sigma": 58.96904531610371,
+      "r_core": 0.0283553087264071,
+      "r_cut": 1.849053726414735,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       15.314324301094516,
+       1.0711317596295729
+      ],
+      "ellipticity": 0.37684442498738124,
+      "angle_pos": -72.72934768905323,
+      "sigma": 148.62620618872188,
+      "r_core": 0.0283553087264071,
+      "r_cut": 11.74605746181325,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -12.095072112477744,
+       7.099404332199441
+      ],
+      "ellipticity": 0.4511447795775094,
+      "angle_pos": 66.60158700714294,
+      "sigma": 85.68543307368692,
+      "r_core": 0.0283553087264071,
+      "r_cut": 3.904049620222568,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       19.925454078865407,
+       17.625494362932272
+      ],
+      "ellipticity": 0.16156375108034926,
+      "angle_pos": -18.050141911880957,
+      "sigma": 100.92669480075153,
+      "r_core": 0.0283553087264071,
+      "r_cut": 5.41643378913373,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       18.60205362793169,
+       -19.615300369086874
+      ],
+      "ellipticity": 0.233749855702522,
+      "angle_pos": 89.6228719437475,
+      "sigma": 106.40791979122828,
+      "r_core": 0.0283553087264071,
+      "r_cut": 6.0207312641435715,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -12.829069173189318,
+       -0.42713515112922096
+      ],
+      "ellipticity": 0.17382338609094983,
+      "angle_pos": -22.69490096213832,
+      "sigma": 61.19076749390541,
+      "r_core": 0.0283553087264071,
+      "r_cut": 1.9910086074504796,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -2.49878906726331,
+       31.819988660642096
+      ],
+      "ellipticity": 0.17409249611037958,
+      "angle_pos": -15.640802009704657,
+      "sigma": 90.04282685954148,
+      "r_core": 0.0283553087264071,
+      "r_cut": 4.31121397912974,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       34.14532413757139,
+       12.04989537481734
+      ],
+      "ellipticity": 0.3679186967008537,
+      "angle_pos": 86.92258351563132,
+      "sigma": 132.6285272923707,
+      "r_core": 0.0283553087264071,
+      "r_cut": 9.353523273254085,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -10.083541473671673,
+       10.017303385285935
+      ],
+      "ellipticity": 0.48007216959538435,
+      "angle_pos": 57.549203482873736,
+      "sigma": 97.09506868427495,
+      "r_core": 0.0283553087264071,
+      "r_cut": 5.012976668027624,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -1.1221006637709294,
+       27.008156003087485
+      ],
+      "ellipticity": 0.46707632263355814,
+      "angle_pos": -23.944574905975458,
+      "sigma": 93.01708650708147,
+      "r_core": 0.0283553087264071,
+      "r_cut": 4.600730577970386,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -23.137139056277896,
+       -2.9064143328190184
+      ],
+      "ellipticity": 0.24662799451542555,
+      "angle_pos": -38.91904312694023,
+      "sigma": 105.80466454165168,
+      "r_core": 0.0283553087264071,
+      "r_cut": 5.952658469434129,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -19.557662470145697,
+       31.98597964760951
+      ],
+      "ellipticity": 0.247052019657573,
+      "angle_pos": 25.25328268134021,
+      "sigma": 74.9225964913022,
+      "r_core": 0.0283553087264071,
+      "r_cut": 2.984880687965597,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -25.987266493445286,
+       5.097108002757551
+      ],
+      "ellipticity": 0.2719123214882291,
+      "angle_pos": 65.20665471354496,
+      "sigma": 73.25211896463809,
+      "r_core": 0.0283553087264071,
+      "r_cut": 2.853262448920419,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -33.15376766288723,
+       14.92244408732455
+      ],
+      "ellipticity": 0.3721761397168415,
+      "angle_pos": -37.46513773550118,
+      "sigma": 57.20889616563908,
+      "r_core": 0.0283553087264071,
+      "r_cut": 1.7403174431690245,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -34.784191781073915,
+       11.101597423410873
+      ],
+      "ellipticity": 0.3351598623029605,
+      "angle_pos": -23.568329753520374,
+      "sigma": 152.03894755675782,
+      "r_core": 0.0283553087264071,
+      "r_cut": 12.291674358421595,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       7.167296704651207,
+       -11.444564840167395
+      ],
+      "ellipticity": 0.38499900306104934,
+      "angle_pos": 33.65037333803534,
+      "sigma": 50.29815935276213,
+      "r_core": 0.0283553087264071,
+      "r_cut": 1.3452578086305964,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       24.75575761101718,
+       -34.28464208277963
+      ],
+      "ellipticity": 0.3003473571670356,
+      "angle_pos": -46.16294108860538,
+      "sigma": 64.88429283818995,
+      "r_core": 0.0283553087264071,
+      "r_cut": 2.238620559975697,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -15.220273620727674,
+       -24.20347431015724
+      ],
+      "ellipticity": 0.41937057378663883,
+      "angle_pos": -44.624681599727914,
+      "sigma": 130.35085205445193,
+      "r_core": 0.0283553087264071,
+      "r_cut": 9.035019315642222,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       19.81088431467299,
+       -12.074225006459592
+      ],
+      "ellipticity": 0.3344525394397519,
+      "angle_pos": -65.94682385832495,
+      "sigma": 58.72117788470838,
+      "r_core": 0.0283553087264071,
+      "r_cut": 1.8335419623855156,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -8.023310437798447,
+       27.904373986855134
+      ],
+      "ellipticity": 0.2983912181749322,
+      "angle_pos": -74.03192401397526,
+      "sigma": 63.181623373295196,
+      "r_core": 0.0283553087264071,
+      "r_cut": 2.122672030461473,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -19.43854803793092,
+       -4.09090893082573
+      ],
+      "ellipticity": 0.18917651129540541,
+      "angle_pos": 37.62263334729484,
+      "sigma": 94.72107200981347,
+      "r_core": 0.0283553087264071,
+      "r_cut": 4.770836638094794,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       12.483657931029327,
+       -22.803369553920945
+      ],
+      "ellipticity": 0.38452185715169307,
+      "angle_pos": -4.709479496574858,
+      "sigma": 147.12557490885138,
+      "r_core": 0.0283553087264071,
+      "r_cut": 11.510062516929223,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       24.62428290030975,
+       0.8764043736715053
+      ],
+      "ellipticity": 0.3108877667889878,
+      "angle_pos": -14.117416261677903,
+      "sigma": 85.97957315124208,
+      "r_core": 0.0283553087264071,
+      "r_cut": 3.930899188867868,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -3.8162127760888715,
+       -23.441106834149167
+      ],
+      "ellipticity": 0.4305417967078038,
+      "angle_pos": -55.29852241928001,
+      "sigma": 62.42051963718821,
+      "r_core": 0.0283553087264071,
+      "r_cut": 2.071839440273366,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       5.041807417617413,
+       -31.939565776465003
+      ],
+      "ellipticity": 0.33552564656608286,
+      "angle_pos": -69.93160727125802,
+      "sigma": 88.72175744045906,
+      "r_core": 0.0283553087264071,
+      "r_cut": 4.185637454576521,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -32.931038671562014,
+       -2.5555317052209006
+      ],
+      "ellipticity": 0.3406826032291194,
+      "angle_pos": -64.02962213839312,
+      "sigma": 117.74033032942177,
+      "r_core": 0.0283553087264071,
+      "r_cut": 7.371431540559928,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -4.054820535170347,
+       29.16367877484352
+      ],
+      "ellipticity": 0.35529905606145945,
+      "angle_pos": -86.91919198141002,
+      "sigma": 84.74858197091159,
+      "r_core": 0.0283553087264071,
+      "r_cut": 3.8191456137837845,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       25.386689510952642,
+       18.03193820216395
+      ],
+      "ellipticity": 0.24859421367586637,
+      "angle_pos": 34.840969079937864,
+      "sigma": 129.50512735868693,
+      "r_core": 0.0283553087264071,
+      "r_cut": 8.918160073959266,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       -21.40598335535405,
+       -24.99583132090136
+      ],
+      "ellipticity": 0.04587754425972512,
+      "angle_pos": 71.9377408197031,
+      "sigma": 84.87109537801254,
+      "r_core": 0.0283553087264071,
+      "r_cut": 3.8301955860300665,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       12.929278066784015,
+       -13.476637653734485
+      ],
+      "ellipticity": 0.22874265859522758,
+      "angle_pos": 47.3637391882435,
+      "sigma": 55.88067922141775,
+      "r_core": 0.0283553087264071,
+      "r_cut": 1.6604457434798827,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.39,
+   "mass": [
+    {
+     "class": "dPIEMass",
+     "kwargs": {
+      "centre": [
+       11.51510577081416,
+       0.9654181955409413
+      ],
+      "ellipticity": 0.4874844340001711,
+      "angle_pos": 52.71903151074929,
+      "sigma": 103.54388844232398,
+      "r_core": 0.0283553087264071,
+      "r_cut": 5.700989973679398,
+      "redshift_object": 0.39,
+      "redshift_source": 3.0,
+      "H0": 70.0,
+      "Om0": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 1.5,
+   "mass": []
+  },
+  {
+   "redshift": 3.0,
+   "mass": []
+  }
+ ],
+ "sources": [
+  {
+   "label": "ell_wild_smacs/m03/s0",
+   "beta": [
+    -3.3200217952426154,
+    0.9262295064625761
+   ],
+   "redshift": 1.5,
+   "oracle_images": [
+    {
+     "position": [
+      -18.94968285205724,
+      -19.354097222588067
+     ],
+     "magnification": 6.284097400350215
+    },
+    {
+     "position": [
+      -2.5827177841566287,
+      7.061965081346179
+     ],
+     "magnification": -5.757163403334544
+    },
+    {
+     "position": [
+      -0.38354109843679796,
+      1.1652860067403457
+     ],
+     "magnification": 0.7644414161389447
+    }
+   ],
+   "frozen_flag": false,
+   "frozen_n_images": 3
+  },
+  {
+   "label": "ell_wild_smacs/m03/s1",
+   "beta": [
+    -3.978694326454397,
+    8.160178176161047
+   ],
+   "redshift": 3.0,
+   "oracle_images": [
+    {
+     "position": [
+      -11.416847885070403,
+      21.944691158882108
+     ],
+     "magnification": -5.278199863237577
+    },
+    {
+     "position": [
+      1.7239032763116913,
+      -10.122303565119228
+     ],
+     "magnification": 19.551768097119115
+    },
+    {
+     "position": [
+      18.143267010715444,
+      26.260307424223303
+     ],
+     "magnification": 4.587092821793903
+    },
+    {
+     "position": [
+      2.6606792729378044,
+      -12.30452584117146
+     ],
+     "magnification": -20.87842297671792
+    },
+    {
+     "position": [
+      -28.92712700961584,
+      16.065861958592844
+     ],
+     "magnification": 11.021155800796455
+    }
+   ],
+   "frozen_flag": false,
+   "frozen_n_images": 5
+  }
+ ]
+}

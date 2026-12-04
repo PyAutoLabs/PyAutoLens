@@ -79,6 +79,7 @@ dev = ["pytest", "black", "coolest"]
 
 [tool.setuptools.package-data]
 "autolens.config" = ["*"]
+"autolens.point.solver.certified" = ["data/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["test_autolens"]

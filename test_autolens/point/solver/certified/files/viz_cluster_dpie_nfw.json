@@ -1,0 +1,377 @@
+{
+ "set": "viz_cluster",
+ "model": "viz_cluster/truth",
+ "provenance": {
+  "project": "Science/development/point_solver_robust (PyAutoLens#909)",
+  "problems": "run_phase7.set_problems",
+  "oracle": "results/truth/viz_cluster.json (project oracle, truth.py / _oracle.solve)",
+  "frozen_run": "results/phase7/val_viz_cluster__K128_s0.01_ck_sr4_mf0.1_p5_pc_kc_fc_co_slR7_rp4-4-6-20.json (rows[label]: flag = refused or overflow or n_unresolved > 0)",
+  "fallback_run": null,
+  "model_check": "rebuilt tracer's traced grids (every plane) equal the problem tracer's to < 1e-12 at 2,000 points"
+ },
+ "field": {
+  "y_min": -50.0,
+  "y_max": 50.0,
+  "x_min": -50.0,
+  "x_max": 50.0
+ },
+ "scale": 2.0,
+ "cosmology": {
+  "class": "Planck15",
+  "kwargs": {}
+ },
+ "galaxies": [
+  {
+   "redshift": 0.5,
+   "mass": [
+    {
+     "class": "dPIEMassSph",
+     "kwargs": {
+      "centre": [
+       0.0,
+       0.0
+      ],
+      "sigma": 330.0,
+      "r_core": 0.0,
+      "r_cut": 20.0,
+      "redshift_object": 0.5,
+      "redshift_source": 2.0,
+      "H0": 67.66,
+      "Om0": 0.30966
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.5,
+   "mass": [
+    {
+     "class": "dPIEMassSph",
+     "kwargs": {
+      "centre": [
+       10.0,
+       8.0
+      ],
+      "sigma": 210.0,
+      "r_core": 0.0,
+      "r_cut": 12.0,
+      "redshift_object": 0.5,
+      "redshift_source": 2.0,
+      "H0": 67.66,
+      "Om0": 0.30966
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.5,
+   "mass": [
+    {
+     "class": "dPIEMassSph",
+     "kwargs": {
+      "centre": [
+       5.5,
+       -6.5
+      ],
+      "sigma": 67.5980119451993,
+      "r_core": 0.0,
+      "r_cut": 2.632764408668475,
+      "redshift_object": 0.5,
+      "redshift_source": 2.0,
+      "H0": 67.66,
+      "Om0": 0.30966
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.5,
+   "mass": [
+    {
+     "class": "dPIEMassSph",
+     "kwargs": {
+      "centre": [
+       -7.5,
+       3.0
+      ],
+      "sigma": 63.9302525824687,
+      "r_core": 0.0,
+      "r_cut": 2.2520342394989386,
+      "redshift_object": 0.5,
+      "redshift_source": 2.0,
+      "H0": 67.66,
+      "Om0": 0.30966
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.5,
+   "mass": [
+    {
+     "class": "dPIEMassSph",
+     "kwargs": {
+      "centre": [
+       12.0,
+       -5.0
+      ],
+      "sigma": 60.10407640085654,
+      "r_core": 0.0,
+      "r_cut": 1.8946457081379977,
+      "redshift_object": 0.5,
+      "redshift_source": 2.0,
+      "H0": 67.66,
+      "Om0": 0.30966
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.5,
+   "mass": [
+    {
+     "class": "dPIEMassSph",
+     "kwargs": {
+      "centre": [
+       -4.0,
+       -9.0
+      ],
+      "sigma": 56.84292592299587,
+      "r_core": 0.0,
+      "r_cut": 1.6206565966927626,
+      "redshift_object": 0.5,
+      "redshift_source": 2.0,
+      "H0": 67.66,
+      "Om0": 0.30966
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.5,
+   "mass": [
+    {
+     "class": "dPIEMassSph",
+     "kwargs": {
+      "centre": [
+       3.0,
+       13.0
+      ],
+      "sigma": 53.75872022286245,
+      "r_core": 0.0,
+      "r_cut": 1.3862896863102931,
+      "redshift_object": 0.5,
+      "redshift_source": 2.0,
+      "H0": 67.66,
+      "Om0": 0.30966
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.5,
+   "mass": [
+    {
+     "class": "dPIEMassSph",
+     "kwargs": {
+      "centre": [
+       -14.0,
+       4.0
+      ],
+      "sigma": 51.03930638755519,
+      "r_core": 0.0,
+      "r_cut": 1.1987547773279585,
+      "redshift_object": 0.5,
+      "redshift_source": 2.0,
+      "H0": 67.66,
+      "Om0": 0.30966
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.5,
+   "mass": [
+    {
+     "class": "dPIEMassSph",
+     "kwargs": {
+      "centre": [
+       15.0,
+       9.0
+      ],
+      "sigma": 47.79901264117967,
+      "r_core": 0.0,
+      "r_cut": 0.99763115748444,
+      "redshift_object": 0.5,
+      "redshift_source": 2.0,
+      "H0": 67.66,
+      "Om0": 0.30966
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.5,
+   "mass": [
+    {
+     "class": "dPIEMassSph",
+     "kwargs": {
+      "centre": [
+       -9.0,
+       -12.0
+      ],
+      "sigma": 45.20551512403241,
+      "r_core": 0.0,
+      "r_cut": 0.8533614012892967,
+      "redshift_object": 0.5,
+      "redshift_source": 2.0,
+      "H0": 67.66,
+      "Om0": 0.30966
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.5,
+   "mass": [
+    {
+     "class": "dPIEMassSph",
+     "kwargs": {
+      "centre": [
+       8.5,
+       5.5
+      ],
+      "sigma": 42.068472032638006,
+      "r_core": 0.0,
+      "r_cut": 0.6977114973109454,
+      "redshift_object": 0.5,
+      "redshift_source": 2.0,
+      "H0": 67.66,
+      "Om0": 0.30966
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.5,
+   "mass": [
+    {
+     "class": "dPIEMassSph",
+     "kwargs": {
+      "centre": [
+       -6.5,
+       11.0
+      ],
+      "sigma": 40.19401838263497,
+      "r_core": 0.0,
+      "r_cut": 0.6141140130578953,
+      "redshift_object": 0.5,
+      "redshift_source": 2.0,
+      "H0": 67.66,
+      "Om0": 0.30966
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 0.5,
+   "mass": [
+    {
+     "class": "NFWMCRLudlowSph",
+     "kwargs": {
+      "centre": [
+       0.0,
+       0.0
+      ],
+      "mass_at_200": 1995262314968882.8,
+      "redshift_object": 0.5,
+      "redshift_source": 2.0
+     }
+    }
+   ]
+  },
+  {
+   "redshift": 1.0,
+   "mass": []
+  },
+  {
+   "redshift": 2.0,
+   "mass": []
+  }
+ ],
+ "sources": [
+  {
+   "label": "viz_cluster/truth/point_0",
+   "beta": [
+    0.3,
+    0.5
+   ],
+   "redshift": 1.0,
+   "oracle_images": [
+    {
+     "position": [
+      -2.553685158320688,
+      11.71592649471253
+     ],
+     "magnification": 29.899321178081596
+    },
+    {
+     "position": [
+      11.52641441582821,
+      -0.43971112413416624
+     ],
+     "magnification": 34.83956910729026
+    },
+    {
+     "position": [
+      -4.05643419511508,
+      -9.524853650794478
+     ],
+     "magnification": -16.33748749041691
+    },
+    {
+     "position": [
+      8.630071339262457,
+      5.987578240956246
+     ],
+     "magnification": -6.205410654515439
+    },
+    {
+     "position": [
+      10.359891630886302,
+      8.149195788299888
+     ],
+     "magnification": -0.8879923486101079
+    }
+   ],
+   "frozen_flag": false,
+   "frozen_n_images": 5
+  },
+  {
+   "label": "viz_cluster/truth/point_1",
+   "beta": [
+    -0.8,
+    1.2
+   ],
+   "redshift": 2.0,
+   "oracle_images": [
+    {
+     "position": [
+      -16.446279690363802,
+      19.05749226532191
+     ],
+     "magnification": 25.313779808234326
+    },
+    {
+     "position": [
+      14.317753906964425,
+      -14.604888055321117
+     ],
+     "magnification": -29.472008952945735
+    }
+   ],
+   "frozen_flag": false,
+   "frozen_n_images": 2
+  }
+ ]
+}
