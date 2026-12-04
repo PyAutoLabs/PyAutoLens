@@ -15,6 +15,7 @@ prune dist
 recursive-exclude *.egg-info *
 
 recursive-include autolens/config *
+recursive-include autolens/point/solver/certified/data *
 
 exclude docs
 

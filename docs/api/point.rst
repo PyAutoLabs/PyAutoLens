@@ -39,6 +39,17 @@ approach.
 
    PointSolver
 
+The ``CertifiedPointSolver`` is an opt-in alternative for one massive lens plane: it returns every image above a
+magnification threshold inside its field box, or raises a flag saying why it cannot. It uses proven per-profile
+error bounds in place of a fixed tolerance, so it never drops an image silently.
+
+.. autosummary::
+   :toctree: _autosummary
+   :template: custom-class-template.rst
+   :recursive:
+
+   CertifiedPointSolver
+
 Fitting
 -------
 

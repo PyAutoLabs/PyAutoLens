@@ -77,3 +77,29 @@ class SetupException(AnalysisException):
     """
 
     pass
+
+
+class CertifiedSolverUnsupported(Exception):
+    """
+    Raised by `CertifiedPointSolver.solve` when the model can never be solved by the certified solver: an
+    unsupported mass profile class, mass in more than one plane in front of the target plane, or no mass in front
+    of it. These are properties of the model's composition, not of its parameter values.
+
+    Deliberately NOT a subclass of `af.exc.FitException`: resampling cannot help, so a model-fit must not resample
+    on it; it stops with a clear message instead.
+    """
+
+    pass
+
+
+class CertifiedSolverRefused(af.exc.FitException):
+    """
+    Raised by `CertifiedPointSolver.solve` on the concrete (non-traced) path when the solve is refused because
+    the parameter values lie outside the solver's supported domain (for example an elliptical dPIE or elliptical
+    NFW with axis ratio below 0.2, a non-positive amplitude or a non-finite parameter).
+
+    This exception inherits from a `FitException`. This means that if this exception is raised during a model-fit in
+    the analysis class's `log_likelihood_function` that model is resampled and does not terminate the code.
+    """
+
+    pass

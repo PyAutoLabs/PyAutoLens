@@ -1,0 +1,301 @@
+{
+ "note": "Tables of the certified point solver, copied bit for bit from the point_solver_robust project (keys the solver reads at run time only). array_sha256 = sha256(dtype + shape + C-order bytes); see tables.array_sha256.",
+ "files": {
+  "certified_jax_tables.npz": {
+   "source": "results/certified_jax_tables.npz",
+   "source_sha256": "658bf8ee25dfdd55605d8671eacfd13375a74f7ae9bc3ed37c4ec5804238040e",
+   "built_at": null,
+   "arrays": {
+    "nfw_M_up": {
+     "shape": [
+      12678
+     ],
+     "dtype": "float64",
+     "array_sha256": "95c5535738e5f525c5f1232ae23f02221d9067636ee97380372b6086969d5d1a"
+    },
+    "nfw_L_up": {
+     "shape": [
+      12678
+     ],
+     "dtype": "float64",
+     "array_sha256": "c0b5e1f0b5e0534ba6c9cfa5e591bc7449e43cf78f1c9caf944237d2bef631d3"
+    },
+    "nfw_A_up": {
+     "shape": [
+      12678
+     ],
+     "dtype": "float64",
+     "array_sha256": "ef33e76a630e4e539e4969f8667926ecafeb765915644189c7550fcd28e3a2b8"
+    },
+    "nfw_A_dn": {
+     "shape": [
+      12678
+     ],
+     "dtype": "float64",
+     "array_sha256": "512a20dc5a7d614fd8c1c49ad8648ae163826eb172598b6f8ea32baf726ac641"
+    },
+    "nfw_A_max": {
+     "shape": [],
+     "dtype": "float64",
+     "array_sha256": "6d9165689d60319718b6a54fad1b80de71137be0b6484e269ba0fdf1514fe019"
+    },
+    "nfw_safety": {
+     "shape": [],
+     "dtype": "float64",
+     "array_sha256": "c2a763570a311ed82443d9e2abf8c443ef1e17453252c3fa71edf893ab5212e3"
+    },
+    "nfw_x_sing": {
+     "shape": [],
+     "dtype": "float64",
+     "array_sha256": "ffe2f571044f27a9ea3850e62d40d21aafabb0e957b69993e7d89b7784f977c6"
+    },
+    "d0_M_up": {
+     "shape": [
+      12678
+     ],
+     "dtype": "float64",
+     "array_sha256": "5c7f29e57ec6f0f9e4be6cf737c4c6b1b82d72487554813f4bd3de328794d45c"
+    },
+    "d0_L_up": {
+     "shape": [
+      12678
+     ],
+     "dtype": "float64",
+     "array_sha256": "44662a7a01475b33b32b33b83c2baccde32b2b1bda479e7355756dc2703b4c19"
+    },
+    "d0_A_up": {
+     "shape": [
+      12678
+     ],
+     "dtype": "float64",
+     "array_sha256": "99e8bdadddf1dcce80550a1b9482b4f8ebb6a3f08de2b725a46dfbd90bbcb639"
+    },
+    "d0_A_dn": {
+     "shape": [
+      12678
+     ],
+     "dtype": "float64",
+     "array_sha256": "3625e9f9714212bb024c40fd24881fae27085163bc1fe0e7542e46b4217a74f9"
+    },
+    "d0_A_max": {
+     "shape": [],
+     "dtype": "float64",
+     "array_sha256": "9c881855bcc65536433726d793568724539e544e41351bb8341df3beccec9990"
+    },
+    "d0_safety": {
+     "shape": [],
+     "dtype": "float64",
+     "array_sha256": "a49556dc86d7ccbe960ebbdbf594b9b7a97cdef5d4f64eafece2d92c6be931ff"
+    },
+    "d0_x_sing": {
+     "shape": [],
+     "dtype": "float64",
+     "array_sha256": "15cd85014e50406135ffb5f29c88292ecb1600e9fcc4d4991f01032caa3b0ed8"
+    },
+    "nfw_a_u_cut": {
+     "shape": [],
+     "dtype": "float64",
+     "array_sha256": "6a41718b8f65269ec05ed2813fa0c433a716649b8fa49a084e8ed3fa45e4c064"
+    },
+    "pie_unimodal_ok": {
+     "shape": [],
+     "dtype": "bool",
+     "array_sha256": "bedf7958a3b9c1f1ea3bbf9da8e547028f8eae09627abbc3c1232dea754bdc42"
+    },
+    "pie_x_star": {
+     "shape": [],
+     "dtype": "float64",
+     "array_sha256": "19be48245b795b70cfe6966bc62f199fc8668f40d8995b441e4857960b5118e8"
+    },
+    "pie_x_star_hi": {
+     "shape": [],
+     "dtype": "float64",
+     "array_sha256": "9ef141eed92140323403531259b8b50770b241b71045649737f5c160bcbd8f82"
+    },
+    "pie_M_max": {
+     "shape": [],
+     "dtype": "float64",
+     "array_sha256": "2764f066137757d60a32d81fef3322c03f1404d5c1204311359d31428e2cc7d4"
+    },
+    "sie_q": {
+     "shape": [
+      2001
+     ],
+     "dtype": "float64",
+     "array_sha256": "aa24aaa9f70fc3558abab70b35b49cc98f2a5c622a30a9c161c0f6c6326ca989"
+    },
+    "sie_CM_node": {
+     "shape": [
+      2001
+     ],
+     "dtype": "float64",
+     "array_sha256": "7a34f98a3e7908941bafac83a655cf6e1878b28f38aec027f62ce5d90a8c5b0d"
+    },
+    "sie_CM": {
+     "shape": [
+      2000
+     ],
+     "dtype": "float64",
+     "array_sha256": "2cd26b4fb9d56716c424368084fed262f285db926c0478c693d6091c9e605d30"
+    },
+    "sie_CL_node": {
+     "shape": [
+      2001
+     ],
+     "dtype": "float64",
+     "array_sha256": "8465d8b0f0fe8e18e1d3290ba72d0f76e5889502be9a71eaf5fc56d888435a62"
+    },
+    "sie_CL": {
+     "shape": [
+      2000
+     ],
+     "dtype": "float64",
+     "array_sha256": "58450961b439eb594a53e01720688eed5cd4d759368c2af1368230cf22faace9"
+    },
+    "sie_CA_node": {
+     "shape": [
+      2001
+     ],
+     "dtype": "float64",
+     "array_sha256": "ec06f4acc52095b8f2218f8b097e84d0ad67a891a8ae125dd087d633d6af2855"
+    },
+    "sie_CA": {
+     "shape": [
+      2000
+     ],
+     "dtype": "float64",
+     "array_sha256": "999fa9def330e76550ed0692eb54a870c820919c3cf3f718514d5ac7d6c4d0be"
+    }
+   }
+  },
+  "elliptical_tables.npz": {
+   "source": "results/elliptical_tables.npz",
+   "source_sha256": "9612234cb4f5c76bd11f27e71171d15ae5b9702e63f4ad0cb4462de34c0f71a7",
+   "built_at": null,
+   "arrays": {
+    "pie_m": {
+     "shape": [
+      160,
+      2779
+     ],
+     "dtype": "float64",
+     "array_sha256": "ac188be678e662db1ffaa0dfd30d97bef2421548e01e163f745812d85f87b9a9"
+    },
+    "pie_l": {
+     "shape": [
+      160,
+      2779
+     ],
+     "dtype": "float64",
+     "array_sha256": "77991d3cd3d8ba29f7c44d0245d28d234100ef3b0cf039fbff629d8ff50913bd"
+    },
+    "pie_q": {
+     "shape": [
+      161
+     ],
+     "dtype": "float64",
+     "array_sha256": "5a7e567c1125081b766402a9b5b6657e85c775bad20ab7176260b9a43844e8fc"
+    },
+    "pie_t": {
+     "shape": [
+      2779
+     ],
+     "dtype": "float64",
+     "array_sha256": "0b41e0ecb54d67df3d22ffae29aae57dc28ec681b429027a606d0ff503d3144a"
+    },
+    "pie_tail_decreasing": {
+     "shape": [],
+     "dtype": "bool",
+     "array_sha256": "bedf7958a3b9c1f1ea3bbf9da8e547028f8eae09627abbc3c1232dea754bdc42"
+    }
+   }
+  },
+  "nfw_tables.npz": {
+   "source": "results/elliptical_nfw/nfw_tables.npz",
+   "source_sha256": "5d76334bc8a50e6ed83dae364fdd75ffea4dceaaef47fbfd95f967d53a1a194d",
+   "built_at": "PyAutoGalaxy 5e532c7a (wiki/project/state.md, 'Elliptical NFW: kernel, bounds and coverage inventory')",
+   "arrays": {
+    "nfwe_m": {
+     "shape": [
+      80,
+      2327
+     ],
+     "dtype": "float64",
+     "array_sha256": "c2eb4e91e123379a29290c13d9c9abe3a84462299560fc757343caf6eee1bf54"
+    },
+    "nfwe_l": {
+     "shape": [
+      80,
+      2327
+     ],
+     "dtype": "float64",
+     "array_sha256": "4eaadb0dbbfa598e07cd549560e4247cbce9a9394deddf97038f75b5c4fddca2"
+    },
+    "nfwe_a_up": {
+     "shape": [
+      80,
+      2327
+     ],
+     "dtype": "float64",
+     "array_sha256": "c9c838234d102b275f888b91be5934f001568a3eb833b28440d7780bc9421e62"
+    },
+    "nfwe_a_dn": {
+     "shape": [
+      80,
+      2327
+     ],
+     "dtype": "float64",
+     "array_sha256": "2bde27b5437de55b990da5e708aa74e3a1528f822d743ad6422e92fc6a279ed3"
+    },
+    "nfwe_q": {
+     "shape": [
+      81
+     ],
+     "dtype": "float64",
+     "array_sha256": "b9ad66e52b1149f3683f5fa6bfd8790d9ee8fe6cb9323707e85ea36ed9968465"
+    },
+    "nfwe_t": {
+     "shape": [
+      2327
+     ],
+     "dtype": "float64",
+     "array_sha256": "57661b695a59b8e71d8851548d6e38f3dd545d32d8bee0d11f75645ac7f8b063"
+    },
+    "nfwe_tail_decreasing": {
+     "shape": [],
+     "dtype": "bool",
+     "array_sha256": "bedf7958a3b9c1f1ea3bbf9da8e547028f8eae09627abbc3c1232dea754bdc42"
+    }
+   }
+  },
+  "pie_lammin_table.npz": {
+   "source": "results/phase6/pie_lammin_table.npz",
+   "source_sha256": "3849d8db45228c23515dbae7c642cc654211cccab780a28f200706ae097726c4",
+   "built_at": null,
+   "arrays": {
+    "g": {
+     "shape": [
+      160,
+      1391
+     ],
+     "dtype": "float64",
+     "array_sha256": "e09d33c8cc8910fbbac3470ea82c17ea21a69761a8af4ea87b4fe43678e31b0a"
+    },
+    "q": {
+     "shape": [
+      161
+     ],
+     "dtype": "float64",
+     "array_sha256": "5a7e567c1125081b766402a9b5b6657e85c775bad20ab7176260b9a43844e8fc"
+    },
+    "t": {
+     "shape": [
+      1391
+     ],
+     "dtype": "float64",
+     "array_sha256": "7674980a29e242cdec9c18a24bec12fda3d75fd03fd317cb10ff6b7a5516d62f"
+    }
+   }
+  }
+ }
+}
