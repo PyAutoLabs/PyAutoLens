@@ -422,6 +422,8 @@ def expected_vector(numpy_analysis, model, vector):
 
 
 def test__jax_batched_parity_and_no_memo_crosses_a_trace(tmp_path):
+    pytest.importorskip("jax")
+
     result = subprocess.run(
         [sys.executable, __file__, "jax", str(tmp_path)],
         capture_output=True,
