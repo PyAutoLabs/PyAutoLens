@@ -56,6 +56,7 @@ import autoarray as aa
 import autogalaxy as ag
 
 from autolens import exc
+from autolens.point.fit.abstract import _cached_property, _memoised
 
 
 def _as_array(x):
@@ -108,6 +109,18 @@ def precision_tensor_components_from(fit, weighting: str) -> Tuple:
         `"magnification"` (opt-in) — the scalar isotropic approximation `Wᵢ = (µᵢ²/σᵢ²) I₂` of Jullo et al.
         2007 Eq. 10, exact only tangentially and for a radial eigenvalue of 1; near critical curves it
         over-weights the radial direction by about `µ²`, so it is biased.
+    """
+    return _memoised(
+        fit,
+        ("precision_tensor_components_from", weighting),
+        lambda: _precision_tensor_components_from(fit, weighting),
+    )
+
+
+def _precision_tensor_components_from(fit, weighting: str) -> Tuple:
+    """
+    Computes `precision_tensor_components_from`, which memoises it per fit and weighting (the `"jacobian"`
+    weighting costs a Hessian evaluation at every observed position).
     """
     xp = fit._xp
     precision_scalar = _as_array(fit.noise_map) ** -2.0  # Θ = σ⁻² I
@@ -174,7 +187,7 @@ class SolvedCentre:
     #: profile is paired to this fit. Overridden per concrete `*Solved` class.
     _non_solved_alternative_name = "the corresponding non-Solved fit class"
 
-    @property
+    @_cached_property
     def _beta_hat(self) -> aa.Grid2DIrregular:
         """
         The observed image-plane positions (`self.positions`) ray-traced to the source-plane, `β̂ᵢ`. Computed
@@ -222,7 +235,14 @@ class SolvedCentre:
                 f"{self._non_solved_alternative_name} with a `centre`-bearing profile such as `ag.ps.Point` "
                 f"/ `ag.ps.PointFlux`."
             )
+        return self._solved_source_plane_coordinate
 
+    @_cached_property
+    def _solved_source_plane_coordinate(self) -> Tuple[float, float]:
+        """
+        The analytically-solved source-plane centre `β*` (see `source_plane_coordinate`), computed once per fit:
+        the image-plane fits read it for every solve and the source-plane fit for every chi-squared term.
+        """
         xp = self._xp
 
         w11, w12, w21, w22 = precision_tensor_components_from(self, self.weighting)

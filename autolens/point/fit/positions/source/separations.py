@@ -24,6 +24,7 @@ import autogalaxy as ag
 
 from autolens.lens.tracer import Tracer
 from autolens.point.fit.positions.abstract import AbstractFitPositions
+from autolens.point.fit.abstract import _cached_property
 from autolens.point.fit.solved import SolvedCentre, precision_tensor_components_from
 from autolens.point.solver import PointSolver
 
@@ -125,7 +126,7 @@ class FitPositionsSource(AbstractFitPositions):
             xp=xp,
         )
 
-    @property
+    @_cached_property
     def model_data(self) -> aa.Grid2DIrregular:
         """
         Returns the source-plane model positions of the point source, which are the positions of the image-plane
