@@ -123,7 +123,9 @@ def _memoised(fit, key, compute):
 
     A traced value is stored only when the fit itself was built inside a trace (its tracer holds tracers). A fit
     built outside a trace and first read inside one (e.g. closed over by a jitted function) recomputes on every
-    read instead, as before the memo existed, so it can never keep a tracer that outlives its trace.
+    read instead, as before the memo existed, so such a fit never keeps a tracer that outlives its trace. (A fit
+    built inside a trace whose memoised property is first read inside a further transform nested in that trace
+    would store the inner tracer; no point-fit code path does this.)
     """
     cache = _fit_cache_of(fit)
     try:
