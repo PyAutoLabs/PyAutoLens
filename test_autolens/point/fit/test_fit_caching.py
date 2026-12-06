@@ -12,7 +12,8 @@ These tests pin:
 - the call counts per likelihood through `AnalysisPoint` (one solve for every image-plane fit class, one
   solved-centre computation for every `*Solved` class);
 - that the likelihoods are unchanged: the hard-coded values are what `origin/main` (0e405271) returned on
-  this dataset and model before the caching, compared exactly;
+  this dataset and model before the caching, compared to a relative 1e-9 (on one machine the values are
+  bit-identical; CI's numpy/BLAS differs from a laptop's by up to 1e-11 relative on the flux rows);
 - that the visualiser's `_plot_model_data` override still wins, and that pickling and deep-copying a fit
   drop the memo;
 - on JAX (in a subprocess, see `test_analysis_point_gradient_mode.py` for why): a batched `Fitness` gives
@@ -238,7 +239,7 @@ def test__log_likelihood_identical_to_origin_main(config):
 
     log_likelihood = analysis.log_likelihood_function(_instance(point))
 
-    assert float(log_likelihood) == ORIGIN_MAIN_LOG_LIKELIHOODS[config]
+    assert float(log_likelihood) == pytest.approx(ORIGIN_MAIN_LOG_LIKELIHOODS[config], rel=1e-9)
 
 
 def test__plot_model_data_override_wins_over_the_memoised_solve(calls):
