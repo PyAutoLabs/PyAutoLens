@@ -96,6 +96,34 @@ def test__for_limits_and_scale():
     )
 
 
+def test__small_datasets_env_does_not_shrink_the_lattice(monkeypatch, concrete):
+    from autolens.point.solver.certified import lattice as L
+
+    monkeypatch.setenv("PYAUTO_SMALL_DATASETS", "1")
+    L.lattice.cache_clear()
+    try:
+        # a 12" box at the 0.4" galaxy scale needs a 32 x 32 step-0 grid; the env var would cap it at 16 x 16 of
+        # 0.6" (9.6"), leaving the box uncovered. `lattice` raises unless its triangles cover the box.
+        L.lattice((0.0, 0.0), (6.0, 6.0), 0.4)
+
+        solver = al.CertifiedPointSolver.for_limits_and_scale(
+            y_min=-6.0, y_max=6.0, x_min=-6.0, x_max=6.0
+        )
+        result = solver.solve_result(
+            tracer=isothermal_shear_tracer(), source_plane_coordinate=SOURCES[0]
+        )
+    finally:
+        L.lattice.cache_clear()
+
+    assert not bool(result.flag)
+    expected = _images(concrete[0])
+    pairs, unmatched_expected, unmatched_returned = match_one_to_one(
+        expected, _images(result), tol=1e-8
+    )
+    assert len(pairs) == len(expected) > 0
+    assert unmatched_expected == [] and unmatched_returned == []
+
+
 def test__invalid_construction_raises():
     with pytest.raises(ValueError):
         al.CertifiedPointSolver(-1.0, 1.0, -1.0, 1.0, slot_rule="R8")
