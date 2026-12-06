@@ -103,8 +103,11 @@ class AnalysisPoint(
         solver
             Solves the lens equation in order to determine the image-plane positions of a point source by ray-tracing
             triangles to and from the source-plane. At construction, a warning is logged if observed positions lie
-            within two initial triangle scales plus three position sigmas of a grid edge, or outside it. This
-            diagnostic does not establish image completeness across the model prior and never changes the grid.
+            within two initial triangle scales plus three position sigmas of a grid edge, or outside it (three
+            position sigmas alone for the `CertifiedPointSolver`, whose guarantee covers every image inside its
+            box). This diagnostic does not establish image completeness across the model prior and never changes
+            the grid. A solver with a `fallback()` (the `CertifiedPointSolver`) is offered to the search as a
+            fallback analysis (`fallback_analysis`), which re-scores the models whose solve is flagged.
         fit_positions_cls
             The class used to fit the positions of the point source dataset, which could be an image-plane or
             source-plane chi-squared.
@@ -195,15 +198,20 @@ class AnalysisPoint(
     def _check_solver_extent(self):
         """Diagnose observed-position coverage once, outside likelihood tracing.
 
-        The margin is two initial triangle scales plus three position sigmas.
+        The margin is two initial triangle scales plus three position sigmas: the triangle `PointSolver` can
+        miss images within about two of its initial triangles of the grid edge. The `CertifiedPointSolver`
+        guarantees every image inside its box, so its margin is the three position sigmas alone.
         This is a data-based hint, not a completeness test over the model prior.
         Custom solvers without rectangular bounds and absent/invalid diagnostic
         inputs are left to their existing validation paths.
         """
+        from autolens.point.solver.certified.solver import CertifiedPointSolver
+
         positions = getattr(self.dataset, "positions", None)
         noise = getattr(self.dataset, "positions_noise_map", None)
         if positions is None or noise is None or self.solver is None:
             return
+        certified = isinstance(self.solver, CertifiedPointSolver)
         try:
             bounds = np.asarray(
                 [
@@ -214,7 +222,7 @@ class AnalysisPoint(
                 ],
                 dtype=float,
             )
-            scale = float(self.solver.scale)
+            scale = 0.0 if certified else float(self.solver.scale)
             positions = np.asarray(getattr(positions, "array", positions), dtype=float)
             noise = np.asarray(getattr(noise, "array", noise), dtype=float)
             if positions.ndim != 2 or positions.shape[1] != 2 or not len(positions):
@@ -225,7 +233,7 @@ class AnalysisPoint(
         if (
             not np.all(np.isfinite(bounds))
             or not np.isfinite(scale)
-            or scale <= 0
+            or (scale <= 0 and not certified)
             or not np.all(np.isfinite(positions))
             or not np.all(np.isfinite(noise))
             or np.any(noise < 0)
@@ -237,14 +245,17 @@ class AnalysisPoint(
         margin = (2 * scale + 3 * noise)[:, None]
         if np.any(positions - lower <= margin) or np.any(upper - positions <= margin):
             logger.warning(
-                "PointSolver extent %s is too close to, or excludes, observed "
-                "positions for dataset %r (margin: 2 * initial scale + 3 * "
-                "position sigma). Images near or beyond the grid edge may be "
-                "missed. Enlarge the solver grid and check the model prior: "
-                "covering observed positions does not guarantee image "
+                "%s extent %s is too close to, or excludes, observed "
+                "positions for dataset %r (margin: %s). Images near or beyond the "
+                "grid edge may be missed. Enlarge the solver grid and check the "
+                "model prior: covering observed positions does not guarantee image "
                 "completeness across the model prior.",
+                type(self.solver).__name__,
                 tuple(bounds.tolist()),
                 getattr(self.dataset, "name", None),
+                "3 * position sigma"
+                if certified
+                else "2 * initial scale + 3 * position sigma",
             )
         elif not is_test_mode() and os.environ.get("PYAUTO_SMALL_DATASETS") != "1":
             midpoint = (lower + upper) / 2
@@ -258,6 +269,30 @@ class AnalysisPoint(
                     "after checking image completeness across the model prior.",
                     getattr(self.dataset, "name", None),
                 )
+
+    def fallback_analysis(self) -> Optional["AnalysisPoint"]:
+        """
+        The analysis PyAutoFit re-scores a resampled model with (`af.Analysis.fallback_analysis`): a copy of this
+        analysis whose solver is `solver.fallback()`, or `None` when the solver has no fallback (the triangle
+        `PointSolver`).
+
+        With the `CertifiedPointSolver` a flagged solve makes the log likelihood NaN, which the search resamples.
+        Inside a JAX trace (a batched or jitted likelihood) the solver cannot re-solve on its own, so
+        `Fitness.call_wrap` sends exactly those rows through this analysis: its solver has twice the slots and a
+        quarter of the stop scale, and certifies most of the solves the primary flagged (52-100 % in the phase 2
+        campaign's Nautilus fits). On the concrete path (NumPy, eager JAX) the solver has already tried its
+        fallback inside the likelihood. The fallback solver is cached on the solver, so its compiled solves are
+        shared by every rescued row.
+        """
+        fallback = getattr(self.solver, "fallback", None)
+        if not callable(fallback) or getattr(self.solver, "slot_rule", None) == "R7B":
+            # no fallback, or the solver already is one (a fallback does not fall back again)
+            return None
+        import copy
+
+        analysis = copy.copy(self)
+        analysis.solver = fallback()
+        return analysis
 
     def log_likelihood_function(self, instance):
         """

@@ -38,16 +38,31 @@ CUT_BLOCK = 30  # SIE curve blocks of 30 consecutive samples (24 blocks)
 
 # ============================================================================ slot rules
 _SLOTS_128 = dict(K=128, K_newton=32, cut_C=128, cut_Cr=256, faint_C=128)
+_SLOTS_256 = dict(K=256, K_newton=64, cut_C=256, cut_Cr=512, faint_C=256)
 _SLOTS_512 = dict(K=512, K_newton=64, cut_C=512, cut_Cr=1024, faint_C=512)
 E_SMALL = 45  # elliptical dPIEs (halos + members) up to which a cluster gets 128 slots
 
 
 def slot_rule_p7(scale, n_edpie):
     """
-    Default slots (frozen 2026-11-30 on the project's tuning sets): galaxy scale (start scale < 1") -> 128 slots;
-    cluster scale with at most E_SMALL elliptical dPIEs -> 128; more -> 512 (Newton 32 / 64, cut slots K / 2K,
-    faint slots K). A wrong slot count raises a flag; it cannot lose an image silently.
+    Default slots: galaxy scale (start scale < 1") -> 128 slots; cluster scale with at most E_SMALL elliptical
+    dPIEs -> 128; more -> 256 (Newton 32 / 64, cut slots K / 2K, faint slots K). A wrong slot count raises a flag;
+    it cannot lose an image silently.
+
+    Frozen 2026-11-30 on the project's tuning sets with 512 slots above E_SMALL; lowered to 256 on 2026-12-06 by
+    the phase 2 campaign (``point_solver_robust`` results/phase2, rule ``R7c256``): on the 40 frozen validation
+    sets (6,514 problems) 0 images lost and 0 silent with the fallback, flags 25 -> 41 of the 760 problems where
+    the rule gives 256, all absorbed by the fallback; realistic catalogues (SMACS-like, A2744) solve in 0.53-0.68 x
+    the CPU wall time (0.75-0.92 x on an A100). The fallback keeps the frozen counts (``slot_rule_p7_fallback``).
     """
+    E = int(n_edpie or 0)
+    if scale < 1.0 or E <= E_SMALL:
+        return dict(_SLOTS_128)
+    return dict(_SLOTS_256)
+
+
+def _slot_rule_p7_frozen(scale, n_edpie):
+    """The 2026-11-30 frozen default (512 slots above E_SMALL), the base the fallback doubles."""
     E = int(n_edpie or 0)
     if scale < 1.0 or E <= E_SMALL:
         return dict(_SLOTS_128)
@@ -55,8 +70,11 @@ def slot_rule_p7(scale, n_edpie):
 
 
 def slot_rule_p7_fallback(scale, n_edpie):
-    """Fallback of slot_rule_p7 (used with stop_scale / 4): every slot count doubled (512 -> 1024 search slots)."""
-    d = slot_rule_p7(scale, n_edpie)
+    """
+    Fallback of slot_rule_p7 (used with stop_scale / 4): the frozen 2026-11-30 counts doubled (128 -> 256 search
+    slots, 512 -> 1024 above E_SMALL elliptical dPIEs), unchanged by the 256-slot default.
+    """
+    d = _slot_rule_p7_frozen(scale, n_edpie)
     return {k: (2 * v if k != "K_newton" else 64) for k, v in d.items()} | (
         {"cut_C": 512} if d["K"] == 512 else {}
     )

@@ -242,7 +242,7 @@ class CertifiedPointSolver:
         stop_scale: float = 0.01,
         magnification_threshold: float = 0.1,
         slot_rule: str = "R7",
-        repair: bool = True,
+        repair: bool = False,
     ):
         """
         A certified image finder for point sources: every image with ``|mu| > magnification_threshold`` inside the
@@ -272,11 +272,14 @@ class CertifiedPointSolver:
             Images with ``|mu|`` at or below this are not returned; cells proven to hold only points below it do not
             raise the flag.
         slot_rule
-            ``"R7"`` (the default slots: 128 search slots, 512 for models with more than 45 elliptical dPIEs at
-            cluster scale) or ``"R7B"`` (the fallback's, every slot count doubled).
+            ``"R7"`` (the default slots: 128 search slots, 256 for models with more than 45 elliptical dPIEs at
+            cluster scale) or ``"R7B"`` (the fallback's: 256 search slots, 1024 above 45 elliptical dPIEs).
         repair
             Polar Newton repair next to zero-core centres in uncertified cells: extra, uncertified images in
-            flagged solves. Changes no flag or count.
+            flagged solves. Changes no flag or count. Off by default: a model-fit never scores a flagged solve
+            (``solve_with_flag``), so the repair's images would never reach a likelihood, and it costs about 10 %
+            per solve and a quarter of the compile time on zero-core models. Turn it on for diagnostic
+            ``solve_result`` calls on flagged models.
         """
         if slot_rule not in ("R7", "R7B"):
             raise ValueError(f"slot_rule must be 'R7' or 'R7B', not {slot_rule!r}")
@@ -293,6 +296,21 @@ class CertifiedPointSolver:
             raise ValueError("the field box must have y_max > y_min and x_max > x_min")
         self._plans = {}
         self._jitted = {}
+        self._fallback = None
+
+    def __getstate__(self):
+        # the compile caches and the cached fallback hold jitted functions and plans; they are rebuilt on first use
+        state = self.__dict__.copy()
+        state["_plans"] = {}
+        state["_jitted"] = {}
+        state["_fallback"] = None
+        return state
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        self.__dict__.setdefault("_plans", {})
+        self.__dict__.setdefault("_jitted", {})
+        self.__dict__.setdefault("_fallback", None)
 
     # ------------------------------------------------------------------ construction
     @classmethod
@@ -303,7 +321,7 @@ class CertifiedPointSolver:
         stop_scale: float = 0.01,
         magnification_threshold: float = 0.1,
         slot_rule: str = "R7",
-        repair: bool = True,
+        repair: bool = False,
     ):
         """
         A solver whose field box is the grid's full extent: its pixel centres plus half a pixel on every side.
@@ -334,7 +352,7 @@ class CertifiedPointSolver:
         stop_scale: float = 0.01,
         magnification_threshold: float = 0.1,
         slot_rule: str = "R7",
-        repair: bool = True,
+        repair: bool = False,
     ):
         """A solver whose field box is the given limits."""
         return cls(
@@ -352,7 +370,20 @@ class CertifiedPointSolver:
     def fallback(self) -> "CertifiedPointSolver":
         """The fallback solver for a flagged model: same field and scale, slot rule R7B, stop scale / 4, no
         repair. Re-solve a flagged model with it once, outside the vmapped likelihood.
+
+        The instance is built once and cached on this solver (and rebuilt only if this solver's settings change),
+        so its compiled solves are reused by every flagged model rather than compiled again per call. The cache is
+        never part of the solver's pickle or pytree.
         """
+        settings = self.tree_flatten()[1]
+        cached = self.__dict__.get("_fallback")
+        if cached is not None and cached[0] == settings:
+            return cached[1]
+        fallback = self._new_fallback()
+        self._fallback = (settings, fallback)
+        return fallback
+
+    def _new_fallback(self) -> "CertifiedPointSolver":
         return CertifiedPointSolver(
             y_min=self.y_min,
             y_max=self.y_max,
@@ -563,6 +594,89 @@ class CertifiedPointSolver:
             slots=out["slots_K"][0],
             refusal_reasons=(),
         )
+
+    def solve_with_flag(
+        self,
+        tracer,
+        source_plane_coordinate,
+        xp=None,
+        plane_redshift: Optional[float] = None,
+    ):
+        """
+        Solve for the image-plane positions of a source-plane coordinate and return them with the solve's flag:
+        the call a point fit makes (``AbstractFitPositionsImagePair``), so a fit never scores a flagged solve.
+
+        Returns ``(positions, flag, magnifications)``: the positions padded with ``inf`` rows (an
+        ``aa.Grid2DIrregular``, the static shape on every path), whether the solve is flagged, and the signed
+        magnification of each row (NaN in rows that hold no image; every returned image has
+        ``|mu| > magnification_threshold``).
+
+        - **Concrete** (NumPy, or eager JAX where the flag is a value): a flagged solve is re-solved once with the
+          cached ``fallback()``. If the fallback certifies it, its images are returned with ``flag = False`` (logged
+          at debug level, not warned: a search can recover thousands of solves this way); if it is still flagged,
+          its images are returned with ``flag = True``. A refused model raises ``exc.CertifiedSolverRefused`` (a
+          ``FitException``: a fit resamples), as ``solve`` does.
+        - **Traced** (inside ``jax.jit`` / ``jax.vmap``): the flag is returned as a traced boolean with the
+          solve's own images. The fallback cannot run inside a trace; PyAutoFit's fallback-analysis hook re-scores
+          the model on the host instead (``AnalysisPoint.fallback_analysis``).
+
+        A fallback solver (slot rule ``"R7B"``) does not fall back again. A model whose composition is unsupported
+        raises ``exc.CertifiedSolverUnsupported`` on every path, as ``solve`` does.
+        """
+        import jax
+
+        from . import adapters
+
+        if xp is None:
+            xp = np
+        analysis = adapters.analyse(tracer=tracer, plane_redshift=plane_redshift)
+        if analysis.refusal_reasons:
+            raise exc.CertifiedSolverUnsupported(
+                "CertifiedPointSolver cannot solve this model: "
+                + "; ".join(analysis.refusal_reasons)
+            )
+        result = self.solve_result(
+            tracer=tracer,
+            source_plane_coordinate=source_plane_coordinate,
+            plane_redshift=plane_redshift,
+        )
+        if isinstance(result.flag, jax.core.Tracer):
+            return (
+                aa.Grid2DIrregular(result.positions),
+                result.flag,
+                result.magnifications,
+            )
+        if bool(result.refused):
+            raise exc.CertifiedSolverRefused(
+                "CertifiedPointSolver refused the model: " + "; ".join(result.causes())
+            )
+        flag = bool(result.flag)
+        if flag and self.slot_rule != "R7B":
+            causes = result.causes()
+            fallback_result = self.fallback().solve_result(
+                tracer=tracer,
+                source_plane_coordinate=source_plane_coordinate,
+                plane_redshift=plane_redshift,
+            )
+            if bool(fallback_result.refused):
+                raise exc.CertifiedSolverRefused(
+                    "CertifiedPointSolver refused the model: "
+                    + "; ".join(fallback_result.causes())
+                )
+            result = fallback_result
+            flag = bool(result.flag)
+            logger.debug(
+                f"CertifiedPointSolver flagged source-plane coordinate "
+                f"{tuple(float(v) for v in source_plane_coordinate)} ({'; '.join(causes)}); the fallback "
+                + ("is still flagged." if flag else "certified it.")
+            )
+        if xp is np:
+            return (
+                aa.Grid2DIrregular(values=np.asarray(result.positions)),
+                flag,
+                np.asarray(result.magnifications),
+            )
+        return aa.Grid2DIrregular(result.positions), flag, result.magnifications
 
     def solve(
         self,
