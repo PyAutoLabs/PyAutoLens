@@ -202,6 +202,8 @@ def test__fallback_analysis():
         ),
     )
     assert triangle.fallback_analysis() is None
+    # a fallback solver does not fall back again
+    assert fallback.fallback_analysis() is None
 
 
 @pytest.mark.parametrize("fit_positions_cls", FIT_CLASSES)

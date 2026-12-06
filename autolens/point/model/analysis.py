@@ -285,7 +285,8 @@ class AnalysisPoint(
         shared by every rescued row.
         """
         fallback = getattr(self.solver, "fallback", None)
-        if not callable(fallback):
+        if not callable(fallback) or getattr(self.solver, "slot_rule", None) == "R7B":
+            # no fallback, or the solver already is one (a fallback does not fall back again)
             return None
         import copy
 
