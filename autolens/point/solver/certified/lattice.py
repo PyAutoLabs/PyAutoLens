@@ -77,8 +77,12 @@ def _library_lattice(n_y: int, n_x: int, scale: float, centre: Tuple[float, floa
         CoordinateArrayTrianglesNp,
     )
 
+    # the lattice's extent is load-bearing: PYAUTO_SMALL_DATASETS must not shrink it (the field box would be uncovered)
     grid = aa.Grid2D.uniform(
-        shape_native=(n_y, n_x), pixel_scales=scale, origin=tuple(centre)
+        shape_native=(n_y, n_x),
+        pixel_scales=scale,
+        origin=tuple(centre),
+        respect_small_datasets=False,
     )
     values = np.asarray(grid.array)
     return CoordinateArrayTrianglesNp.for_limits_and_scale(
