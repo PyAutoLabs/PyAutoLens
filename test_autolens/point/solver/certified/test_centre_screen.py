@@ -53,8 +53,9 @@ def _finish_about_the_nfw_centre(profiles):
     rest = [p for p in profiles if p.__class__ not in (al.mp.NFWSph, al.mp.NFW)]
     analysis = AD.analyse(tracer_of(*profiles))
     params = AD.params_from(analysis.profiles, analysis.structure)
+    # the repair is off by default (phase 2); this module tests its NFW-centre screen, so it is turned on
     solver = al.CertifiedPointSolver.for_limits_and_scale(
-        y_min=-3.0, y_max=3.0, x_min=-3.0, x_max=3.0
+        y_min=-3.0, y_max=3.0, x_min=-3.0, x_max=3.0, repair=True
     )
     plan = solver._plan(analysis.structure)
     bounds, lammin = S._bound_objects()

@@ -131,14 +131,69 @@ class AbstractFitPositionsImagePair(AbstractFitPositions, ABC):
         return self._solved_model_data
 
     @_cached_property
-    def _solved_model_data(self) -> aa.Grid2DIrregular:
+    def _solve(self):
         """
-        The model positions solved by the point solver for the fit's source-plane centre, computed once per fit.
+        The solve of the fit's source-plane centre, computed once per fit: `(positions, flag, magnifications)`.
+
+        A solver with `solve_with_flag` (the `CertifiedPointSolver`) returns its flag and its magnifications; on
+        the concrete path it has already re-solved a flagged model with its fallback. Any other solver (the
+        triangle `PointSolver`) is solved with `solve` and never flags (`flag = False`, `magnifications = None`).
         """
-        return self.solver.solve(
+        solve_with_flag = getattr(self.solver, "solve_with_flag", None)
+        if solve_with_flag is not None:
+            return solve_with_flag(
+                tracer=self.tracer,
+                source_plane_coordinate=self.source_plane_coordinate,
+                xp=self._xp,
+                plane_redshift=self.plane_redshift,
+            )
+        positions = self.solver.solve(
             tracer=self.tracer,
             source_plane_coordinate=self.source_plane_coordinate,
             xp=self._xp,
             plane_redshift=self.plane_redshift,
             remove_infinities=False,
         )
+        return positions, False, None
+
+    @property
+    def _solved_model_data(self) -> aa.Grid2DIrregular:
+        """
+        The model positions solved by the point solver for the fit's source-plane centre, computed once per fit.
+        """
+        return self._solve[0]
+
+    @property
+    def solve_flag(self):
+        """
+        Whether the fit's solve is flagged (the solver could not certify that every image was found). `False`
+        for a solver without a flag. A traced boolean inside `jax.jit` / `jax.vmap`.
+        """
+        return self._solve[1]
+
+    @property
+    def solver_magnifications(self):
+        """
+        The signed magnification of each row of the model positions as the solver computed it (NaN in rows that
+        hold no image), or `None` when the solver does not return them.
+        """
+        return self._solve[2]
+
+    @property
+    def log_likelihood(self) -> float:
+        """
+        The log likelihood of the positions, `-0.5 * (chi_squared + noise_normalization)`, or NaN when the solve
+        is flagged.
+
+        A flagged solve may be missing images, so its chi-squared is not a valid score for the model. NaN makes
+        `Fitness` return the search's resample value, and PyAutoFit's fallback-analysis hook can then re-score the
+        model with the solver's fallback (`AnalysisPoint.fallback_analysis`). A solver without a flag gives the
+        unchanged log likelihood.
+        """
+        log_likelihood = aa.util.fit.log_likelihood_from(
+            chi_squared=self.chi_squared, noise_normalization=self.noise_normalization
+        )
+        flag = self.solve_flag
+        if flag is False:
+            return log_likelihood
+        return self._xp.where(flag, self._xp.nan, log_likelihood)

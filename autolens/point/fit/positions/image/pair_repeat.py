@@ -160,7 +160,16 @@ class FitPositionsImagePairRepeat(AbstractFitPositionsImagePair):
 
         unmatched = self._xp.logical_and(finite, self._xp.logical_not(matched))
 
-        if self.unmatched_model_policy == "magnification_filter":
+        if (
+            self.unmatched_model_policy == "magnification_filter"
+            and self.solver_magnifications is not None
+        ):
+            # The solver computed every image's magnification when it found it (the `CertifiedPointSolver`), so
+            # the Hessian is not evaluated again here. NaN rows hold no image and are not `finite` anyway.
+            magnifications = self._xp.asarray(self.solver_magnifications)
+            detectable = self._xp.abs(magnifications) >= self.magnification_threshold
+            unmatched = self._xp.logical_and(unmatched, detectable)
+        elif self.unmatched_model_policy == "magnification_filter":
             use_multi_plane = len(self.tracer.planes) > 2
             plane_j = (
                 self.tracer.extract_plane_index_of_profile(profile_name=self.name)
