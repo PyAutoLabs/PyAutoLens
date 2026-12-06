@@ -376,11 +376,11 @@ class AnalysisPoint(
         from autolens.point.fit.fluxes import FitFluxesSolved
         from autolens.point.fit.times_delays import FitTimeDelaysSolved
         import autogalaxy as ag
-        from autolens.point.fit.abstract import register_fit_cache_pytree
+        from autolens.point.fit.abstract import _register_fit_cache_pytree
 
         # Each point fit memoises its solve / solved centre / magnifications in a `_FitCache`, which
         # flattens to nothing, so no memoised (possibly traced) value crosses a jit boundary.
-        register_fit_cache_pytree()
+        _register_fit_cache_pytree()
 
         register_instance_pytree(
             FitPointDataset,

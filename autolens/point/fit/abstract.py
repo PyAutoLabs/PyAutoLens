@@ -46,7 +46,7 @@ class _FitCache:
 
     JAX: the point fits are registered as pytrees that flatten their `__dict__`
     (`AnalysisPoint._register_fit_point_pytrees`). This holder is registered there as a node with no children
-    and no aux data (`register_fit_cache_pytree`), so a flattened fit never carries a memoised value: a value
+    and no aux data (`_register_fit_cache_pytree`), so a flattened fit never carries a memoised value: a value
     computed inside a trace cannot leave `jax.jit` as a leaked tracer, and a fit passed into `jax.jit` puts no
     array in its treedef. Unflattening gives an empty memo, which refills on demand. (`autonerves.cached_property`,
     used by the imaging fits, is not used here because `register_instance_pytree` puts every `cached_property`
@@ -71,7 +71,7 @@ class _FitCache:
 _fit_cache_pytree_registered = False
 
 
-def register_fit_cache_pytree() -> None:
+def _register_fit_cache_pytree() -> None:
     """
     Register `_FitCache` with JAX as a pytree node with no children and no aux data, so flattening a point fit
     drops its memo and unflattening gives an empty one (see `_FitCache`). Idempotent.
