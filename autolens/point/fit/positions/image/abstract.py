@@ -24,6 +24,7 @@ import autoarray as aa
 import autogalaxy as ag
 
 from autolens.point.solver import PointSolver
+from autolens.point.fit.abstract import _cached_property
 from autolens.point.fit.positions.abstract import AbstractFitPositions
 from autolens.lens.tracer import Tracer
 
@@ -122,10 +123,18 @@ class AbstractFitPositionsImagePair(AbstractFitPositions, ABC):
     @property
     def model_data(self) -> aa.Grid2DIrregular:
         """
-        Returns the model positions, which are computed via the point solver.
+        Returns the model positions, which are computed via the point solver once per fit (every chi-squared
+        property reads them, so the solve is memoised, see `autolens.point.fit.abstract._FitCache`).
         """
         if self._plot_model_data is not None:
             return self._plot_model_data
+        return self._solved_model_data
+
+    @_cached_property
+    def _solved_model_data(self) -> aa.Grid2DIrregular:
+        """
+        The model positions solved by the point solver for the fit's source-plane centre, computed once per fit.
+        """
         return self.solver.solve(
             tracer=self.tracer,
             source_plane_coordinate=self.source_plane_coordinate,

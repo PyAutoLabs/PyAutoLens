@@ -24,6 +24,8 @@ use ``ag.LensCalc.from_tracer(tracer=...).magnification_2d_via_hessian_from(grid
 """
 
 from abc import ABC
+import functools
+import sys
 import numpy as np
 from typing import Optional, Tuple
 
@@ -34,6 +36,140 @@ from autolens.point.solver import PointSolver
 from autolens.lens.tracer import Tracer
 
 from autolens import exc
+
+
+class _FitCache:
+    """
+    The per-fit memo behind `_cached_property`: every expensive step of a point fit (the solve, the solved
+    source-plane centre, the magnifications) is computed once per fit instance and read back from here, so
+    one likelihood solves the lens equation once however many properties read the model positions.
+
+    JAX: the point fits are registered as pytrees that flatten their `__dict__`
+    (`AnalysisPoint._register_fit_point_pytrees`). This holder is registered there as a node with no children
+    and no aux data (`_register_fit_cache_pytree`), so a flattened fit never carries a memoised value: a value
+    computed inside a trace cannot leave `jax.jit` as a leaked tracer, and a fit passed into `jax.jit` puts no
+    array in its treedef. Unflattening gives an empty memo, which refills on demand. (`autonerves.cached_property`,
+    used by the imaging fits, is not used here because `register_instance_pytree` puts every `cached_property`
+    value into the pytree aux data.)
+
+    Pickling and deep-copying a fit also give an empty memo. A shallow `copy` shares it, which is correct while
+    the copy keeps the same tracer (as the visualiser's copies do).
+    """
+
+    __slots__ = ("values", "inputs_traced")
+
+    def __init__(self):
+        self.values = {}
+        # Whether the fit's tracer holds JAX tracers, i.e. the fit was built inside a trace. Found on the first
+        # traced value the memo is asked to store (see `_cached_property`).
+        self.inputs_traced = None
+
+    def __reduce__(self):
+        return (_FitCache, ())
+
+
+_fit_cache_pytree_registered = False
+
+
+def _register_fit_cache_pytree() -> None:
+    """
+    Register `_FitCache` with JAX as a pytree node with no children and no aux data, so flattening a point fit
+    drops its memo and unflattening gives an empty one (see `_FitCache`). Idempotent.
+    """
+    global _fit_cache_pytree_registered
+    if _fit_cache_pytree_registered:
+        return
+
+    from autonerves.jax_wrapper import register_pytree_node
+
+    register_pytree_node(
+        _FitCache,
+        lambda cache: ((), None),
+        lambda aux_data, children: _FitCache(),
+    )
+    _fit_cache_pytree_registered = True
+
+
+def _contains_tracer(value) -> bool:
+    """
+    Whether `value` (an array, an `aa` array structure, or a tuple / list of these) holds a JAX tracer. `jax` is
+    looked up in `sys.modules`: nothing can be a tracer in a process that has not imported it.
+    """
+    jax = sys.modules.get("jax")
+    if jax is None:
+        return False
+    if isinstance(value, (tuple, list)):
+        return any(_contains_tracer(item) for item in value)
+    if hasattr(value, "array") and not isinstance(value, np.ndarray):
+        value = value.array
+    return isinstance(value, jax.core.Tracer)
+
+
+def _fit_cache_of(fit) -> _FitCache:
+    """
+    The `_FitCache` of `fit`, created on first use for a fit built without `AbstractFitPoint.__init__` (e.g.
+    via `__new__`).
+    """
+    cache = fit.__dict__.get("_fit_cache")
+    if cache is None:
+        cache = _FitCache()
+        fit.__dict__["_fit_cache"] = cache
+    return cache
+
+
+def _memoised(fit, key, compute):
+    """
+    Returns the memoised value of `key` on `fit`, computing it with `compute()` the first time.
+
+    A traced value is stored only when the fit itself was built inside a trace (its tracer holds tracers). A fit
+    built outside a trace and first read inside one (e.g. closed over by a jitted function) recomputes on every
+    read instead, as before the memo existed, so such a fit never keeps a tracer that outlives its trace. (A fit
+    built inside a trace whose memoised property is first read inside a further transform nested in that trace
+    would store the inner tracer; no point-fit code path does this.)
+    """
+    cache = _fit_cache_of(fit)
+    try:
+        return cache.values[key]
+    except KeyError:
+        pass
+    value = compute()
+    if _contains_tracer(value):
+        if cache.inputs_traced is None:
+            cache.inputs_traced = _tracer_is_traced(fit)
+        if not cache.inputs_traced:
+            return value
+    cache.values[key] = value
+    return value
+
+
+def _tracer_is_traced(fit) -> bool:
+    """
+    Whether the fit's tracer (its galaxies and their profiles) holds a JAX tracer, i.e. the fit was built from
+    traced model parameters inside a trace.
+    """
+    import jax
+
+    tracer = getattr(fit, "tracer", None)
+    if tracer is None:
+        return False
+    return any(
+        isinstance(leaf, jax.core.Tracer) for leaf in jax.tree_util.tree_leaves(tracer)
+    )
+
+
+def _cached_property(func):
+    """
+    A read-only property computed once per point-fit instance and memoised in its `_FitCache` (see there for
+    why the memo is excluded from JAX pytrees). Keyed by the function's qualified name, so a subclass override
+    and the base implementation it calls never share an entry.
+    """
+    key = func.__qualname__
+
+    @functools.wraps(func)
+    def fget(self):
+        return _memoised(self, key, lambda: func(self))
+
+    return property(fget)
 
 
 class AbstractFitPoint(aa.AbstractFit, ABC):
@@ -100,6 +236,10 @@ class AbstractFitPoint(aa.AbstractFit, ABC):
 
         self.use_jax = xp is not np
 
+        # Memo of the fit's expensive steps (the solve, the solved centre, the magnifications), each computed
+        # once per fit; excluded from JAX pytrees (see `_FitCache`).
+        self._fit_cache = _FitCache()
+
     @property
     def _xp(self):
         if self.use_jax:
@@ -116,7 +256,7 @@ class AbstractFitPoint(aa.AbstractFit, ABC):
     def noise_map(self):
         return self._noise_map
 
-    @property
+    @_cached_property
     def signed_magnifications_at_positions(self) -> aa.ArrayIrregular:
         """
         The signed magnification of every observed position in the image-plane, computed from the tracer's

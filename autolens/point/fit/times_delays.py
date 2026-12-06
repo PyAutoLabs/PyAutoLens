@@ -19,7 +19,7 @@ from typing import Optional
 import autoarray as aa
 import autogalaxy as ag
 
-from autolens.point.fit.abstract import AbstractFitPoint
+from autolens.point.fit.abstract import AbstractFitPoint, _cached_property
 from autolens.lens.tracer import Tracer
 
 
@@ -81,7 +81,7 @@ class FitTimeDelays(AbstractFitPoint):
             xp=xp,
         )
 
-    @property
+    @_cached_property
     def model_data(self) -> aa.ArrayIrregular:
         """
         The model time delays of the tracer at each of the input image-plane positions.

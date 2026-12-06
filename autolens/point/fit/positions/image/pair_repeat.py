@@ -3,6 +3,7 @@ import numpy as np
 import autoarray as aa
 import autogalaxy as ag
 
+from autolens.point.fit.abstract import _cached_property
 from autolens.point.fit.positions.image.abstract import AbstractFitPositionsImagePair
 from autolens.point.fit.solved import SolvedCentre
 
@@ -105,7 +106,7 @@ class FitPositionsImagePairRepeat(AbstractFitPositionsImagePair):
     magnification_threshold = 0.1
     no_image_residual = 1.0e4
 
-    @property
+    @_cached_property
     def _distance_matrix(self):
         """
         The (n_observed, n_model) matrix of distances between every observed and model position, with
@@ -141,7 +142,7 @@ class FitPositionsImagePairRepeat(AbstractFitPositionsImagePair):
 
         return aa.ArrayIrregular(values=self._xp.min(self._distance_matrix, axis=1))
 
-    @property
+    @_cached_property
     def unmatched_model_mask(self):
         """
         Boolean mask over the model positions marking the "extra" images the policy penalizes: finite model
