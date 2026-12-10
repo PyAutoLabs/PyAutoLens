@@ -4,18 +4,6 @@
 
 These papers use PyAutoLens for modelling, simulations or analysis products. The collection is organized by topic and includes preprints. For software and method citations, see [Citations and references](citations.md).
 
-## PyAutoLens in numbers
-
-Counted on 10 December 2026. The [list of every paper checked](https://github.com/PyAutoLabs/PyAutoLens/blob/main/docs/general/pyautolens_usage_papers.csv) shows the evidence for each one.
-
-- **94 papers** use PyAutoLens, PyAutoGalaxy or PyAutoFit in their own analysis, 88 of them PyAutoLens.
-- **44 of these papers** have no PyAutoLens developer among their authors.
-- **46 institutions in 17 countries** are home to the first authors.
-- **2.68 million downloads** from PyPI since 2018, including automated installs ([pepy.tech](https://pepy.tech/projects/autolens)).
-- **189 stars** and 40 forks on [GitHub](https://github.com/PyAutoLabs/PyAutoLens).
-
-Papers were found with NASA ADS: every paper citing the PyAutoLens, PyAutoGalaxy or PyAutoFit software papers or the two AutoLens method papers, plus papers that name the software in their text. A paper counts when it says the authors ran the software themselves. Preprints and two PhD theses are included.
-
 ## Dark Matter
 
 - [A forward-modelling method to infer the dark matter particle mass from strong gravitational lenses](https://arxiv.org/abs/2010.13221)
