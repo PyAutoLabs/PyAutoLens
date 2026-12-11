@@ -38,6 +38,16 @@ directory = Path(__file__).resolve().parent
 
 
 @pytest.fixture(autouse=True)
+def clear_hessian_cache():
+    """Each test starts with an empty content-keyed `LensCalc.hessian_from` cache."""
+    from autogalaxy.operate.lens_calc import hessian_cache_clear
+
+    hessian_cache_clear()
+    yield
+    hessian_cache_clear()
+
+
+@pytest.fixture(autouse=True)
 def set_config_path(request):
     conf.instance.push(
         new_path=directory / "config",
