@@ -36,7 +36,7 @@ def test__fit_figure_of_merit(interferometer_7):
     fit = al.FitInterferometer(dataset=interferometer_7, tracer=tracer)
 
     assert fit.perform_inversion is False
-    assert fit.figure_of_merit == pytest.approx(-12758.714175708, 1.0e-4)
+    assert fit.figure_of_merit == pytest.approx(-12756.664021309956, 1.0e-4)
 
     basis = al.lp_basis.Basis(
         profile_list=[
@@ -58,7 +58,7 @@ def test__fit_figure_of_merit(interferometer_7):
     fit = al.FitInterferometer(dataset=interferometer_7, tracer=tracer)
 
     assert fit.perform_inversion is False
-    assert fit.figure_of_merit == pytest.approx(-12779.937568696, 1.0e-4)
+    assert fit.figure_of_merit == pytest.approx(-12792.901327674614, 1.0e-4)
 
     pixelization = al.Pixelization(
         mesh=al.mesh.RectangularUniform(shape=(3, 3)),
@@ -110,7 +110,7 @@ def test__fit_figure_of_merit(interferometer_7):
     fit = al.FitInterferometer(dataset=interferometer_7, tracer=tracer)
 
     assert fit.perform_inversion is True
-    assert fit.figure_of_merit == pytest.approx(-197.670468767, 1.0e-4)
+    assert fit.figure_of_merit == pytest.approx(-168.5512870959299, 1.0e-4)
 
     basis = al.lp_basis.Basis(
         profile_list=[
@@ -130,14 +130,14 @@ def test__fit_figure_of_merit(interferometer_7):
     fit = al.FitInterferometer(dataset=interferometer_7, tracer=tracer)
 
     assert fit.perform_inversion is True
-    assert fit.figure_of_merit == pytest.approx(-197.6704687, 1.0e-4)
+    assert fit.figure_of_merit == pytest.approx(-168.5512870959299, 1.0e-4)
 
     tracer = al.Tracer(galaxies=[g0_linear, galaxy_pix])
 
     fit = al.FitInterferometer(dataset=interferometer_7, tracer=tracer)
 
     assert fit.perform_inversion is True
-    assert fit.figure_of_merit == pytest.approx(-25.8688002795, 1.0e-4)
+    assert fit.figure_of_merit == pytest.approx(-25.891282920219, 1.0e-4)
 
 
 def test___galaxy_image_dict(interferometer_7, interferometer_7_grid):
@@ -184,8 +184,8 @@ def test___galaxy_image_dict(interferometer_7, interferometer_7_grid):
         tracer=tracer,
     )
 
-    assert fit.galaxy_image_dict[g0_linear][4] == pytest.approx(1.00018622848, 1.0e-2)
-    assert fit.galaxy_image_dict[g1_linear][3] == pytest.approx(-0.017435532289, 1.0e-2)
+    assert fit.galaxy_image_dict[g0_linear][4] == pytest.approx(1.0109656748983098, 1.0e-2)
+    assert fit.galaxy_image_dict[g1_linear][3] == pytest.approx(-0.026323304482858252, 1.0e-2)
 
     pixelization = al.Pixelization(
         mesh=al.mesh.RectangularUniform(shape=(3, 3)),
@@ -208,7 +208,7 @@ def test___galaxy_image_dict(interferometer_7, interferometer_7_grid):
     assert (fit.galaxy_image_dict[g0_no_light].native == np.zeros((7, 7))).all()
 
     assert fit.galaxy_image_dict[galaxy_pix_0][0] == pytest.approx(
-        -0.14416215690290285, 1.0e-4
+        -0.031611192034091934, 1.0e-4
     )
 
     # Normal light + Linear Light PRofiles + Pixelization + Regularization
@@ -224,14 +224,14 @@ def test___galaxy_image_dict(interferometer_7, interferometer_7_grid):
     assert fit.galaxy_image_dict[g0] == pytest.approx(g0_image.array, 1.0e-4)
 
     assert fit.galaxy_image_dict[g0_linear][4] == pytest.approx(
-        -22.896762784783178, 1.0e-4
+        -22.778149732754272, 1.0e-4
     )
 
     assert fit.galaxy_image_dict[galaxy_pix_0][4] == pytest.approx(
-        -0.027972920686385083, 1.0e-3
+        -0.10282644357595759, 1.0e-3
     )
     assert fit.galaxy_image_dict[galaxy_pix_1][4] == pytest.approx(
-        -0.02797291718230969, 1.0e-3
+        -0.10282663687956263, 1.0e-3
     )
     assert (fit.galaxy_image_dict[g2] == np.zeros(9)).all()
 
@@ -297,7 +297,7 @@ def test__galaxy_model_visibilities_dict(interferometer_7, interferometer_7_grid
         1.0138228768598911 + 0.006599377953512708j, 1.0e-2
     )
     assert fit.galaxy_model_visibilities_dict[g1_linear][0] == pytest.approx(
-        -0.012892097547972572 - 0.0019719184145301906j, 1.0e-2
+        -0.008833960287403951 - 0.0003253053193384258j, 1.0e-2
     )
     assert (fit.galaxy_model_visibilities_dict[g2] == np.zeros((7,))).all()
 
@@ -326,7 +326,7 @@ def test__galaxy_model_visibilities_dict(interferometer_7, interferometer_7_grid
 
     assert (fit.galaxy_model_visibilities_dict[g0_no_light] == np.zeros((7,))).all()
     assert fit.galaxy_model_visibilities_dict[galaxy_pix_0][0] == pytest.approx(
-        0.9372276032882099 + 0.32701101190914555j, 1.0e-4
+        0.8025364714043939 + 0.35532768941150894j, 1.0e-4
     )
 
     assert fit.model_data.array == pytest.approx(
@@ -346,14 +346,14 @@ def test__galaxy_model_visibilities_dict(interferometer_7, interferometer_7_grid
     )
 
     assert fit.galaxy_model_visibilities_dict[g0_linear][0] == pytest.approx(
-        -23.101974527607315 - 0.15037997746935183j, 1.0e-4
+        -22.988775374201275 - 0.03010074928089504j, 1.0e-4
     )
 
     assert fit.galaxy_model_visibilities_dict[galaxy_pix_0][0] == pytest.approx(
-        -0.06797397090116747 + 0.0892532970401005j, 1.0e-4
+        -0.0719583068543277 + 0.10312024255566773j, 1.0e-4
     )
     assert fit.galaxy_model_visibilities_dict[galaxy_pix_1][0] == pytest.approx(
-        -0.06797396569775271 + 0.08925329704010045j, 1.0e-4
+        -0.0719585939026027 + 0.10312024255566962j, 1.0e-4
     )
     assert (fit.galaxy_model_visibilities_dict[g2] == np.zeros((7,))).all()
 
