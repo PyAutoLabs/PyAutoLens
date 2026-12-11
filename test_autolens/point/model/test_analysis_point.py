@@ -287,3 +287,52 @@ def test__image__stored_for_visualization(point_dataset):
     )
 
     assert analysis.image is image
+
+
+@pytest.mark.skipif(not _jax_installed(), reason="jax not installed")
+def test__fit_for_visualization__numpy_path__matches_jax_fit(
+    positions_x2, positions_x2_noise_map
+):
+    import numpy as np
+
+    point_dataset = al.PointDataset(
+        name="point_0",
+        positions=positions_x2,
+        positions_noise_map=positions_x2_noise_map,
+    )
+
+    model = af.Collection(
+        galaxies=af.Collection(
+            lens=al.Galaxy(
+                redshift=0.5,
+                mass=al.mp.IsothermalSph(centre=(0.0, 0.0), einstein_radius=1.0),
+            ),
+            source=al.Galaxy(redshift=1.0, point_0=al.ps.PointSolved()),
+        )
+    )
+
+    analysis = al.AnalysisPoint(
+        dataset=point_dataset,
+        solver=al.m.MockPointSolver(model_positions=positions_x2),
+        fit_positions_cls=al.FitPositionsSourceSolved,
+        use_jax=True,
+    )
+
+    instance = model.instance_from_unit_vector([])
+
+    fit = analysis.fit_for_visualization(instance=instance)
+    fit_jax = analysis.fit_from(instance=instance)
+
+    # The visualization fit is on the NumPy path whatever the likelihood's backend; the search's fit is not.
+    assert fit._xp is np
+    assert fit.positions._xp is np
+    assert fit_jax._xp is not np
+
+    assert float(fit.log_likelihood) == pytest.approx(
+        float(fit_jax.log_likelihood), rel=1.0e-8
+    )
+    assert np.allclose(
+        np.asarray(fit.positions.chi_squared_map.array),
+        np.asarray(fit_jax.positions.chi_squared_map),
+        rtol=1.0e-8,
+    )
