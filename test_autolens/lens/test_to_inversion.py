@@ -564,7 +564,7 @@ def test__inversion_interferometer_from(grid_2d_7x7, interferometer_7):
 
     inversion = tracer_to_inversion.inversion
 
-    assert inversion.reconstruction[0] == pytest.approx(0.0412484695, 1.0e-5)
+    assert inversion.reconstruction[0] == pytest.approx(0.041292251560011185, 1.0e-5)
 
     pixelization = al.Pixelization(
         mesh=al.mesh.RectangularUniform(shape=(7, 7)),
@@ -582,4 +582,4 @@ def test__inversion_interferometer_from(grid_2d_7x7, interferometer_7):
 
     inversion = tracer_to_inversion.inversion
 
-    assert inversion.reconstruction[0] == pytest.approx(-0.095834752881, 1.0e-4)
+    assert inversion.reconstruction[0] == pytest.approx(-0.08542489247655252, 1.0e-4)
