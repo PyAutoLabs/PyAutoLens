@@ -384,6 +384,35 @@ class AnalysisPoint(
             xp=self._xp,
         )
 
+    def fit_for_visualization(self, instance) -> FitPointDataset:
+        """
+        Build the `FitPointDataset` used by the visualizer, always on the NumPy path.
+
+        On the JAX path the fit's Hessian at the observed positions (for the precision tensor of the chi-squared
+        map and for the magnifications) is an un-jitted `jax.jacfwd` call: for a multi-plane cluster tracer each
+        one traces the whole deflection graph, taking seconds for a handful of points, and every quick update,
+        `visualize` and `visualize_combined` repeats it for every source. The NumPy finite-difference Hessian
+        takes a fraction of a second. Visualization runs on the max-likelihood instance only, so it is computed
+        with NumPy whatever the likelihood's backend: figures and printed values agree with the JAX fit to
+        round-off (the Hessians differ by ~1e-12). The likelihood used by the search (`fit_from`) is unchanged.
+
+        Parameters
+        ----------
+        instance
+            The maximum log likelihood model instance being visualized.
+        """
+        tracer = self.tracer_via_instance_from(instance=instance)
+
+        return FitPointDataset(
+            dataset=self.dataset,
+            tracer=tracer,
+            solver=self.solver,
+            fit_positions_cls=self.fit_positions_cls,
+            fit_flux_cls=self.fit_flux_cls,
+            fit_time_delays_cls=self.fit_time_delays_cls,
+            xp=np,
+        )
+
     @staticmethod
     def _register_fit_point_pytrees() -> None:
         """Register every type reachable from a ``FitPointDataset`` return value
