@@ -29,6 +29,7 @@ from autogalaxy.interferometer.fit_interferometer import (
     _has_light_profile_non_linear,
     _require_no_array_free_overrides,
     _require_transformer,
+    galaxy_signal_to_noise_map_dict_from,
     sparse_chi_squared_from,
     sparse_profile_terms_from,
     uses_precomputed_data_term_from,
@@ -415,10 +416,13 @@ class FitInterferometer(aa.FitInterferometer, AbstractFitInversion):
         `autoarray.fit.fit_interferometer.dirty_model_image_natural_from`).
 
         It is the model counterpart of the dataset's `dirty_image_natural` and needs no visibilities, so it is
-        how a fit on an array-free dataset is visualized. It is available on any dataset carrying a
-        `sparse_operator` (array-free, or in-memory after `apply_sparse_operator()`); otherwise it raises an
-        `aa.exc.DatasetException`.
+        how a fit on an array-free dataset is visualized. It uses the `sparse_operator` when the dataset carries one
+        (array-free, or in-memory after `apply_sparse_operator()`); otherwise it is formed from the model visibilities
+        with the dataset's transformer (`aa.FitInterferometer.dirty_model_image_natural`), the same image.
         """
+        if getattr(self.dataset, "sparse_operator", None) is None:
+            return super().dirty_model_image_natural
+
         return aa.fit.fit_interferometer.dirty_model_image_natural_from(
             dataset=self.dataset, image=self.model_image_natural
         )
@@ -437,27 +441,20 @@ class FitInterferometer(aa.FitInterferometer, AbstractFitInversion):
         )
 
     @property
-    def galaxy_signal_to_noise_map_dict(self) -> Dict[ag.Galaxy, np.ndarray]:
+    def galaxy_signal_to_noise_map_dict(self) -> Dict[ag.Galaxy, aa.Array2D]:
         """
-        A dictionary which associates every galaxy in the tracer with its signal-to-noise map.
+        A dictionary which associates every galaxy in the tracer with its signal-to-noise map, used by
+        `AdaptImages.from_result` (via `Result.subtracted_signal_to_noise_map_galaxy_dict`) to set up S/N adapt
+        images for an interferometer fit.
 
-        This signal-to-noise map is the signal-to-noise map of the sum of:
-
-        - The images of all ordinary light profiles in that tracer summed.
-        - The images of all linear objects (e.g. linear light profiles / pixelizations), where the images are solved
-          for first via the inversion.
-
-        For modeling, this dictionary is used to set up the `adapt_images` that adapt certain pixelizations to the
-        data being fitted.
+        An interferometer has no per-pixel image-plane noise, so each map is the galaxy's (lensed) model image
+        (`galaxy_image_dict`, the sum of its ordinary light profiles and its solved linear objects) rescaled so its
+        peak equals the peak of the galaxy's dirty matched-filter S/N: the naturally weighted, normalised dirty
+        image of its model visibilities divided by `dirty_noise_level`, i.e. its S/N per synthesised beam. The map
+        keeps the deconvolved shape of the model and the absolute S/N scale the data detect it at (PyAutoArray#731);
+        see `autogalaxy.interferometer.fit_interferometer.galaxy_signal_to_noise_map_dict_from`.
         """
-        galaxy_image_dict = self.galaxy_image_dict
-
-        galaxy_signal_to_noise_map_dict = {}
-
-        for galaxy, image in galaxy_image_dict.items():
-            galaxy_signal_to_noise_map_dict[galaxy] = image / self.dirty_noise_map
-
-        return galaxy_signal_to_noise_map_dict
+        return galaxy_signal_to_noise_map_dict_from(fit=self)
 
     @property
     def galaxy_model_visibilities_dict(self) -> Dict[ag.Galaxy, np.ndarray]:

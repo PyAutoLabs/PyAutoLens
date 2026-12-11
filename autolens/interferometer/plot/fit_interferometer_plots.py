@@ -8,6 +8,7 @@ import autogalaxy as ag
 from autogalaxy.util.plot_utils import plot_array
 from autoarray.plot.yx import plot_yx
 from autoarray.plot.utils import subplots, save_figure, conf_subplot_figsize, tight_layout
+from autoarray.plot.utils import cb_unit_interferometer_dirty, cb_unit_interferometer_image
 from autoarray.inversion.mappers.abstract import Mapper
 from autoarray.inversion.plot.mapper_plots import plot_mapper
 from autolens.lens.plot.tracer_plots import plane_image_from
@@ -136,6 +137,7 @@ def _plot_source_plane(fit, ax, plane_index, zoom_to_brightest=True,
             title=title,
             colormap=colormap, use_log10=use_log10, vmax=vmax,
             lines=lines, line_colors=line_colors,
+            cb_unit=cb_unit_interferometer_image(),
         )
     else:
         try:
@@ -156,6 +158,7 @@ def _plot_source_plane(fit, ax, plane_index, zoom_to_brightest=True,
                 interpolated=interpolated,
                 lines=lines,
                 line_colors=line_colors,
+                cb_unit=cb_unit_interferometer_image(),
             )
         except Exception as exc:
             logger.warning(f"Could not plot source reconstruction for plane {plane_index}: {exc}")
@@ -249,12 +252,15 @@ def subplot_fit(
         axes_flat = list(axes.flatten())
 
         plot_array(array=fit.dataset.dirty_image_natural, ax=axes_flat[0],
-                   title=_pf("Dirty Image (Natural)"), colormap=colormap)
+                   title=_pf("Dirty Image (Natural)"), colormap=colormap,
+                   cb_unit=cb_unit_interferometer_dirty())
         plot_array(array=fit.dirty_model_image_natural, ax=axes_flat[1],
                    title=_pf("Dirty Model Image (Natural)"), colormap=colormap,
-                   lines=image_plane_lines, line_colors=image_plane_line_colors)
+                   lines=image_plane_lines, line_colors=image_plane_line_colors,
+                   cb_unit=cb_unit_interferometer_dirty())
         plot_array(array=fit.dirty_residual_map_natural, ax=axes_flat[2],
-                   title=_pf("Dirty Residual Map (Natural)"), colormap=colormap)
+                   title=_pf("Dirty Residual Map (Natural)"), colormap=colormap,
+                   cb_unit=cb_unit_interferometer_dirty())
         _plot_source_plane(fit, axes_flat[3], final_plane_index,
                            zoom_to_brightest=True, colormap=colormap,
                            title=_pf("Source Plane (Zoomed)"),
@@ -284,24 +290,27 @@ def subplot_fit(
 
     source_vmax = _get_source_vmax(fit)
 
-    # Panel 0: amplitudes vs UV-distances
+    dirty_normalized_residual_map = fit.dirty_normalized_residual_map
+
+    # Panel 0: visibility amplitudes of the data vs UV-distance (kilo-wavelengths)
     plot_yx(
-        y=np.real(fit.residual_map),
+        y=np.asarray(fit.dataset.amplitudes),
         x=fit.dataset.uv_distances / 10 ** 3.0,
         ax=axes_flat[0],
         title=_pf("Amplitudes vs UV-Distance"),
-        xtick_suffix='"',
+        xlabel=r"k$\lambda$",
         ytick_suffix="Jy",
         plot_axis_type="scatter",
     )
 
-    plot_array(array=fit.dirty_image, ax=axes_flat[1], title=_pf("Dirty Image"),
-               colormap=colormap)
+    # Panel 1: the naturally weighted, normalised dirty image (Jy/beam)
+    plot_array(array=fit.dataset.dirty_image_natural, ax=axes_flat[1], title=_pf("Dirty Image"),
+               colormap=colormap, cb_unit=cb_unit_interferometer_dirty())
 
     # Panel 2: dirty model image with critical curves
-    plot_array(array=fit.dirty_model_image, ax=axes_flat[2], title=_pf("Dirty Model Image"),
+    plot_array(array=fit.dirty_model_image_natural, ax=axes_flat[2], title=_pf("Dirty Model Image"),
                colormap=colormap, lines=image_plane_lines,
-               line_colors=image_plane_line_colors)
+               line_colors=image_plane_line_colors, cb_unit=cb_unit_interferometer_dirty())
 
     # The right-hand column holds the three source panels, as in the imaging
     # `fit.png`. With `source_interpolated` (the default) and an irregular-mesh
@@ -319,8 +328,9 @@ def subplot_fit(
                        vmax=source_vmax)
 
     # Panel 4: dirty residual map
-    plot_array(array=fit.dirty_residual_map, ax=axes_flat[4],
-               title=_pf("Dirty Residual Map"), colormap=colormap)
+    plot_array(array=fit.dirty_residual_map_natural, ax=axes_flat[4],
+               title=_pf("Dirty Residual Map"), colormap=colormap,
+               cb_unit=cb_unit_interferometer_dirty())
 
     # Panel 5: normalized residual vs UV-distances (real)
     plot_yx(
@@ -328,7 +338,7 @@ def subplot_fit(
         x=fit.dataset.uv_distances / 10 ** 3.0,
         ax=axes_flat[5],
         title=_pf("Normalized Residual Map (Real)"),
-        xtick_suffix='"',
+        xlabel=r"k$\lambda$",
         ytick_suffix=r"$\sigma$",
         plot_axis_type="scatter",
     )
@@ -339,7 +349,7 @@ def subplot_fit(
         x=fit.dataset.uv_distances / 10 ** 3.0,
         ax=axes_flat[6],
         title=_pf("Normalized Residual Map (Imag)"),
-        xtick_suffix='"',
+        xlabel=r"k$\lambda$",
         ytick_suffix=r"$\sigma$",
         plot_axis_type="scatter",
     )
@@ -362,12 +372,12 @@ def subplot_fit(
                            line_colors=source_plane_line_colors,
                            vmax=source_vmax, zoom_extent_scale=2.0)
 
-    plot_array(array=fit.dirty_normalized_residual_map, ax=axes_flat[8],
+    plot_array(array=dirty_normalized_residual_map, ax=axes_flat[8],
                title=_pf("Dirty Normalized Residual Map"), colormap=colormap, cb_unit=r"$\sigma$")
 
     # Panel 9: clipped to ±1σ
     plot_array(
-        fit.dirty_normalized_residual_map,
+        dirty_normalized_residual_map,
         ax=axes_flat[9],
         title=_pf(r"Normalized Residual Map $1\sigma$"),
         colormap=colormap,
@@ -375,7 +385,7 @@ def subplot_fit(
         cb_unit=r"$\sigma$",
     )
 
-    plot_array(array=fit.dirty_chi_squared_map, ax=axes_flat[10],
+    plot_array(array=dirty_normalized_residual_map**2.0, ax=axes_flat[10],
                title=_pf("Dirty Chi-Squared Map"), colormap=colormap, cb_unit=r"$\chi^2$")
 
     # Panel 11: source plane not zoomed with caustics
@@ -406,6 +416,10 @@ def subplot_fit_dirty_images(
     Panels (row-major order):
       Dirty Image | Dirty Signal-To-Noise Map | Dirty Model Image (critical curves)
       Dirty Residual Map | Dirty Norm Residual Map | Dirty Chi-Squared Map
+
+    Every dirty image is naturally weighted and normalised (Jy/beam). The S/N and normalised
+    residual maps divide by ``fit.dirty_noise_level`` (S/N per beam; pure noise has unit rms)
+    and the chi-squared map is the normalised residual map squared.
 
     On an array-free dataset (``fit.dataset.is_array_free``) a 1 × 3 subplot of the
     natural-weighted dirty image, dirty model image and dirty residual map is written instead.
@@ -438,13 +452,15 @@ def subplot_fit_dirty_images(
 
         plot_array(array=fit.dataset.dirty_image_natural, ax=axes_flat[0],
                    title=_pf("Dirty Image (Natural)"), colormap=colormap,
-                   use_log10=use_log10)
+                   use_log10=use_log10, cb_unit=cb_unit_interferometer_dirty())
         plot_array(array=fit.dirty_model_image_natural, ax=axes_flat[1],
                    title=_pf("Dirty Model Image (Natural)"), colormap=colormap,
                    use_log10=use_log10, lines=image_plane_lines,
-                   line_colors=image_plane_line_colors)
+                   line_colors=image_plane_line_colors,
+                   cb_unit=cb_unit_interferometer_dirty())
         plot_array(array=fit.dirty_residual_map_natural, ax=axes_flat[2],
-                   title=_pf("Dirty Residual Map (Natural)"), colormap=colormap)
+                   title=_pf("Dirty Residual Map (Natural)"), colormap=colormap,
+                   cb_unit=cb_unit_interferometer_dirty())
 
         tight_layout()
         save_figure(fig, path=output_path, filename="fit_dirty_images", format=output_format)
@@ -453,18 +469,22 @@ def subplot_fit_dirty_images(
     fig, axes = subplots(2, 3, figsize=conf_subplot_figsize(2, 3))
     axes_flat = list(axes.flatten())
 
-    plot_array(array=fit.dirty_image, ax=axes_flat[0], title=_pf("Dirty Image"),
-               colormap=colormap, use_log10=use_log10)
+    dirty_normalized_residual_map = fit.dirty_normalized_residual_map
+
+    plot_array(array=fit.dataset.dirty_image_natural, ax=axes_flat[0], title=_pf("Dirty Image"),
+               colormap=colormap, use_log10=use_log10, cb_unit=cb_unit_interferometer_dirty())
     plot_array(array=fit.dirty_signal_to_noise_map, ax=axes_flat[1],
-               title=_pf("Dirty Signal-To-Noise Map"), colormap=colormap)
-    plot_array(array=fit.dirty_model_image, ax=axes_flat[2],
+               title=_pf("Dirty Signal-To-Noise Map"), colormap=colormap, cb_unit="")
+    plot_array(array=fit.dirty_model_image_natural, ax=axes_flat[2],
                title=_pf("Dirty Model Image"), colormap=colormap, use_log10=use_log10,
-               lines=image_plane_lines, line_colors=image_plane_line_colors)
-    plot_array(array=fit.dirty_residual_map, ax=axes_flat[3],
-               title=_pf("Dirty Residual Map"), colormap=colormap)
-    plot_array(array=fit.dirty_normalized_residual_map, ax=axes_flat[4],
+               lines=image_plane_lines, line_colors=image_plane_line_colors,
+               cb_unit=cb_unit_interferometer_dirty())
+    plot_array(array=fit.dirty_residual_map_natural, ax=axes_flat[3],
+               title=_pf("Dirty Residual Map"), colormap=colormap,
+               cb_unit=cb_unit_interferometer_dirty())
+    plot_array(array=dirty_normalized_residual_map, ax=axes_flat[4],
                title=_pf("Dirty Normalized Residual Map"), colormap=colormap, cb_unit=r"$\sigma$")
-    plot_array(array=fit.dirty_chi_squared_map, ax=axes_flat[5],
+    plot_array(array=dirty_normalized_residual_map**2.0, ax=axes_flat[5],
                title=_pf("Dirty Chi-Squared Map"), colormap=colormap, cb_unit=r"$\chi^2$")
 
     tight_layout()
@@ -532,7 +552,7 @@ def subplot_fit_interferometer_combined(
         array_free = fit.dataset.is_array_free
 
         plot_array(
-            array=fit.dataset.dirty_image_natural if array_free else fit.dirty_image,
+            array=fit.dataset.dirty_image_natural,
             ax=row_axes[0],
             title=_pf(
                 f"Dirty Image (Natural) (ch {row})"
@@ -540,15 +560,17 @@ def subplot_fit_interferometer_combined(
                 else f"Dirty Image (ch {row})"
             ),
             colormap=colormap,
+            cb_unit=cb_unit_interferometer_dirty(),
         )
 
         plot_array(
-            array=fit.dirty_model_image_natural if array_free else fit.dirty_model_image,
+            array=fit.dirty_model_image_natural,
             ax=row_axes[1],
             title=_pf("Dirty Model Image (Natural)" if array_free else "Dirty Model Image"),
             colormap=colormap,
             lines=ip_lines,
             line_colors=ip_colors,
+            cb_unit=cb_unit_interferometer_dirty(),
         )
 
         try:
@@ -570,6 +592,7 @@ def subplot_fit_interferometer_combined(
                 ax=row_axes[3],
                 title=_pf("Dirty Residual Map (Natural)"),
                 colormap=colormap,
+                cb_unit=cb_unit_interferometer_dirty(),
             )
         else:
             plot_array(
@@ -629,25 +652,23 @@ def subplot_fit_real_space(
         # Parametric source: image-plane model image + source-plane image
         grid = fit.dataset.real_space_mask.derive_grid.all_false
         image = tracer.image_2d_from(grid=grid)
-        plot_array(array=image, ax=axes_flat[0], title=_pf("Image"), colormap=colormap)
+        plot_array(array=image, ax=axes_flat[0], title=_pf("Image"), colormap=colormap,
+                   cb_unit=cb_unit_interferometer_image())
 
         _plot_source_plane(fit, axes_flat[1], final_plane_index,
                            zoom_to_brightest=True, colormap=colormap,
                            title=_pf("Source Plane (Zoomed)"),
                            lines=source_plane_lines, line_colors=source_plane_line_colors)
     else:
-        # Pixelized source: dirty model image + source reconstruction
-        # An array-free dataset has no transformer: its dirty model image is the
-        # natural-weighted one formed from the sparse terms.
+        # Pixelized source: dirty model image + source reconstruction. The dirty model image is
+        # the naturally weighted, normalised one (Jy/beam), formed from the visibilities or, on
+        # an array-free dataset, from the sparse terms.
         plot_array(
-            array=(
-                fit.dirty_model_image_natural
-                if fit.dataset.is_array_free
-                else fit.dirty_model_image
-            ),
+            array=fit.dirty_model_image_natural,
             ax=axes_flat[0],
             title=_pf("Reconstructed Image"),
             colormap=colormap,
+            cb_unit=cb_unit_interferometer_dirty(),
         )
         _plot_source_plane(fit, axes_flat[1], final_plane_index,
                            zoom_to_brightest=True, colormap=colormap,
@@ -723,15 +744,14 @@ def subplot_tracer_from_fit(
     axes_flat = list(axes.flatten())
 
     # Panel 0: Dirty Model Image
-    if fit.dataset.is_array_free:
-        plot_array(array=fit.dirty_model_image_natural, ax=axes_flat[0],
-                   title=_pf("Dirty Model Image (Natural)"),
-                   lines=image_plane_lines, line_colors=image_plane_line_colors,
-                   colormap=colormap)
-    else:
-        plot_array(array=fit.dirty_model_image, ax=axes_flat[0], title=_pf("Dirty Model Image"),
-                   lines=image_plane_lines, line_colors=image_plane_line_colors,
-                   colormap=colormap)
+    plot_array(array=fit.dirty_model_image_natural, ax=axes_flat[0],
+               title=_pf(
+                   "Dirty Model Image (Natural)"
+                   if fit.dataset.is_array_free
+                   else "Dirty Model Image"
+               ),
+               lines=image_plane_lines, line_colors=image_plane_line_colors,
+               colormap=colormap, cb_unit=cb_unit_interferometer_dirty())
 
     # Panel 1: Lensed source image (image-plane projection).
     # Use galaxy_image_dict so that pixelized (inversion) sources are included.
@@ -750,7 +770,8 @@ def subplot_tracer_from_fit(
     if source_model_img is not None:
         plot_array(array=source_model_img, ax=axes_flat[1], title=_pf("Source Model Image"),
                    colormap=colormap,
-                   lines=image_plane_lines, line_colors=image_plane_line_colors)
+                   lines=image_plane_lines, line_colors=image_plane_line_colors,
+                   cb_unit=cb_unit_interferometer_image())
     else:
         axes_flat[1].axis("off")
 
@@ -762,13 +783,13 @@ def subplot_tracer_from_fit(
     # Panel 3: Lens Image (log10)
     plot_array(array=lens_image, ax=axes_flat[3], title=_pf("Lens Image"),
                lines=image_plane_lines, line_colors=image_plane_line_colors,
-               colormap=colormap, use_log10=True)
+               colormap=colormap, use_log10=True, cb_unit=cb_unit_interferometer_image())
 
     # Panel 4: Convergence (log10)
     try:
         convergence = tracer.convergence_2d_from(grid=grid)
         plot_array(array=convergence, ax=axes_flat[4], title=_pf("Convergence"),
-                   colormap=colormap, use_log10=True)
+                   colormap=colormap, use_log10=True, cb_unit="")
     except Exception:
         axes_flat[4].axis("off")
 
@@ -776,21 +797,21 @@ def subplot_tracer_from_fit(
     try:
         potential = tracer.potential_2d_from(grid=grid)
         plot_array(array=potential, ax=axes_flat[5], title=_pf("Potential"),
-                   colormap=colormap, use_log10=True)
+                   colormap=colormap, use_log10=True, cb_unit="")
     except Exception:
         axes_flat[5].axis("off")
 
     # Panel 6: Deflections Y
     plot_array(array=deflections_y, ax=axes_flat[6], title=_pf("Deflections Y"),
-               colormap=colormap)
+               colormap=colormap, cb_unit='"')
 
     # Panel 7: Deflections X
     plot_array(array=deflections_x, ax=axes_flat[7], title=_pf("Deflections X"),
-               colormap=colormap)
+               colormap=colormap, cb_unit='"')
 
     # Panel 8: Magnification
     plot_array(array=magnification, ax=axes_flat[8], title=_pf("Magnification"),
-               colormap=colormap)
+               colormap=colormap, cb_unit="")
 
     tight_layout()
     save_figure(fig, path=output_path, filename="tracer", format=output_format)
