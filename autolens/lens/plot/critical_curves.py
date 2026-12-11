@@ -9,7 +9,7 @@ which imports those same fit-plot modules and would create a circular import.
 import logging
 
 import autogalaxy as ag
-from autogalaxy.util.plot_utils import _critical_curves_from, _caustics_from
+from autogalaxy.util.plot_utils import _critical_curves_and_caustics_from
 from autoarray.plot.utils import numpy_lines as _to_lines
 
 logger = logging.getLogger(__name__)
@@ -33,8 +33,11 @@ def _compute_critical_curve_lines(tracer, grid):
         Image-plane grid on which the curves are evaluated.
     """
     try:
-        tan_cc, rad_cc = _critical_curves_from(tracer, grid)
-        tan_ca, rad_ca = _caustics_from(tracer, grid)
+        # One LensCalc for curves and caustics: the lensing Hessian is computed
+        # once per call instead of once per curve (see the helper's docstring).
+        tan_cc, rad_cc, tan_ca, rad_ca = _critical_curves_and_caustics_from(
+            tracer, grid
+        )
         _tan_cc_lines = _to_lines(list(tan_cc) if tan_cc is not None else []) or []
         _rad_cc_lines = _to_lines(list(rad_cc) if rad_cc is not None else []) or []
         _tan_ca_lines = _to_lines(list(tan_ca) if tan_ca is not None else []) or []

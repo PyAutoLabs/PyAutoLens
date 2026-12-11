@@ -182,7 +182,7 @@ def test__compute_critical_curve_lines__known_recoverable_exceptions__silent(
 
     # _compute_critical_curve_lines lives in autolens.lens.plot.critical_curves
     # and is re-exported by fit_imaging_plots; patch/observe it at its canonical home.
-    monkeypatch.setattr(critical_curves, "_critical_curves_from", boom)
+    monkeypatch.setattr(critical_curves, "_critical_curves_and_caustics_from", boom)
 
     with caplog.at_level(logging.WARNING, logger=critical_curves.__name__):
         result = _compute_critical_curve_lines(tracer=None, grid=None)
@@ -206,7 +206,7 @@ def test__compute_critical_curve_lines__unexpected_exception__logs_warning(
     def boom(*args, **kwargs):
         raise RuntimeError("synthetic unexpected failure for test")
 
-    monkeypatch.setattr(critical_curves, "_critical_curves_from", boom)
+    monkeypatch.setattr(critical_curves, "_critical_curves_and_caustics_from", boom)
 
     with caplog.at_level(logging.WARNING, logger=critical_curves.__name__):
         result = _compute_critical_curve_lines(tracer=None, grid=None)
