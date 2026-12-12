@@ -334,6 +334,8 @@ def _check_jax():
 
 
 def test__jax_shared_matches_per_family(tmp_path):
+    pytest.importorskip("jax")
+
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join([str(REPO_DIR)] + sys.path)
     env["PYAUTO_SKIP_WORKSPACE_VERSION_CHECK"] = "1"
