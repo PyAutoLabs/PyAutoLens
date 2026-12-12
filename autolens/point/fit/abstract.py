@@ -172,6 +172,20 @@ def _cached_property(func):
     return property(fget)
 
 
+def _seed(fit, prop, value) -> None:
+    """
+    Store `value` as the memoised value of the `_cached_property` `prop` on `fit` (a property object, e.g.
+    `SolvedCentre._beta_hat`), or of the memo key `prop` (e.g. the `precision_tensor_components_from` key), so the
+    fit reads it instead of computing it.
+
+    The shared state of a family context (`autolens.point.model.family`) seeds every family's fit with its slice of
+    quantities it computed once for all families (the back-traced positions, the precision tensor, the solve).
+    It is only used on a fit built in the same trace as the seeded values.
+    """
+    key = prop.fget.__qualname__ if isinstance(prop, property) else prop
+    _fit_cache_of(fit).values[key] = value
+
+
 class AbstractFitPoint(aa.AbstractFit, ABC):
     def __init__(
         self,

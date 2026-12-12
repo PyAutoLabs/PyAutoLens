@@ -141,6 +141,23 @@ def _precision_tensor_components_from(fit, weighting: str) -> Tuple:
     lens_calc = _lens_calc_for(fit)
     (a_xx, a_xy), (a_yx, a_yy) = lens_calc.jacobian_from(grid=fit.positions, xp=xp)
 
+    return precision_tensor_components_via_jacobian_from(
+        precision_scalar=precision_scalar, a_xx=a_xx, a_xy=a_xy, a_yx=a_yx, a_yy=a_yy
+    )
+
+
+def precision_tensor_components_via_jacobian_from(
+    precision_scalar, a_xx, a_xy, a_yx, a_yy
+) -> Tuple:
+    """
+    The (w11, w12, w21, w22) components of the `"jacobian"` precision tensor `Wᵢ = Aᵢ⁻ᵀΘᵢAᵢ⁻¹` from the lensing
+    Jacobian components at each observed position, in `LensCalc.jacobian_from`'s (x, y) row/column order, and the
+    scalar image-plane precision `σᵢ⁻²`.
+
+    `precision_tensor_components_from` calls it with the Jacobian of its fit's tracer, and the shared state of a
+    family context (`autolens.point.model.family`) with the Jacobian it computed once for every family, so both
+    paths do the same arithmetic.
+    """
     # `jacobian_from` returns its 2x2 list in (x, y) row/col order (`a11`/`a22` there are the xx/yy
     # components — see its docstring: `A = [[1-hessian_xx, -hessian_xy], [-hessian_yx, 1-hessian_yy]]`),
     # whereas every position/grid array in this module is (y, x) (`positions[:, 0]` is y). Re-index into
@@ -164,6 +181,30 @@ def _precision_tensor_components_from(fit, weighting: str) -> Tuple:
     w22 = m22 * precision_scalar
 
     return w11, w12, w12, w22
+
+
+def solved_centre_from(w11, w12, w21, w22, beta_hat, xp=np) -> Tuple:
+    """
+    The analytically-solved source-plane centre `β* = (Σᵢ Wᵢ)⁻¹ Σᵢ Wᵢ β̂ᵢ` from the per-image precision components
+    and the `(n_positions, 2)` back-traced positions `β̂ᵢ` (see `SolvedCentre.source_plane_coordinate`).
+    """
+    beta_hat_y = beta_hat[:, 0]
+    beta_hat_x = beta_hat[:, 1]
+
+    sum_w11 = xp.sum(w11)
+    sum_w12 = xp.sum(w12)
+    sum_w21 = xp.sum(w21)
+    sum_w22 = xp.sum(w22)
+
+    rhs_y = xp.sum(w11 * beta_hat_y + w12 * beta_hat_x)
+    rhs_x = xp.sum(w21 * beta_hat_y + w22 * beta_hat_x)
+
+    det_sum_w = sum_w11 * sum_w22 - sum_w12 * sum_w21
+
+    beta_star_y = (sum_w22 * rhs_y - sum_w12 * rhs_x) / det_sum_w
+    beta_star_x = (-sum_w21 * rhs_y + sum_w11 * rhs_x) / det_sum_w
+
+    return beta_star_y, beta_star_x
 
 
 class SolvedCentre:
@@ -243,25 +284,8 @@ class SolvedCentre:
         The analytically-solved source-plane centre `β*` (see `source_plane_coordinate`), computed once per fit:
         the image-plane fits read it for every solve and the source-plane fit for every chi-squared term.
         """
-        xp = self._xp
-
         w11, w12, w21, w22 = precision_tensor_components_from(self, self.weighting)
 
-        beta_hat = self._beta_hat.array
-        beta_hat_y = beta_hat[:, 0]
-        beta_hat_x = beta_hat[:, 1]
-
-        sum_w11 = xp.sum(w11)
-        sum_w12 = xp.sum(w12)
-        sum_w21 = xp.sum(w21)
-        sum_w22 = xp.sum(w22)
-
-        rhs_y = xp.sum(w11 * beta_hat_y + w12 * beta_hat_x)
-        rhs_x = xp.sum(w21 * beta_hat_y + w22 * beta_hat_x)
-
-        det_sum_w = sum_w11 * sum_w22 - sum_w12 * sum_w21
-
-        beta_star_y = (sum_w22 * rhs_y - sum_w12 * rhs_x) / det_sum_w
-        beta_star_x = (-sum_w21 * rhs_y + sum_w11 * rhs_x) / det_sum_w
-
-        return beta_star_y, beta_star_x
+        return solved_centre_from(
+            w11, w12, w21, w22, beta_hat=self._beta_hat.array, xp=self._xp
+        )
