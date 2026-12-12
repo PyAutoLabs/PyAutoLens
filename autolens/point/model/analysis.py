@@ -16,7 +16,7 @@ It also manages result output (``ResultPoint``) and on-the-fly visualisation
 """
 
 import logging
-from typing import Optional
+from typing import List, Optional
 import os
 
 import numpy as np
@@ -64,6 +64,11 @@ class AnalysisPoint(
     # parameter, so for a very large model (or memory-bound vmapped starts)
     # override it per search: `af.MultiStartAdam(gradient_mode="reverse")`.
     gradient_mode = "forward"
+
+    #: The `PointFamilyContext` of the cluster fit this family belongs to, set by `AnalysisPoint.list_from`, through
+    #: which every family's factor shares one trace of the lens model (`shared_state_from`). `None` for an analysis
+    #: built on its own, which fits its family exactly as before.
+    family_context = None
 
     def __init__(
         self,
@@ -160,6 +165,83 @@ class AnalysisPoint(
         self._init_setup(setup, setup_defaulted=setup_defaulted)
         self._check_solver_extent()
 
+    @classmethod
+    def list_from(
+        cls,
+        dataset_list: List[PointDataset],
+        solver: PointSolver,
+        fit_positions_cls=FitPositionsImagePairAllSolved,
+        **kwargs,
+    ) -> List["AnalysisPoint"]:
+        """
+        One `AnalysisPoint` per family of a cluster fit, all sharing one `PointFamilyContext`, so a
+        `FactorGraphModel` of them traces the lens model once for every family rather than once per family.
+
+        Use it in place of building the analyses one by one:
+
+            analysis_list = al.AnalysisPoint.list_from(
+                dataset_list=dataset_list, solver=solver, fit_positions_cls=al.FitPositionsSourceSolved
+            )
+            factor_graph = af.FactorGraphModel(
+                *[af.AnalysisFactor(prior_model=model, analysis=analysis) for analysis in analysis_list]
+            )
+
+        Each analysis fits its own family, so the factor graph, its results and its visualization are the same as
+        with analyses built one by one. On the JAX path, the lead factor (`shared_state_from`) evaluates the lens
+        plane's deflections and Hessian once at every family's observed positions, and each family rescales them by
+        its distance ratio; an image-plane fit with the `CertifiedPointSolver` also solves every family's source in
+        one batched solve. The compiled likelihood then holds one trace of the lens model, not one per family. The
+        log likelihoods agree with the per-family path to round-off.
+
+        Sharing needs every factor to fit the same lens model, with all its mass in one lens plane in front of
+        every family's source. When it does not hold (for example mass at two redshifts, a NumPy likelihood, or
+        factors fitted with different models), every family is fitted on its own, exactly as analyses built one by
+        one, and the reason is logged once (see `autolens.point.model.family`).
+
+        Parameters
+        ----------
+        dataset_list
+            One `PointDataset` per family, each paired by its unique name to a point-source profile of the model.
+        solver
+            The solver shared by every family (see `AnalysisPoint`).
+        fit_positions_cls
+            The positions fit of every family (see `AnalysisPoint`).
+        kwargs
+            Every other `AnalysisPoint` argument (`image`, `cosmology`, `use_jax`, `setup`, ...), the same for every
+            family.
+        """
+        from autolens.point.model.family import PointFamilyContext
+
+        context = PointFamilyContext(dataset_list=dataset_list)
+
+        analysis_list = [
+            cls(
+                dataset=dataset,
+                solver=solver,
+                fit_positions_cls=fit_positions_cls,
+                **kwargs,
+            )
+            for dataset in dataset_list
+        ]
+        for analysis in analysis_list:
+            analysis.family_context = context
+
+        return analysis_list
+
+    def shared_state_from(self, instance: af.ModelInstance):
+        """
+        The state every family's factor shares in one likelihood evaluation of a `FactorGraphModel` (see
+        `autofit.Analysis.shared_state_from`): for analyses built by `AnalysisPoint.list_from`, the lens model traced
+        once at every family's positions (`autolens.point.model.family.PointFamilySharedState`).
+
+        Returns `None` for an analysis built on its own, on the NumPy path, or when sharing does not apply, in which
+        case every factor fits its family on its own.
+        """
+        if self.family_context is None or not self._use_jax:
+            return None
+
+        return self.family_context.shared_state_from(analysis=self, instance=instance)
+
     def setup_key_from(self, model: af.Collection = None):
         """
         The `(dataset_type, variant)` rule key of `aa.Setup.auto` for this point-source analysis.
@@ -192,6 +274,9 @@ class AnalysisPoint(
         (see `AnalysisSetupNoOperator.resolve_setup`), before any other preparation.
         """
         self.resolve_setup(model=model)
+
+        if self.family_context is not None:
+            self.family_context.register_model(name=self.dataset.name, model=model)
 
         return super().modify_before_fit(paths=paths, model=model)
 
@@ -294,7 +379,7 @@ class AnalysisPoint(
         analysis.solver = fallback()
         return analysis
 
-    def log_likelihood_function(self, instance):
+    def log_likelihood_function(self, instance, shared=None):
         """
         Given an instance of the model, where the model parameters are set via a non-linear search, fit the model
         instance to the point source dataset.
@@ -330,6 +415,11 @@ class AnalysisPoint(
         instance
             An instance of the model that is being fitted to the data by this analysis (whose parameters have been set
             via a non-linear search).
+        shared
+            The cross-factor shared state of a `FactorGraphModel`, computed once per evaluation by the lead factor's
+            `shared_state_from`. For analyses built by `AnalysisPoint.list_from` it holds the lens model traced once
+            at every family's positions, and this family's fit reads its slice of it. Anything else (`None`, or the
+            state of another analysis type) leaves the fit unchanged.
 
         Returns
         -------
@@ -338,17 +428,25 @@ class AnalysisPoint(
         """
         raise_if_setup_unresolved(analysis=self)
 
+        # Without a shared state `fit_from` is called exactly as before (a subclass or a test may override it
+        # with the one-argument signature).
+        def fit():
+            if shared is None:
+                return self.fit_from(instance=instance)
+            return self.fit_from(instance=instance, shared=shared)
+
         if self._use_jax:
-            return self.fit_from(instance=instance).log_likelihood
+            return fit().log_likelihood
 
         try:
-            return self.fit_from(instance=instance).log_likelihood
+            return fit().log_likelihood
         except Exception as e:
             raise_fit_exception(e)
 
     def fit_from(
         self,
         instance,
+        shared=None,
     ) -> FitPointDataset:
         """
         Given a model instance create a `FitPointDataset` object.
@@ -361,6 +459,10 @@ class AnalysisPoint(
         instance
             An instance of the model that is being fitted to the data by this analysis (whose parameters have been set
             via a non-linear search).
+        shared
+            The shared state of a `FactorGraphModel` evaluation (see `log_likelihood_function`). When it is the
+            `PointFamilySharedState` of this analysis's family context, the positions fit is seeded with this
+            family's slice of it.
 
         Returns
         -------
@@ -374,7 +476,7 @@ class AnalysisPoint(
             instance=instance,
         )
 
-        return FitPointDataset(
+        fit = FitPointDataset(
             dataset=self.dataset,
             tracer=tracer,
             solver=self.solver,
@@ -383,6 +485,14 @@ class AnalysisPoint(
             fit_time_delays_cls=self.fit_time_delays_cls,
             xp=self._xp,
         )
+
+        if shared is not None and self.family_context is not None:
+            from autolens.point.model.family import PointFamilySharedState
+
+            if isinstance(shared, PointFamilySharedState):
+                shared.seed(analysis=self, fit=fit)
+
+        return fit
 
     def fit_for_visualization(self, instance) -> FitPointDataset:
         """
