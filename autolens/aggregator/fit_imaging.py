@@ -77,6 +77,11 @@ def _fit_imaging_from(
 
     adapt_images_list = agg_util.adapt_images_from(fit=fit)
 
+    # The rebuilt dataset, adapt images and masks must be in the sky frame the fit recorded, for every child.
+    agg_util.check_sky_frames_of_fit(
+        fit=fit, dataset_list=dataset_list, adapt_images_list=adapt_images_list
+    )
+
     settings = settings or fit.value(name="settings")
 
     fit_dataset_list = []

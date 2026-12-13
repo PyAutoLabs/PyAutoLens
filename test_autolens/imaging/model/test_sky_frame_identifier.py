@@ -145,3 +145,44 @@ def test__adapt_images_in_another_frame__raise_before_fit(files, tmp_path):
             tmp_path,
             adapt_images=adapt_images,
         )
+
+
+def test__aggregator_fit_imaging__dataset_not_in_the_recorded_frame__raises(
+    files, tmp_path
+):
+    import shutil
+
+    native = _fit(_imaging(files), tmp_path / "native")
+    north_up = _fit(_imaging(files, orientation="north_up"), tmp_path / "north_up")
+
+    shutil.copy(
+        Path(native.paths.image_path) / "dataset.fits",
+        Path(north_up.paths.image_path) / "dataset.fits",
+    )
+
+    with pytest.raises(al.exc.AnalysisException, match="recorded analysis tag"):
+        _fit_imaging_from(
+            fit=SearchOutput(Path(north_up.paths.output_path)),
+            instance=_model().instance_from_prior_medians(),
+        )
+
+
+def test__aggregator_fit_imaging__stale_adapt_images_in_another_frame__raise(
+    files, tmp_path
+):
+    from autogalaxy.galaxy.plot.adapt_plots import fits_adapt_images
+
+    north_up = _fit(_imaging(files, orientation="north_up"), tmp_path)
+
+    fits_adapt_images(
+        adapt_images=al.AdaptImages(
+            galaxy_name_image_dict={"('galaxies', 'source')": _imaging(files).data}
+        ),
+        output_path=north_up.paths.image_path,
+    )
+
+    with pytest.raises(al.exc.AnalysisException, match="sky frame"):
+        _fit_imaging_from(
+            fit=SearchOutput(Path(north_up.paths.output_path)),
+            instance=_model().instance_from_prior_medians(),
+        )
