@@ -406,6 +406,8 @@ def fits_tracer(
         values_list=[image_list[0].mask.astype("float")] + image_list,
         ext_name_list=["mask", "convergence", "potential", "deflections_y", "deflections_x"],
         header_dict=grid_zoom.mask.header_dict,
+        # Computed by the library on a grid it built, so every HDU is in native row order.
+        rows_native=True,
     )
     hdu_list.writeto(output_path / "tracer.fits", overwrite=True)
 
@@ -467,5 +469,7 @@ def fits_source_plane_images(
         values_list=image_list,
         ext_name_list=ext_name_list,
         header_dict=grid_source.mask.header_dict,
+        # Computed by the library on a grid it built, so every HDU is in native row order.
+        rows_native=True,
     )
     hdu_list.writeto(output_path / "source_plane_images.fits", overwrite=True)

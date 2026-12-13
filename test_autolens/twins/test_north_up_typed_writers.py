@@ -1,0 +1,153 @@
+"""
+Typed row-order writers (PyAutoArray#742) in PyAutoLens: ``AnalysisImaging.save_attributes`` and the twins declare
+the row order of every array they write, and the twins persist it, so an observation loaded with
+``orientation="native"`` from another tool's file (no ``PYROWS`` card) is re-exported without the card. A
+library-built observation keeps it.
+"""
+
+import numpy as np
+import pytest
+from astropy.io import fits
+
+import autofit as af
+import autolens as al
+
+from autoarray.structures.arrays.orientation import rows_native_from
+
+ROWS_KEY = "PYROWS"
+
+
+def _cards(file_path):
+    with fits.open(file_path) as hdu_list:
+        return [ROWS_KEY in hdu.header for hdu in hdu_list]
+
+
+def _fit_paths_from(dataset, tracer, path):
+    model = af.Collection(
+        galaxies=af.Collection(lens=al.Galaxy(redshift=0.5), source=al.Galaxy(redshift=1.0))
+    )
+    paths = af.DirectoryPaths(name="fit", path_prefix=str(path))
+    analysis = al.AnalysisImaging(dataset=dataset, use_jax=False)
+    analysis.save_attributes(paths=paths)
+    analysis.save_results(
+        paths=paths,
+        result=al.m.MockResult(max_log_likelihood_tracer=tracer, model=model),
+    )
+    return paths
+
+
+@pytest.fixture(name="external_dataset")
+def make_external_dataset(tmp_path, imaging_7x7, mask_2d_7x7):
+    """The 7x7 imaging fixture, written as another tool writes it (no card) and loaded "native"."""
+    path = tmp_path / "external"
+    path.mkdir()
+
+    for name, values in (
+        ("data", imaging_7x7.data.native.array),
+        ("noise_map", imaging_7x7.noise_map.native.array),
+        ("psf", imaging_7x7.psf.kernel.native.array),
+        ("mask", np.asarray(mask_2d_7x7).astype("float")),
+    ):
+        fits.PrimaryHDU(np.asarray(values, dtype=float)).writeto(path / f"{name}.fits")
+
+    dataset = al.Imaging.from_fits(
+        data_path=path / "data.fits",
+        noise_map_path=path / "noise_map.fits",
+        psf_path=path / "psf.fits",
+        pixel_scales=mask_2d_7x7.pixel_scales,
+    )
+    mask = al.Mask2D.from_fits(file_path=path / "mask.fits", pixel_scales=mask_2d_7x7.pixel_scales)
+
+    return dataset.apply_mask(mask=mask)
+
+
+def test__external_observation__twins_and_dataset_fits_are_card_less(
+    external_dataset, tracer_x2_plane_7x7, tmp_path
+):
+    paths = _fit_paths_from(external_dataset, tracer_x2_plane_7x7, tmp_path / "fits")
+
+    assert _cards(paths.image_path / "dataset.fits") == [False] * 6
+
+    reference = al.twins.ReferenceModel.from_fit_directory(
+        paths.output_path, lens_id="external_7x7"
+    )
+
+    # The rebuilt setup keeps the provenance of each extension.
+    setup = reference.setup
+    assert setup.rows_native is False
+    assert setup.mask.rows_native is False
+    assert rows_native_from(setup.noise_map) is False
+    assert rows_native_from(setup.psf.kernel) is False
+
+    # It survives serialisation.
+    reloaded_setup = al.from_dict(al.to_dict(setup))
+    assert reloaded_setup.rows_native is False
+    assert reloaded_setup.mask.rows_native is False
+    assert rows_native_from(reloaded_setup.noise_map) is False
+    assert rows_native_from(reloaded_setup.psf.kernel) is False
+
+    reference.output_to(tmp_path / "reference")
+    for name in ("mask", "noise_map", "psf"):
+        assert _cards(tmp_path / "reference" / "setup" / f"{name}.fits") == [False]
+
+    # A twin simulated on the external grid, and its re-export after a reload, carry no card.
+    simulated = al.twins.Twin.baseline(reference).simulate(seed=1)
+    simulated.output_to(tmp_path / "twin")
+    for name in ("data", "noise_map", "psf", "mask"):
+        assert _cards(tmp_path / "twin" / f"{name}.fits") == [False]
+
+    reloaded = al.twins.SimulatedTwin.from_directory(tmp_path / "twin")
+    assert rows_native_from(reloaded.dataset.data) is False
+    assert rows_native_from(reloaded.dataset.noise_map) is False
+
+    reloaded.output_to(tmp_path / "twin_again")
+    for name in ("data", "noise_map", "psf", "mask"):
+        assert _cards(tmp_path / "twin_again" / f"{name}.fits") == [False]
+
+    # The twin's files reload "north_up" exactly as the observation would: data and mask flip together.
+    north_up = al.Array2D.from_fits(
+        file_path=tmp_path / "twin" / "data.fits",
+        pixel_scales=setup.pixel_scales,
+        orientation="north_up",
+    )
+    north_up_mask = al.Mask2D.from_fits(
+        file_path=tmp_path / "twin" / "mask.fits",
+        pixel_scales=setup.pixel_scales,
+        orientation="north_up",
+    )
+    assert np.asarray(north_up.native.array) == pytest.approx(
+        np.asarray(simulated.dataset.data.native.array)[::-1]
+    )
+    assert (np.asarray(north_up_mask) == np.asarray(simulated.dataset.mask)[::-1]).all()
+
+
+def test__library_observation__twins_and_dataset_fits_keep_the_card(
+    masked_imaging_7x7, tracer_x2_plane_7x7, tmp_path
+):
+    paths = _fit_paths_from(masked_imaging_7x7, tracer_x2_plane_7x7, tmp_path / "fits")
+
+    assert _cards(paths.image_path / "dataset.fits") == [True] * 6
+
+    reference = al.twins.ReferenceModel.from_fit_directory(
+        paths.output_path, lens_id="library_7x7"
+    )
+    assert reference.setup.rows_native is True
+
+    simulated = al.twins.Twin.baseline(reference).simulate(seed=1)
+    simulated.output_to(tmp_path / "twin")
+    for name in ("data", "noise_map", "psf", "mask"):
+        assert _cards(tmp_path / "twin" / f"{name}.fits") == [True]
+
+
+def test__setup_json_without_rows_native_reloads_native():
+    # A setup saved before the field existed reloads as native (stamped), the safe direction.
+    mask = al.Mask2D.circular(shape_native=(7, 7), pixel_scales=0.1, radius=0.3)
+    setup = al.twins.ObservationSetup(
+        mask=mask,
+        psf=None,
+        noise_map=al.Array2D.full(fill_value=1.0, shape_native=(7, 7), pixel_scales=0.1).apply_mask(mask=mask),
+    )
+    setup_dict = al.to_dict(setup)
+    setup_dict["arguments"].pop("rows_native")
+
+    assert al.from_dict(setup_dict).rows_native is True
