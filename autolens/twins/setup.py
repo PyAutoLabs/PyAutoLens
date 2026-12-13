@@ -11,10 +11,17 @@ nothing here mutates a setup in place.
 Serialisation: ``aa.Mask2D``, ``aa.Array2D``, ``aa.Convolver``, the cosmology
 objects and plain ints/floats/tuples round-trip through ``autonerves.dictable``
 natively, *except* that an array loaded from FITS carries an ``aa.Header`` which
-does not. The constructor therefore stores header-free copies of the mask, PSF,
-noise map and over-sample arrays (``_copy``), and ``ObservationSetup`` then uses
-the default constructor-argument contract, so ``al.to_dict`` / ``al.from_dict``
-work unchanged.
+does not. The constructor therefore stores copies of the mask, PSF, noise map and
+over-sample arrays (``_copy``) whose header keeps only the row provenance
+(``aa.Header.row_provenance_only``, a plain ``dict`` that round-trips), and
+``ObservationSetup`` then uses the default constructor-argument contract, so
+``al.to_dict`` / ``al.from_dict`` work unchanged.
+
+Row order (PyAutoArray#742): a setup records the row order of its observation's
+pixel grid (``rows_native``, that of the data it was taken from), and its noise
+map and PSF keep their own. The FITS writers declare it (``PYROWS``), so an
+observation loaded with ``orientation="native"`` from another tool's file is
+re-exported (setup, twins) without the card, exactly like the original.
 """
 
 from pathlib import Path
@@ -38,6 +45,7 @@ _FIELDS = (
     "cosmology",
     "exposure_time",
     "background_sky_level",
+    "rows_native",
 )
 
 
@@ -53,18 +61,21 @@ def _clean_array(array: aa.Array2D) -> aa.Array2D:
     return aa.Array2D(
         values=np.array(array.native.array),
         mask=_clean_mask(array.mask),
+        # Only the row provenance survives (a plain dict, so the copy still serialises).
+        header=aa.Header.row_provenance_only_from(getattr(array, "header", None)),
     )
 
 
 def _copy(obj):
     """
-    A fresh, header-free copy of a mask, array or ``Convolver``.
+    A fresh copy of a mask, array or ``Convolver``, whose header keeps only the row
+    provenance.
 
     Arrays loaded from FITS carry an ``aa.Header`` (astropy cards) that does not
     round-trip through ``autonerves.dictable``; ``Mask2D``, ``Array2D`` and
-    ``Convolver`` built from plain values do. Every array a setup holds goes
-    through this, so a setup always serialises and never shares (or has
-    normalised in place by ``aa.Imaging``) an array with a dataset.
+    ``Convolver`` built from plain values, with a provenance-only header, do. Every
+    array a setup holds goes through this, so a setup always serialises and never
+    shares (or has normalised in place by ``aa.Imaging``) an array with a dataset.
     """
     if obj is None or isinstance(obj, (bool, int, float, np.integer, np.floating)):
         return obj
@@ -94,6 +105,7 @@ class ObservationSetup:
         cosmology=None,
         exposure_time: Optional[float] = None,
         background_sky_level: Optional[float] = None,
+        rows_native: bool = True,
     ):
         """
         How a lens is observed: mask, PSF, observed noise map and sampling.
@@ -116,8 +128,18 @@ class ObservationSetup:
             The cosmology the twin is interpreted in; ``None`` means the tracer's own.
         exposure_time, background_sky_level
             Only used by the ``"poisson"`` noise route, which requires both.
+        rows_native
+            The row order of the observation's pixel grid (``aa.Header.rows_native``
+            of the data the setup was taken from). ``False`` for data loaded with
+            ``orientation="native"`` from another tool's file. The mask and every
+            twin simulated on the grid share it, and the FITS writers write the
+            ``PYROWS`` card only where it is ``True``. Defaults to ``True`` (a setup
+            saved before it existed).
         """
+        self.rows_native = bool(rows_native)
         mask = _copy(mask)
+        # The mask is on the observation's grid, so it shares its row order.
+        mask.rows_native = self.rows_native
         self.mask = mask
         self.psf = _copy(psf)
         self.noise_map = _copy(noise_map)
@@ -158,6 +180,8 @@ class ObservationSetup:
         over-sampling. The PSF and noise map are copied so later changes to the
         dataset do not leak into the setup.
         """
+        from autoarray.structures.arrays.orientation import rows_native_from
+
         return cls(
             mask=dataset.mask,
             psf=dataset.psf,
@@ -167,6 +191,7 @@ class ObservationSetup:
             cosmology=cosmology,
             exposure_time=exposure_time,
             background_sky_level=background_sky_level,
+            rows_native=rows_native_from(dataset.data),
         )
 
     @staticmethod
@@ -188,13 +213,16 @@ class ObservationSetup:
 
         with fits.open(dataset_path) as hdu_list:
             mask = _util.mask_from_hdu(hdu_list[0])
-            header = aa.Header(header_sci_obj=hdu_list[0].header)
+            header_sci_obj = hdu_list[0].header
 
             def values_from(hdu: int):
                 return aa.Array2D.no_mask(
                     values=_util.ndarray_via_hdu_from(hdu_list[hdu]),
                     pixel_scales=mask.pixel_scales,
-                    header=header,
+                    # Each extension's own row-order card (``PYROWS``), as the aggregator reads it.
+                    header=aa.Header.from_row_card(
+                        hdu_header=hdu_list[hdu].header, header_sci_obj=header_sci_obj
+                    ),
                     origin=mask.origin,
                 )
 
@@ -282,8 +310,23 @@ class ObservationSetup:
             mask=self.mask, over_sample_size=self.over_sample_size_lp
         )
 
-    def _array_2d_from(self, values) -> aa.Array2D:
-        """Unmasked native values on the setup's pixel grid (masked entries zero)."""
+    def _array_2d_from(self, values, rows_native: Optional[bool] = None) -> aa.Array2D:
+        """
+        Unmasked native values on the setup's pixel grid (masked entries zero).
+
+        The result carries the row provenance of ``values`` when it is an
+        ``aa.Array2D`` and ``rows_native`` is not given, otherwise ``rows_native``
+        (default: the setup's grid, ``self.rows_native``).
+        """
+        from autoarray.structures.arrays.orientation import rows_native_from
+
+        if rows_native is None:
+            rows_native = (
+                rows_native_from(values)
+                if isinstance(values, aa.Array2D)
+                else self.rows_native
+            )
+
         if isinstance(values, aa.Array2D):
             native = _util.native_values_from(values)
         else:
@@ -304,6 +347,7 @@ class ObservationSetup:
             values=native,
             pixel_scales=self.mask.pixel_scales,
             origin=self.mask.origin,
+            header=None if rows_native else aa.Header(header_hdu_obj={}),
         )
 
     def dataset_from(self, data, noise_map=None) -> aa.Imaging:
@@ -321,7 +365,8 @@ class ObservationSetup:
         """
         noise_map = self.noise_map if noise_map is None else noise_map
         dataset = aa.Imaging(
-            data=self._array_2d_from(data),
+            # The data (e.g. a twin simulated on the setup's grid) follows the grid's row order.
+            data=self._array_2d_from(data, rows_native=self.rows_native),
             noise_map=self._array_2d_from(noise_map),
             psf=_copy(self.psf),
             check_noise_map=False,

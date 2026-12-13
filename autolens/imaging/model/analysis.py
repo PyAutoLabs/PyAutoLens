@@ -286,9 +286,29 @@ class AnalysisImaging(AnalysisDataset):
                 "over_sample_size_pixelization",
             ],
             header_dict=self.dataset.mask.header_dict,
+            rows_native=self._dataset_rows_native_list(),
         )
 
         self._save_dataset_fits(paths=paths, hdu_list=hdu_list)
+
+    def _dataset_rows_native_list(self):
+        """
+        The row order (``PYROWS``) of each HDU of ``dataset.fits``: mask, data, noise-map and PSF from their own
+        provenance, and the over-sampling arrays (built on the data's grid) following the data. An array loaded
+        with ``orientation="native"`` from another tool's file is written without the card.
+        """
+        from autoarray.structures.arrays.orientation import rows_native_from
+
+        data_rows_native = rows_native_from(self.dataset.data)
+
+        return [
+            rows_native_from(self.dataset.mask),
+            data_rows_native,
+            rows_native_from(self.dataset.noise_map),
+            rows_native_from(self.dataset.psf.kernel),
+            data_rows_native,
+            data_rows_native,
+        ]
 
     @staticmethod
     def _register_fit_imaging_pytrees() -> None:

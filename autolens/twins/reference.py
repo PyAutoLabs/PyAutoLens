@@ -208,12 +208,15 @@ def write_setup(setup: ObservationSetup, directory: Path):
     """``mask.fits``, ``noise_map.fits``, ``psf.fits`` and ``setup.json`` of a setup."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
+    from autoarray.structures.arrays.orientation import rows_native_from
+
     _util.output_mask_to_fits(setup.mask, directory / "mask.fits")
     _util.output_array_to_fits(
         _util.native_values_from(setup.noise_map),
         mask=setup.mask,
         file_path=directory / "noise_map.fits",
         ext_name="noise_map",
+        rows_native=rows_native_from(setup.noise_map),
     )
     if setup.psf is not None:
         _util.output_array_to_fits(
@@ -221,5 +224,6 @@ def write_setup(setup: ObservationSetup, directory: Path):
             mask=setup.psf.kernel.mask,
             file_path=directory / "psf.fits",
             ext_name="psf",
+            rows_native=rows_native_from(setup.psf.kernel),
         )
     output_to_json(setup, directory / "setup.json")

@@ -125,29 +125,45 @@ def mask_from_hdu(hdu) -> aa.Mask2D:
         header[Mask2DKeys.ORIGINY.value],
         header[Mask2DKeys.ORIGINX.value],
     )
-    return aa.Mask2D(
+    mask = aa.Mask2D(
         mask=ndarray_via_hdu_from(hdu),
         pixel_scales=pixel_scales,
         origin=origin,
     )
+    # The HDU's own row-order card (``PYROWS``), as the aggregator reads it.
+    mask.rows_native = aa.Header.from_row_card(hdu_header=header).rows_native
+    return mask
 
 
 def output_mask_to_fits(mask: aa.Mask2D, file_path: Union[str, Path]):
+    """
+    Write a mask, declaring its row order (``PYROWS``) from its provenance
+    (``Mask2D.rows_native``).
+    """
     output_to_fits(
         values=np.asarray(mask).astype("float"),
         file_path=file_path,
         overwrite=True,
         header_dict=mask.header_dict,
         ext_name="mask",
+        rows_native=mask.rows_native,
     )
 
 
 def output_array_to_fits(
-    values: np.ndarray, mask: aa.Mask2D, file_path: Union[str, Path], ext_name: str
+    values: np.ndarray,
+    mask: aa.Mask2D,
+    file_path: Union[str, Path],
+    ext_name: str,
+    rows_native: bool = True,
 ):
     """
     Write native values without the visualisation zoom (``native_for_fits``), so a
     reload is bit-identical and shaped like the mask.
+
+    ``values`` is a plain array, so the caller passes its row order (``rows_native``,
+    read with ``rows_native_from`` before conversion): ``False`` writes no ``PYROWS``
+    card.
     """
     output_to_fits(
         values=np.asarray(values, dtype="float64"),
@@ -155,6 +171,7 @@ def output_array_to_fits(
         overwrite=True,
         header_dict=mask.header_dict,
         ext_name=ext_name,
+        rows_native=rows_native,
     )
 
 

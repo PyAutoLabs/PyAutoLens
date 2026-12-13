@@ -65,6 +65,12 @@ def test__fits_tracer__two_plane_tracer__tracer_fits_file_written(
     )
     assert (tmp_path / "tracer.fits").exists()
 
+    # Library-computed maps on a library-built grid: every HDU declares native rows (PyAutoArray#742).
+    from astropy.io import fits
+
+    with fits.open(tmp_path / "tracer.fits") as hdu_list:
+        assert all(hdu.header["PYROWS"] == "NATIVE" for hdu in hdu_list)
+
 
 def test__fits_source_plane_images__two_plane_tracer__source_plane_fits_file_written(
     tracer_x2_plane_7x7, grid_2d_7x7, tmp_path
@@ -75,6 +81,11 @@ def test__fits_source_plane_images__two_plane_tracer__source_plane_fits_file_wri
         output_path=tmp_path,
     )
     assert (tmp_path / "source_plane_images.fits").exists()
+
+    from astropy.io import fits
+
+    with fits.open(tmp_path / "source_plane_images.fits") as hdu_list:
+        assert all(hdu.header["PYROWS"] == "NATIVE" for hdu in hdu_list)
 
 
 def test__plot_magnification_2d__two_plane_tracer__output_file_created(
