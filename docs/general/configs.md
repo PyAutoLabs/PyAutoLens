@@ -54,6 +54,21 @@ general:
 
 These are excerpts: edit the named keys in the existing file, keeping its other settings. Restart your Python session after editing configuration, especially after changing the plotting backend.
 
+## Load old datasets unchanged
+
+A `.fits` image loads north-up by default: +y is north and +x is west. A file the library wrote loads as stored, and a file with a WCS is turned to north-up from it. A file with neither, such as a dataset simulated by an older version, is refused.
+
+Delete an old simulated dataset's folder so the script simulates it again, or keep the rows as stored by passing `orientation="native"` to the load. To make that the default for every load, add to `config/general.yaml`:
+
+```yaml
+fits:
+  default_orientation: native
+```
+
+Fits made with an earlier version used the stored rows, so re-run them before comparing their results with new fits.
+
+If you ran the SMACS0723 cluster example (`scripts/cluster/lenstool/data.py`) with an earlier version, delete `dataset/cluster/smacs0723/data.fits`. The script writes that cutout only when the file is missing, so your old copy keeps its columns in reverse order. Run the script again to write it with the correct column order. The `native` setting above does not fix the old copy: it loads the file as stored, still reversed.
+
 ## Set a default prior
 
 For linear Sérsic light profiles, `config/priors/light/linear/sersic.yaml` includes the default prior on the Sérsic index. For example:
