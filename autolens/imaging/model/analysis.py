@@ -20,7 +20,9 @@ import autofit as af
 import autogalaxy as ag
 
 from autonerves.fitsable import hdu_list_for_output_from
+from autoarray.structures.arrays.orientation import stamp_sky_frames
 
+from autogalaxy.analysis.analysis.dataset import dataset_sky_frame_list_from
 from autogalaxy.analysis.setup_util import SETUP_DEFAULT
 
 from autolens.analysis.analysis.dataset import AnalysisDataset
@@ -288,6 +290,8 @@ class AnalysisImaging(AnalysisDataset):
             header_dict=self.dataset.mask.header_dict,
             rows_native=self._dataset_rows_native_list(),
         )
+        # Each HDU records a known sky frame (``PYFRAME``), restored by the aggregator; none for an unknown frame.
+        stamp_sky_frames(hdu_list, dataset_sky_frame_list_from(self.dataset))
 
         self._save_dataset_fits(paths=paths, hdu_list=hdu_list)
 
