@@ -22,6 +22,17 @@ from autoarray.structures.arrays.orientation import sky_frame_from
 
 from autolens.aggregator.fit_imaging import _fit_imaging_from
 
+
+@pytest.fixture(autouse=True)
+def sky_frame_in_identifier(monkeypatch):
+    """
+    These tests cover the per-frame identifier, which is off by default (``SKY_FRAME_IN_IDENTIFIER``, human ruling
+    2026-12-14) and kept for later: switch it on here. The default is tested in ``test_sky_frame_identifier_off.py``.
+    """
+    monkeypatch.setattr(
+        "autogalaxy.analysis.analysis.dataset.SKY_FRAME_IN_IDENTIFIER", True
+    )
+
 PINNED_DEFAULT_IDENTIFIER = "379bbc458ed97d4a33ec47e5e92f4faa"
 """
 The identifier of ``_fit`` on default-loaded data, computed on origin/main (PyAutoLens 16d9ac020, PyAutoGalaxy
