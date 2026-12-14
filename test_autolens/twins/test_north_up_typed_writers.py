@@ -55,8 +55,9 @@ def make_external_dataset(tmp_path, imaging_7x7, mask_2d_7x7):
         noise_map_path=path / "noise_map.fits",
         psf_path=path / "psf.fits",
         pixel_scales=mask_2d_7x7.pixel_scales,
+        orientation="native",
     )
-    mask = al.Mask2D.from_fits(file_path=path / "mask.fits", pixel_scales=mask_2d_7x7.pixel_scales)
+    mask = al.Mask2D.from_fits(file_path=path / "mask.fits", pixel_scales=mask_2d_7x7.pixel_scales, orientation="native")
 
     return dataset.apply_mask(mask=mask)
 
