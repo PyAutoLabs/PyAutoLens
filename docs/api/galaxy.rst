@@ -63,6 +63,12 @@ Pass fields through ``Tracer(galaxies=..., fields=[field])``. Each field is plac
 
 Attaching external mass components directly to a ``Galaxy`` remains supported.
 
+``LineOfSightField`` and ``LineOfSightMinimalField`` describe the shear of structure in front of and behind the lens. Give the field the redshift of the lens, in a tracer with one lens plane and one source plane. Fit a ``LineOfSightMinimalField``, and use a ``LineOfSightField`` when the shear of each sight line is known.
+
+- **Light and mass:** lens light is at observed positions and lens mass at distorted ones, so do not tie their shapes or centres together.
+- **Weak lensing:** use a ``LineOfSightField``. With a ``LineOfSightMinimalField`` the shears of background galaxies are wrong by a constant, the observer-to-lens shear minus the lens-to-source shear to first order. The same is true of an ``ExternalShear`` fitted to a strong lens.
+- **Potential and time delays:** the potential is NaN for a ``LineOfSightField``, or if ``omega_los`` is given. Time delays and COOLEST export raise an error unless the field is a ``LineOfSightMinimalField`` with only a ``shear_los``.
+
 .. currentmodule:: autolens
 
 .. autosummary::
@@ -71,6 +77,8 @@ Attaching external mass components directly to a ``Galaxy`` remains supported.
    :recursive:
 
    MassField
+   LineOfSightField
+   LineOfSightMinimalField
 
 Fixed and fitted redshifts
 --------------------------

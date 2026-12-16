@@ -20,6 +20,7 @@ import autogalaxy as ag
 import autogalaxy.plot as aplt
 
 from autolens import exc
+from autolens.lens.line_of_sight import plane as line_of_sight_plane
 
 
 def fields_list_from(fields) -> List[ag.MassField]:
@@ -162,10 +163,7 @@ def planes_from(
             index = (np.abs(np.asarray(plane_redshifts) - galaxy.redshift)).argmin()
             planes[index].append(galaxy)
 
-        for index in range(len(planes)):
-            planes[index] = ag.Galaxies(galaxies=planes[index])
-
-        return planes
+        return line_of_sight_plane.planes_from(planes)
 
     plane_groups: List = []  # list of (key, [galaxies])
     for galaxy in galaxies:
@@ -181,7 +179,7 @@ def planes_from(
             else:
                 plane_groups.append((zf, [galaxy]))
 
-    return [ag.Galaxies(galaxies=group) for _, group in plane_groups]
+    return line_of_sight_plane.planes_from([group for _, group in plane_groups])
 
 
 def traced_grid_2d_list_from(
@@ -272,9 +270,7 @@ def traced_grid_2d_list_from(
             if plane_index == plane_index_limit:
                 return traced_grid_list
 
-        deflections_yx_2d = sum(
-            (g.deflections_yx_2d_from(grid=scaled_grid, xp=xp) for g in galaxies)
-        )
+        deflections_yx_2d = galaxies.deflections_yx_2d_from(grid=scaled_grid, xp=xp)
 
         traced_deflection_list.append(deflections_yx_2d)
 
@@ -364,37 +360,21 @@ def grid_2d_at_redshift_from(
 
         return traced_grid_list[plane_index_match]
 
-    plane_redshifts = plane_redshifts_from(galaxies=galaxies)
+    # A massless galaxy at the redshift gives it a plane, if it does not have one already.
+    planes = planes_from(galaxies=[*galaxies, ag.Galaxy(redshift=redshift)])
 
-    if redshift <= plane_redshifts[0]:
+    plane_index = [plane.redshift for plane in planes].index(redshift)
+
+    if plane_index == 0:
         return grid.copy()
 
-    planes = planes_from(galaxies=galaxies, plane_redshifts=plane_redshifts)
-
-    plane_index_with_redshift = [
-        plane_index
-        for plane_index, galaxies in enumerate(planes)
-        if galaxies[0].redshift == redshift
-    ]
-
-    if plane_index_with_redshift:
-        traced_grid_list = traced_grid_2d_list_from(
-            planes=planes, grid=grid, cosmology=cosmology, xp=xp
-        )
-
-        return traced_grid_list[plane_index_with_redshift[0]]
-
-    for plane_index, plane_redshift in enumerate(plane_redshifts):
-        if redshift > plane_redshift:
-            plane_index_insert = plane_index + 1
-
-    planes.insert(plane_index_insert, [ag.Galaxy(redshift=redshift)])
-
-    traced_grid_list = traced_grid_2d_list_from(
-        planes=planes, grid=grid, cosmology=cosmology, xp=xp
-    )
-
-    return traced_grid_list[plane_index_insert]
+    return traced_grid_2d_list_from(
+        planes=planes,
+        grid=grid,
+        cosmology=cosmology,
+        plane_index_limit=plane_index,
+        xp=xp,
+    )[plane_index]
 
 
 def time_delays_from(

@@ -32,6 +32,8 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
+from autogalaxy.operate.lens_calc import eigen_value_from
+
 from autolens.point.plot import positions_panel as pp
 
 # Sources are distinguished by colour (up to this many) and marker shape.
@@ -421,8 +423,8 @@ def curves_for_planes(
 
     The deflection field from the image plane to plane ``j`` of the FULL tracer is evaluated once on a
     ``shape x shape`` grid covering ``extent`` (``[x_min, x_max, y_min, y_max]``), differentiated with
-    ``np.gradient`` into the convergence and shear, and contoured with marching squares where
-    ``λt = 1 - κ - γ = 0`` (tangential critical curves) and ``λr = 1 - κ + γ = 0`` (radial). Each critical curve is
+    ``np.gradient`` into the Hessian, and contoured with marching squares where the tangential and radial eigen
+    values of the Jacobian (``autogalaxy.operate.lens_calc.eigen_value_from``) are zero. Each critical curve is
     ray-traced to plane ``j`` for its caustic.
 
     When every mass-bearing galaxy sits in one lens plane, the deflection to any later plane is the last plane's
@@ -476,11 +478,17 @@ def curves_for_planes(
         alpha_x = deflections[:, 1].reshape(shape, shape)
         day_dy, day_dx = np.gradient(alpha_y, dy, dx)
         dax_dy, dax_dx = np.gradient(alpha_x, dy, dx)
-        kappa = 0.5 * (day_dy + dax_dx)
-        gamma = np.hypot(0.5 * (dax_dx - day_dy), 0.5 * (day_dx + dax_dy))
 
-        tangential = _contour_lines(1.0 - kappa - gamma, y_min, x_min, dy, dx)
-        radial = _contour_lines(1.0 - kappa + gamma, y_min, x_min, dy, dx)
+        tangential, radial = (
+            _contour_lines(
+                eigen_value_from(day_dy, dax_dy, day_dx, dax_dx, sign=sign),
+                y_min,
+                x_min,
+                dy,
+                dx,
+            )
+            for sign in (-1.0, 1.0)
+        )
 
         def _caustics(lines):
             return [line - deflections_to_plane_from(tracer, line, j) for line in lines]

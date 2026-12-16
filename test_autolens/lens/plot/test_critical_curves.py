@@ -1,28 +1,26 @@
 """
 `_compute_critical_curve_lines` gets critical curves and caustics from one `LensCalc`, so a figure computes the
 lensing Hessian once. Its lines must be identical to those of the separate `_critical_curves_from` /
-`_caustics_from` helpers on the original two-Hessian, uncached eigen values.
+`_caustics_from` helpers on uncached eigen values.
 """
 import numpy as np
 import pytest
 
 import autoarray as aa
 import autolens as al
-from autogalaxy.operate.lens_calc import LensCalc
+from autogalaxy.operate.lens_calc import LensCalc, eigen_value_from
 from autogalaxy.util import plot_utils
 from autolens.lens.plot import critical_curves
 
 
 def _tangential_eigen_value_uncached(self, grid, xp=np):
-    convergence = self.convergence_2d_via_hessian_from(grid=grid, xp=xp)
-    shear_yx = self.shear_yx_2d_via_hessian_from(grid=grid, xp=xp)
-    return aa.Array2D(values=1 - convergence - shear_yx.magnitudes, mask=grid.mask)
+    hessian = self.hessian_from(grid=grid, xp=xp)
+    return aa.Array2D(values=eigen_value_from(*hessian, sign=-1.0), mask=grid.mask)
 
 
 def _radial_eigen_value_uncached(self, grid, xp=np):
-    convergence = self.convergence_2d_via_hessian_from(grid=grid, xp=xp)
-    shear = self.shear_yx_2d_via_hessian_from(grid=grid, xp=xp)
-    return aa.Array2D(values=1 - convergence + shear.magnitudes, mask=grid.mask)
+    hessian = self.hessian_from(grid=grid, xp=xp)
+    return aa.Array2D(values=eigen_value_from(*hessian, sign=1.0), mask=grid.mask)
 
 
 @pytest.fixture(name="marching_squares")
@@ -94,9 +92,8 @@ def test__compute_critical_curve_lines__one_hessian__equals_uncached_separate_he
 
     expected = critical_curves._compute_critical_curve_lines(tracer, grid)
 
-    # The original path: 2 eigen values x 2 Hessians in the curves, 3 more eigen values in the area
-    # check and the caustics.
-    assert len(calls) == 10
+    # The uncached path: 2 eigen values in the curves, 3 more in the area check and the caustics.
+    assert len(calls) == 5
 
     expected_ip_lines, expected_ip_colors, expected_sp_lines, expected_sp_colors = expected
 

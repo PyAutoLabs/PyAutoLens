@@ -337,7 +337,8 @@ class Tracer(ABC, ag.OperateImageGalaxies):
             external shear, a mass sheet, an external potential). Pass a list or a single
             `MassField`; the tracer stores a fresh list in either case. Each is placed at its own redshift in the
             multi-plane calculation exactly like a galaxy's mass, but contributes no light. Attaching these
-            components to a `Galaxy` instead remains fully supported and is not deprecated.
+            components to a `Galaxy` instead remains fully supported and is not deprecated. A `LineOfSightField` or
+            `LineOfSightMinimalField` also changes where light crosses the lens plane.
         """
 
         # if isinstance(galaxies, af.ModelInstance):
@@ -1077,7 +1078,7 @@ class Tracer(ABC, ag.OperateImageGalaxies):
         # Members, not galaxies: the deflections of the tracer are the deflections of every mass it holds,
         # and a `MassField`'s mass is mass.
         return sum(
-            [galaxy.deflections_yx_2d_from(grid=grid, xp=xp) for galaxy in self.members]
+            [plane.deflections_yx_2d_from(grid=grid, xp=xp) for plane in self.planes]
         )
 
     @aa.decorators.to_vector_yx
@@ -1134,7 +1135,7 @@ class Tracer(ABC, ag.OperateImageGalaxies):
         """
         # Members, not galaxies: a field's convergence (e.g. a `MassSheet`) is part of the tracer's convergence.
         return sum(
-            [galaxy.convergence_2d_from(grid=grid, xp=xp) for galaxy in self.members]
+            [plane.convergence_2d_from(grid=grid, xp=xp) for plane in self.planes]
         )
 
     @aa.decorators.to_array
@@ -1162,7 +1163,7 @@ class Tracer(ABC, ag.OperateImageGalaxies):
         """
         # Members, not galaxies: a field's potential (e.g. an `ExternalPotential`) is part of the tracer's.
         return sum(
-            [galaxy.potential_2d_from(grid=grid, xp=xp) for galaxy in self.members]
+            [plane.potential_2d_from(grid=grid, xp=xp) for plane in self.planes]
         )
 
     @aa.decorators.to_array

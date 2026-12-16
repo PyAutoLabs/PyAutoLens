@@ -62,8 +62,9 @@ def register_tracer_classes(tracer) -> bool:
     # A ``MassField`` is a redshift-bearing member of the tracer exactly as a
     # ``Galaxy`` is, and its redshift is read by the same plane bookkeeping, so
     # it gets the same ``no_flatten=("redshift",)`` treatment for the same
-    # reason.
-    register_instance_pytree(MassField, no_flatten=("redshift",))
+    # reason. A subclass is registered by its own class, so it needs it too.
+    for field_cls in {MassField, *map(type, tracer.fields)}:
+        register_instance_pytree(field_cls, no_flatten=("redshift",))
 
     for galaxy in tracer.galaxies:
         _register_object_classes(galaxy)
