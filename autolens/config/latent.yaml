@@ -64,3 +64,13 @@ magnification: false
 # `LensCalc.einstein_radius_jit_from` (JAX) or `einstein_radius_from`
 # (numpy). Does NOT require `magzero`.
 effective_einstein_radius: false
+
+# `mass_sheet_frame_lambda0` — the factor which takes the shear and the
+# source-plane lengths of a fit with a `MassSheetFrame` to physical units.
+# NaN if the lens has no frame. Does NOT require `magzero`.
+mass_sheet_frame_lambda0: false
+
+# `mass_sheet_frame_m_ap_physical` — the projected mass of the physical lens
+# inside the `theta_ap` of its `MassSheetFrame`, in angular units (arcsec^2).
+# NaN if the lens has no frame. Does NOT require `magzero`.
+mass_sheet_frame_m_ap_physical: false

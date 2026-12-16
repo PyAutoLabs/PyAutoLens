@@ -14,6 +14,9 @@ class MockTracer:
     def plane_index_via_redshift_from(self, redshift):
         raise TypeError
 
+    def cls_list_from(self, cls):
+        return []
+
 
 class MockTracerPoint(MockTracer):
     def __init__(
