@@ -812,6 +812,8 @@ def test_latent_functions_registry_keys():
         "total_source_flux_mujy",
         "magnification",
         "effective_einstein_radius",
+        "mass_sheet_frame_lambda0",
+        "mass_sheet_frame_m_ap_physical",
     }
 
 

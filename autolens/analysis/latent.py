@@ -30,6 +30,8 @@ from autogalaxy.imaging.model.latent import (
     ab_mag_via_flux_from,
     flux_mujy_via_ab_mag_from,
 )
+from autolens import exc
+from autolens.analysis.positions import mass_sheet_frame_from
 
 logger = logging.getLogger(__name__)
 
@@ -442,6 +444,47 @@ def effective_einstein_radius(fit, magzero, xp=np):
         return xp.nan
 
 
+def _mass_sheet_frame(fit):
+    """
+    The ``MassSheetFrame`` of the fit's tracer, or ``None`` if it has no frame
+    or more than one, for which the latents below are not defined.
+    """
+    try:
+        return mass_sheet_frame_from(tracer=fit.tracer)
+    except exc.SetupException:
+        return None
+
+
+def mass_sheet_frame_lambda0(fit, magzero=None, xp=np):
+    """
+    The ``lambda0`` of the lens's ``MassSheetFrame``: the factor which takes the
+    fitted shear and source-plane lengths to physical units.
+
+    It depends on the wrapped mass profiles through a ring integral, so it is
+    a latent of the fit and not of the profile's own parameters.
+
+    ``magzero`` is accepted but ignored. Returns NaN when the lens has no frame.
+    """
+    frame = _mass_sheet_frame(fit=fit)
+    if frame is None:
+        return xp.nan
+    lambda0, _ = frame.lambda0_and_mass_scale_from(xp=xp)
+    return lambda0
+
+
+def mass_sheet_frame_m_ap_physical(fit, magzero=None, xp=np):
+    """
+    The projected mass of the physical lens inside the aperture ``theta_ap`` of
+    the lens's ``MassSheetFrame``, in angular units (arcsec^2).
+
+    ``magzero`` is accepted but ignored. Returns NaN when the lens has no frame.
+    """
+    frame = _mass_sheet_frame(fit=fit)
+    if frame is None:
+        return xp.nan
+    return frame.m_ap_physical_from(xp=xp)
+
+
 def latent_instance_from(model, parameters, xp=np):
     """
     Build the model instance a latent function is evaluated on, on either
@@ -479,6 +522,8 @@ LATENT_FUNCTIONS: Dict[str, Callable] = {
     "total_source_flux_mujy": total_source_flux_mujy,
     "magnification": magnification,
     "effective_einstein_radius": effective_einstein_radius,
+    "mass_sheet_frame_lambda0": mass_sheet_frame_lambda0,
+    "mass_sheet_frame_m_ap_physical": mass_sheet_frame_m_ap_physical,
 }
 
 

@@ -50,6 +50,7 @@ Mass Sheets [ag.mp]
    ExternalShear
    ExternalPotential
    MassSheet
+   MassSheetFrame
 
 Multipoles [ag.mp]
 ------------------
@@ -91,6 +92,7 @@ Stellar [ag.mp]
    GaussianGradient
    Sersic
    SersicSph
+   SersicApertureMass
    SersicCore
    SersicCoreSph
    Exponential
@@ -114,11 +116,15 @@ Dark [ag.mp]
 
    gNFW
    gNFWSph
+   gNFWApertureMass
+   gNFWApertureMassSph
    gNFWMCRLudlow
    gNFWVirialMassConcSph
    gNFWVirialMassgNFWConcSph
    NFW
    NFWSph
+   NFWApertureMass
+   NFWApertureMassSph
    NFWMCRDuffySph
    NFWMCRLudlow
    NFWMCRLudlowSph
