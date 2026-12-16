@@ -7,62 +7,12 @@ which imports those same fit-plot modules and would create a circular import.
 """
 
 import logging
-import os
 
 import autogalaxy as ag
 from autogalaxy.util.plot_utils import _critical_curves_and_caustics_from
-from autogalaxy.util.plot_utils import _critical_curves_method
 from autoarray.plot.utils import numpy_lines as _to_lines
 
-from autolens.lens.line_of_sight import plane as los_plane
-from autolens.lens.line_of_sight.lens_calc import LineOfSightLensCalc
-
 logger = logging.getLogger(__name__)
-
-
-def critical_curves_and_caustics_from(tracer, grid):
-    """
-    Returns the ``(tangential_critical_curves, radial_critical_curves, tangential_caustics, radial_caustics)`` of a
-    tracer, by the method and rules of PyAutoGalaxy's ``_critical_curves_and_caustics_from``.
-
-    That function assumes the lensing Jacobian is symmetric. It is not if the tracer has a line-of-sight field without
-    a potential, whose curves are computed here with ``LineOfSightLensCalc``.
-
-    Parameters
-    ----------
-    tracer
-        The tracer whose critical curves and caustics are computed.
-    grid
-        Image-plane grid on which the curves are evaluated.
-    """
-    if los_plane.has_potential(tracer):
-        return _critical_curves_and_caustics_from(tracer, grid)
-
-    if os.environ.get("PYAUTO_FAST_PLOTS") == "1":
-        return [], [], [], []
-
-    lens_calc = LineOfSightLensCalc.from_mass_obj(tracer)
-
-    if _critical_curves_method() == "zero_contour":
-        return (
-            lens_calc.tangential_critical_curve_list_via_zero_contour_from(),
-            lens_calc.radial_critical_curve_list_via_zero_contour_from(),
-            lens_calc.tangential_caustic_list_via_zero_contour_from(),
-            lens_calc.radial_caustic_list_via_zero_contour_from(),
-        )
-
-    radial_area_list = lens_calc.radial_critical_curve_area_list_from(grid=grid)
-
-    return (
-        lens_calc.tangential_critical_curve_list_from(grid=grid),
-        (
-            lens_calc.radial_critical_curve_list_from(grid=grid)
-            if any(area > grid.pixel_scale for area in radial_area_list)
-            else None
-        ),
-        lens_calc.tangential_caustic_list_from(grid=grid),
-        lens_calc.radial_caustic_list_from(grid=grid),
-    )
 
 
 def _compute_critical_curve_lines(tracer, grid):
@@ -85,7 +35,7 @@ def _compute_critical_curve_lines(tracer, grid):
     try:
         # One LensCalc for curves and caustics: the lensing Hessian is computed
         # once per call instead of once per curve (see the helper's docstring).
-        tan_cc, rad_cc, tan_ca, rad_ca = critical_curves_and_caustics_from(
+        tan_cc, rad_cc, tan_ca, rad_ca = _critical_curves_and_caustics_from(
             tracer, grid
         )
         _tan_cc_lines = _to_lines(list(tan_cc) if tan_cc is not None else []) or []

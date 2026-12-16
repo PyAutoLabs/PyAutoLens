@@ -99,7 +99,6 @@ from autogalaxy import convert
 
 from . import aggregator as agg
 from .analysis import model_util
-from .lens import line_of_sight
 from .lens import mappings
 from .lens import subhalo
 from .lens.line_of_sight.fields import LineOfSightField

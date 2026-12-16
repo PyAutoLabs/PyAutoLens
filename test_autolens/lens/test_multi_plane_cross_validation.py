@@ -314,7 +314,9 @@ def _shear_from_jacobian(jacobians):
     ``H_ab = d alpha_a / d theta_b`` indexed ``(y, x)``:
 
         gamma_1 = (H_xx - H_yy) / 2 = (A_yy - A_xx) / 2
-        gamma_2 = H_xy             = -A_xy_row       (i.e. ``-A[1, 0]``)
+        gamma_2 = (H_xy + H_yx) / 2 = -(A_xy + A_yx) / 2
+
+    ``H_xy`` and ``H_yx`` differ for a multi-plane system, whose Jacobian has a rotation.
 
     Note the FIRST returned column is ``gamma_2`` and the second is ``gamma_1``.
     """
@@ -322,7 +324,7 @@ def _shear_from_jacobian(jacobians):
 
     for jacobian in jacobians:
         gamma_1 = 0.5 * (jacobian[0, 0] - jacobian[1, 1])
-        gamma_2 = -jacobian[1, 0]
+        gamma_2 = -0.5 * (jacobian[0, 1] + jacobian[1, 0])
         shear.append([gamma_2, gamma_1])
 
     return np.array(shear)

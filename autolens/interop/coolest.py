@@ -54,7 +54,6 @@ from autogalaxy.profiles.mass.dark.nfw import NFW
 from autogalaxy.profiles.mass.sheets.external_shear import ExternalShear
 from autogalaxy.profiles.mass.sheets.mass_sheet import MassSheet
 
-from autolens.lens.line_of_sight import plane as los_plane
 from autolens.lens.tracer import Tracer
 
 
@@ -193,10 +192,7 @@ def to_coolest(
 
     A ``Tracer``'s own ``fields`` -- its ``ag.MassField`` objects -- are exported
     as COOLEST ``MassField`` entities too, named ``field_{j}``, carrying every
-    mass profile they hold (not only shears and sheets). COOLEST cannot represent
-    a ``LineOfSightField``, or a ``LineOfSightMinimalField`` with a ``shear_od`` or
-    an ``omega_los``, so an exception is raised for one whatever ``on_unsupported``
-    is.
+    mass profile they hold (not only shears and sheets).
 
     Parameters
     ----------
@@ -247,10 +243,6 @@ def to_coolest(
             f"'skip', but '{on_unsupported}' was passed."
         )
     PointEstimate, lazy, COOLEST, JSONSerializer = _coolest_modules()
-
-    los_plane.raise_unless_sum_of_profiles(
-        galaxies, feature="Exporting to COOLEST is"
-    )
 
     if isinstance(galaxies, Tracer):
         cosmology = cosmology or galaxies.cosmology

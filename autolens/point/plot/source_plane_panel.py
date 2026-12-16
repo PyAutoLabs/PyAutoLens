@@ -315,7 +315,7 @@ def point_plane_caustics_from(
     if os.environ.get("PYAUTO_FAST_PLOTS") == "1":
         return [], []
 
-    from autolens.lens.line_of_sight.lens_calc import lens_calc_cls_from
+    from autogalaxy.operate.lens_calc import LensCalc
 
     def _lines(curves):
         lines = []
@@ -328,7 +328,7 @@ def point_plane_caustics_from(
 
     use_multi_plane = len(tracer.planes) > 2
     try:
-        lens_calc = lens_calc_cls_from(tracer).from_tracer(
+        lens_calc = LensCalc.from_tracer(
             tracer=tracer,
             use_multi_plane=use_multi_plane,
             plane_i=0,

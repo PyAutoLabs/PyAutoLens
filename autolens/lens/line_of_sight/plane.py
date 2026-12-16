@@ -1,210 +1,136 @@
 """
-How a ``Tracer`` and the code which reads one treat the line-of-sight fields among its members.
+The lens plane of a tracer whose line-of-sight field changes where light crosses it.
 
-``mass_quantity_from`` evaluates the deflections, convergence or potential of the members of one plane, and
-``tracer_mass_quantity_from`` those of a whole tracer. Both are the sum over the members unless one of them is a
-line-of-sight field which couples to its plane (see ``autolens.lens.line_of_sight.fields``).
-
-The other functions say what a tracer's line-of-sight fields allow. Code which needs the fields to be ordinary mass
-profiles calls ``raise_unless_sum_of_profiles``.
+``planes_from`` is the one place where the rest of PyAutoLens meets the line-of-sight fields: every plane of a tracer is
+built by it, and it checks all rules on where a field may be used.
 """
 
-from typing import List, Optional, Tuple
-
-import numpy as np
+from typing import List
 
 import autoarray as aa
+import autogalaxy as ag
+import numpy as np
 
 from autolens import exc
 from autolens.lens.line_of_sight.fields import AbstractLineOfSightField
 
 
-def _members_from(obj) -> List:
-    """The members of a tracer, the entries of a list of galaxies, or a single mass object as a list."""
-    members = getattr(obj, "members", None)
-
-    if members is not None:
-        return members
-
-    return list(obj) if isinstance(obj, (list, tuple)) else [obj]
+def _values(obj):
+    """The raw array held by a data structure, or the input itself if it is one already."""
+    return obj.array if hasattr(obj, "array") else obj
 
 
-def coupled_field_and_masses_from(
-    members: List,
-) -> Tuple[Optional[AbstractLineOfSightField], Optional[List]]:
+class LineOfSightPlane(ag.Galaxies):
+    def __init__(self, galaxies: List, field: AbstractLineOfSightField):
+        r"""
+        The members of a lens plane, one of which is a line-of-sight field which distorts the others.
+
+        The deflections of the plane are not the sum of those of its members. With :math:`\alpha` the summed deflections
+        of the other members and :math:`A_1, A_2, A_3` the matrices of the field's ``plane_matrices_from``, they are
+
+        .. math::
+
+            \theta - A_2\,\theta + A_3\,\alpha(A_1\,\theta)
+
+        The light of the plane is evaluated at the observed positions, as in any `ag.Galaxies`.
+
+        Parameters
+        ----------
+        galaxies
+            All members of the plane, including the field.
+        field
+            The member which distorts the others.
+        """
+        super().__init__(galaxies)
+
+        self.field = field
+
+    def _sum_of_masses_from(self, method: str, grid, shape, xp=np):
+        """A quantity summed over the other members, at the positions A_1 theta where light crosses the plane."""
+        matrix_in = self.field.plane_matrices_from(xp=xp)[0]
+        grid = aa.Grid2DIrregular(values=_values(grid) @ matrix_in.T, xp=xp)
+
+        return sum(
+            (
+                _values(getattr(mass, method)(grid=grid, xp=xp))
+                for mass in self
+                if mass is not self.field
+            ),
+            xp.zeros(shape),
+        )
+
+    @aa.decorators.to_vector_yx
+    def deflections_yx_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
+        """Returns the 2D deflection angles of the plane."""
+        _, matrix_uniform, matrix_out = self.field.plane_matrices_from(xp=xp)
+
+        alpha = self._sum_of_masses_from(
+            "deflections_yx_2d_from", grid=grid, shape=(grid.shape[0], 2), xp=xp
+        )
+
+        return _values(grid) @ (xp.eye(2) - matrix_uniform).T + alpha @ matrix_out.T
+
+    @aa.over_sample
+    @aa.decorators.to_array
+    def convergence_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
+        """Returns the 2D convergence of the plane, half the divergence of its deflections."""
+        return ag.LensCalc.from_mass_obj(self).convergence_2d_via_hessian_from(
+            grid=grid if xp is np else _values(grid), xp=xp
+        )
+
+    @aa.over_sample
+    @aa.decorators.to_array
+    def potential_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
+        """
+        Returns the 2D potential of the plane, or NaNs if its deflections are not the gradient of one.
+        """
+        if not self.field.has_potential:
+            return xp.full(grid.shape[0], xp.nan)
+
+        theta = _values(grid)
+        matrix_uniform = self.field.plane_matrices_from(xp=xp)[1]
+
+        return 0.5 * xp.sum(
+            theta * (theta @ (xp.eye(2) - matrix_uniform).T), axis=1
+        ) + self._sum_of_masses_from(
+            "potential_2d_from", grid=grid, shape=grid.shape[0], xp=xp
+        )
+
+
+def planes_from(members_of_planes: List[List]) -> List[ag.Galaxies]:
     """
-    Returns the line-of-sight field which changes the deflections of the other members, and those other members.
+    Returns the planes of a tracer, the first of which is a `LineOfSightPlane` if it has a field which distorts it.
 
-    Both are `None` if there is no such field, in which case the members' mass quantities are summed. An exception is
-    raised if the members hold another line-of-sight field beside it.
+    Such a field must be the only line-of-sight field and must be in the first of at most two planes. An exception is
+    raised otherwise, which stops a model-fit.
 
     Parameters
     ----------
-    members
-        The galaxies and fields of a plane or of a whole tracer.
+    members_of_planes
+        The galaxies and fields of every plane, in ascending order of redshift.
     """
-    for field in members:
-        if isinstance(field, AbstractLineOfSightField) and field.couples_to_plane:
-            break
-    else:
-        return None, None
+    planes = [ag.Galaxies(galaxies=members) for members in members_of_planes]
 
-    masses = [
-        member for member in members if not isinstance(member, AbstractLineOfSightField)
+    fields = [
+        (index, member)
+        for index, members in enumerate(planes)
+        for member in members
+        if isinstance(member, AbstractLineOfSightField)
     ]
 
-    if len(masses) != len(members) - 1:
+    if all(field.is_sum_of_profiles for _, field in fields):
+        return planes
+
+    plane_index, field = fields[0]
+
+    if len(planes) > 2 or len(fields) > 1 or plane_index > 0:
         raise exc.LineOfSightException(
-            "There is more than one line-of-sight field, and at least one of them changes the deflections of the "
-            "other masses. Such a field describes the whole line of sight, so it must be the only one."
+            f"{[field for _, field in fields]} cannot be used in this tracer, which has {len(planes)} planes. There "
+            f"must be only one line-of-sight field, with the redshift of the lens, in a tracer with one lens plane and "
+            f"at most one source plane. Tracing a grid to a redshift without a plane adds one, so it is not supported. "
+            f"A redshift which is a free parameter can also add a plane, so fix the redshifts."
         )
 
-    return field, masses
+    planes[0] = LineOfSightPlane(galaxies=planes[0], field=field)
 
-
-def check_planes(planes: List[List]):
-    """
-    Raise if a line-of-sight field which couples to its plane is used with more than a lens plane and a source plane.
-
-    Parameters
-    ----------
-    planes
-        The members of every plane, in ascending order of redshift.
-    """
-    for plane_index, members in enumerate(planes):
-        field, _ = coupled_field_and_masses_from(members=members)
-
-        if field is None:
-            continue
-
-        if len(planes) > 2 or plane_index > 0:
-            raise exc.LineOfSightException(
-                f"The {type(field).__name__} at redshift {field.redshift} is in plane {plane_index} of {len(planes)} "
-                f"planes. It describes the sight lines between the observer, one lens plane and one source plane, so "
-                f"there can be at most two planes and the field must be in the first. Give it the redshift of the "
-                f"lens galaxies. If a redshift is traced by JAX, fix the redshifts: a traced redshift always has a "
-                f"plane of its own."
-            )
-
-
-def mass_quantity_from(members: List, method: str, grid: aa.type.Grid2DLike, xp=np):
-    """
-    Returns a lensing quantity of all members of one plane together.
-
-    Parameters
-    ----------
-    members
-        The galaxies and fields of the plane.
-    method
-        The method which computes the quantity: `deflections_yx_2d_from`, `convergence_2d_from` or `potential_2d_from`.
-    grid
-        The 2D (y, x) coordinates where the quantity is evaluated.
-    """
-    field, masses = coupled_field_and_masses_from(members=members)
-
-    if field is None:
-        return sum(getattr(member, method)(grid=grid, xp=xp) for member in members)
-
-    return getattr(field, f"plane_{method}")(grid=grid, xp=xp, masses=masses)
-
-
-def tracer_mass_quantity_from(tracer, method: str, grid: aa.type.Grid2DLike, xp=np):
-    """
-    Returns a lensing quantity summed over all planes of a tracer, without ray-tracing between them.
-
-    Parameters
-    ----------
-    tracer
-        The tracer whose galaxies and fields are evaluated.
-    method
-        The method which computes the quantity: `deflections_yx_2d_from`, `convergence_2d_from` or `potential_2d_from`.
-    grid
-        The 2D (y, x) coordinates where the quantity is evaluated.
-    """
-    members = tracer.members
-
-    if coupled_field_and_masses_from(members=members)[0] is None:
-        return mass_quantity_from(members=members, method=method, grid=grid, xp=xp)
-
-    # The field distorts the masses of its own plane only, so the planes are evaluated one by one.
-    planes = tracer.planes
-    check_planes(planes=planes)
-
-    return sum(
-        mass_quantity_from(members=plane, method=method, grid=grid, xp=xp)
-        for plane in planes
-    )
-
-
-def has_potential(obj) -> bool:
-    """
-    Whether the deflections of a tracer are those of a potential, as far as its line-of-sight fields are concerned.
-
-    Parameters
-    ----------
-    obj
-        A tracer, a list of galaxies and fields, or a single mass object.
-    """
-    return all(
-        member.has_potential
-        for member in _members_from(obj)
-        if isinstance(member, AbstractLineOfSightField)
-    )
-
-
-def is_sum_of_profiles(obj) -> bool:
-    """
-    Whether the mass of a tracer is fully described by the sum of the mass profiles of its members.
-
-    This is `False` if a line-of-sight field couples to its plane or has a rotation.
-
-    Parameters
-    ----------
-    obj
-        A tracer, a list of galaxies and fields, or a single mass object.
-    """
-    return all(
-        member.is_sum_of_profiles
-        for member in _members_from(obj)
-        if isinstance(member, AbstractLineOfSightField)
-    )
-
-
-def raise_unless_sum_of_profiles(obj, feature: str):
-    """
-    Raise if a feature which needs the mass to be a sum of mass profiles is used with a line-of-sight field which is not.
-
-    Parameters
-    ----------
-    obj
-        A tracer, a list of galaxies and fields, or a single mass object.
-    feature
-        The name of the feature, which starts the error message.
-    """
-    if not is_sum_of_profiles(obj):
-        raise exc.LineOfSightException(
-            f"{feature} not supported for a LineOfSightField, or for a LineOfSightMinimalField with a shear_od or "
-            f"an omega_los. Their effect on lensing is not that of a sum of mass profiles. A LineOfSightMinimalField "
-            f"with only a shear_los is supported, because it is the same as an ExternalShear."
-        )
-
-
-def image_plane_positions_from(obj, positions: np.ndarray) -> np.ndarray:
-    """
-    Returns the image-plane positions of points in the lens plane, such as the centres of its mass profiles.
-
-    These are the input positions, unless a line-of-sight field changes where light crosses the lens plane.
-
-    Parameters
-    ----------
-    obj
-        A tracer, a list of galaxies and fields, or a single mass object.
-    positions
-        The (y,x) positions in the lens plane, as a raw array of shape [total_positions, 2].
-    """
-    field, _ = coupled_field_and_masses_from(members=_members_from(obj))
-
-    if field is None:
-        return positions
-
-    return field.image_plane_positions_from(positions=positions)
+    return planes

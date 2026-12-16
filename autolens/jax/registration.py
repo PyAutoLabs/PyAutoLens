@@ -45,10 +45,6 @@ def register_tracer_classes(tracer) -> bool:
     from autoarray.abstract_ndarray import register_instance_pytree
     from autogalaxy.galaxy.galaxy import Galaxy
     from autogalaxy.galaxy.mass_field import MassField
-    from autolens.lens.line_of_sight.fields import (
-        LineOfSightField,
-        LineOfSightMinimalField,
-    )
     from autolens.lens.tracer import Tracer
 
     register_instance_pytree(Tracer, no_flatten=("cosmology",))
@@ -66,8 +62,8 @@ def register_tracer_classes(tracer) -> bool:
     # A ``MassField`` is a redshift-bearing member of the tracer exactly as a
     # ``Galaxy`` is, and its redshift is read by the same plane bookkeeping, so
     # it gets the same ``no_flatten=("redshift",)`` treatment for the same
-    # reason. Its subclasses are registered by their own class, so each needs it too.
-    for field_cls in (MassField, LineOfSightField, LineOfSightMinimalField):
+    # reason. A subclass is registered by its own class, so it needs it too.
+    for field_cls in {MassField, *map(type, tracer.fields)}:
         register_instance_pytree(field_cls, no_flatten=("redshift",))
 
     for galaxy in tracer.galaxies:

@@ -240,11 +240,9 @@ def _source_plane_indices(tracer, plane_indices) -> List[int]:
 
 
 def _lens_calc_for_plane(tracer, plane_index: int):
-    from autolens.lens.line_of_sight.lens_calc import lens_calc_cls_from
+    from autogalaxy.operate.lens_calc import LensCalc
 
-    return lens_calc_cls_from(tracer).from_tracer(
-        tracer, use_multi_plane=True, plane_j=plane_index
-    )
+    return LensCalc.from_tracer(tracer, use_multi_plane=True, plane_j=plane_index)
 
 
 # LensCalc routine names per engine, keyed by (eigen value kind, curve type). The

@@ -38,7 +38,6 @@ import numpy as np
 from autogalaxy.operate.lens_calc import LensCalc
 from autogalaxy.util.shear_field import ShearYX2DIrregular
 
-from autolens.lens.line_of_sight import plane as los_plane
 from autolens.weak.dataset import WeakDataset
 
 
@@ -58,8 +57,6 @@ class FitWeak:
             traceable and ``model_shear`` returns a raw array rather than a ``ShearYX2DIrregular``.
         """
         self.dataset = dataset
-        los_plane.raise_unless_sum_of_profiles(tracer, feature="Weak lensing is")
-
         self.tracer = tracer
         self._xp = xp
 

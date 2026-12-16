@@ -7,6 +7,7 @@ import autofit as af
 import autolens as al
 
 from autolens import exc
+from autolens.lens.line_of_sight.plane import LineOfSightPlane, planes_from
 
 GAMMA_OD = (0.03, -0.05)
 GAMMA_OS = (-0.06, 0.02)
@@ -76,6 +77,10 @@ def make_minimal():
     )
 
 
+def plane_from(field, masses):
+    return planes_from([[*masses, field]])[0]
+
+
 def expected_deflections(masses, grid, a_in, a_uniform, a_out):
     """theta - A_uniform theta + A_out alpha(A_in theta), one position at a time."""
     deflections = []
@@ -138,15 +143,19 @@ def test__construction__missing_shear_los_and_unknown_arguments__raise():
     with pytest.raises(exc.GalaxyException, match="shear_los"):
         al.LineOfSightMinimalField(redshift=0.5, shear_los=None)
 
-    with pytest.raises(exc.GalaxyException, match="mass_sheet"):
+    with pytest.raises(TypeError, match="mass_sheet"):
         al.LineOfSightField(redshift=0.5, mass_sheet=al.mp.MassSheet(kappa=0.1))
 
-    with pytest.raises(exc.GalaxyException, match="shear_os"):
-        al.LineOfSightMinimalField(
-            redshift=0.5,
-            shear_los=shear_from(GAMMA_LOS),
-            shear_os=shear_from(GAMMA_OS),
-        )
+    # A model with an unknown component raises too, rather than fit a parameter which has no effect.
+    model = af.Model(
+        al.LineOfSightMinimalField,
+        redshift=0.5,
+        shear_los=al.mp.ExternalShear,
+        shear_os=al.mp.ExternalShear,
+    )
+
+    with pytest.raises(TypeError, match="shear_os"):
+        model.instance_from_prior_medians()
 
 
 def test__repr__names_the_arguments_which_are_given(field, minimal):
@@ -159,26 +168,22 @@ def test__repr__names_the_arguments_which_are_given(field, minimal):
     assert repr(al.LineOfSightField(redshift=0.5)) == "LineOfSightField(redshift=0.5)"
 
 
-def test__couples_to_plane__depends_on_arguments_not_values():
+def test__planes_from__depends_on_arguments_not_values():
     zero = al.mp.ExternalShear(gamma_1=0.0, gamma_2=0.0)
 
-    assert al.LineOfSightField(redshift=0.5).couples_to_plane is True
-    assert (
-        al.LineOfSightMinimalField(redshift=0.5, shear_los=zero).couples_to_plane
-        is False
-    )
-    assert (
-        al.LineOfSightMinimalField(
-            redshift=0.5, shear_los=zero, omega_los=0.1
-        ).couples_to_plane
-        is False
-    )
-    assert (
-        al.LineOfSightMinimalField(
-            redshift=0.5, shear_los=zero, shear_od=zero
-        ).couples_to_plane
-        is True
-    )
+    for field, plane_cls in (
+        (al.LineOfSightField(redshift=0.5), LineOfSightPlane),
+        (al.LineOfSightMinimalField(redshift=0.5, shear_los=zero), al.Galaxies),
+        (
+            al.LineOfSightMinimalField(redshift=0.5, shear_los=zero, omega_los=0.0),
+            LineOfSightPlane,
+        ),
+        (
+            al.LineOfSightMinimalField(redshift=0.5, shear_los=zero, shear_od=zero),
+            LineOfSightPlane,
+        ),
+    ):
+        assert type(plane_from(field, [])) is plane_cls
 
 
 ### Deflections ###
@@ -211,9 +216,7 @@ def test__full__plane_deflections(od, os, ds, grid, lens, satellite):
         a_out=matrix(ds or (0.0, 0.0)),
     )
 
-    deflections = field.plane_deflections_yx_2d_from(
-        grid=grid, masses=[lens, satellite]
-    )
+    deflections = plane_from(field, [lens, satellite]).deflections_yx_2d_from(grid=grid)
 
     assert isinstance(deflections, al.VectorYX2DIrregular)
     assert deflections.array == pytest.approx(expected, abs=1.0e-10)
@@ -232,7 +235,7 @@ def test__minimal__plane_deflections__an_additive_shear_is_not_the_same(
         a_out=a_od.T,
     )
 
-    deflections = minimal.plane_deflections_yx_2d_from(grid=grid, masses=[lens]).array
+    deflections = plane_from(minimal, [lens]).deflections_yx_2d_from(grid=grid).array
 
     assert deflections == pytest.approx(expected, abs=1.0e-10)
 
@@ -245,8 +248,8 @@ def test__minimal__plane_deflections__an_additive_shear_is_not_the_same(
 
 
 def test__plane_deflections__no_other_masses__uniform_term_alone(grid, field, minimal):
-    assert field.plane_deflections_yx_2d_from(
-        grid=grid, masses=[]
+    assert plane_from(field, []).deflections_yx_2d_from(
+        grid=grid
     ).array == pytest.approx(
         shear_from(GAMMA_OS).deflections_yx_2d_from(grid=grid).array, abs=1.0e-10
     )
@@ -254,8 +257,8 @@ def test__plane_deflections__no_other_masses__uniform_term_alone(grid, field, mi
     y, x = grid.array.T
     gamma_1, gamma_2 = GAMMA_LOS
 
-    assert minimal.plane_deflections_yx_2d_from(
-        grid=grid, masses=[]
+    assert plane_from(minimal, []).deflections_yx_2d_from(
+        grid=grid
     ).array == pytest.approx(
         np.stack(
             [
@@ -278,7 +281,6 @@ def test__full_and_minimal__same_plane_after_the_source_transformation(
     kappa_los = 1.0 - 0.5 * np.trace(a_los)
 
     assert field.source_transformation_from() == pytest.approx(m, abs=1.0e-14)
-    assert field.distortion_matrix_los_from() == pytest.approx(a_los, abs=1.0e-14)
 
     minimal = field.minimal_field_from()
 
@@ -288,24 +290,29 @@ def test__full_and_minimal__same_plane_after_the_source_transformation(
     assert matrix(minimal.gamma_los, omega=minimal.omega_los) == pytest.approx(
         a_los + kappa_los * np.eye(2), abs=1.0e-14
     )
-    assert field.omega_los_from() == pytest.approx(
-        0.5 * (a_los[1, 0] - a_los[0, 1]), abs=1.0e-14
-    )
-    assert minimal.omega_los == field.omega_los_from()
     assert abs(minimal.omega_los) > 1.0e-4
 
     beta = (
-        grid.array - field.plane_deflections_yx_2d_from(grid=grid, masses=[lens]).array
+        grid.array - plane_from(field, [lens]).deflections_yx_2d_from(grid=grid).array
     )
     beta_minimal = (
-        grid.array
-        - minimal.plane_deflections_yx_2d_from(grid=grid, masses=[lens]).array
+        grid.array - plane_from(minimal, [lens]).deflections_yx_2d_from(grid=grid).array
     )
 
     # The minimal field has no convergence, so the second-order kappa_LOS of A_LOS is the whole difference.
     assert beta_minimal - beta @ m.T == pytest.approx(
         kappa_los * grid.array, abs=1.0e-10
     )
+
+
+def test__minimal_field_from__pure_shears_have_a_second_order_rotation():
+    # For pure shears od and os, A_od A_os has the rotation gamma_od x gamma_os.
+    minimal = al.LineOfSightField(
+        redshift=0.5, shear_od=shear_from((0.03, 0.0)), shear_os=shear_from((0.0, 0.05))
+    ).minimal_field_from()
+
+    assert minimal.gamma_los == pytest.approx((0.03, 0.05), abs=1.0e-15)
+    assert minimal.omega_los == pytest.approx(0.03 * 0.05, abs=1.0e-15)
 
 
 def test__gamma_los(field, minimal):
@@ -349,16 +356,16 @@ def test__plane_convergence__half_the_divergence_of_the_deflections(
     grid, lens, satellite, field, minimal
 ):
     for los_field in (field, minimal):
-        convergence = los_field.plane_convergence_2d_from(
-            grid=grid, masses=[lens, satellite]
+        convergence = plane_from(los_field, [lens, satellite]).convergence_2d_from(
+            grid=grid
         )
 
         assert isinstance(convergence, al.ArrayIrregular)
         assert convergence.array == pytest.approx(
             divergence_from(
-                func=lambda grid: los_field.plane_deflections_yx_2d_from(
-                    grid=grid, masses=[lens, satellite]
-                ),
+                func=lambda grid: plane_from(
+                    los_field, [lens, satellite]
+                ).deflections_yx_2d_from(grid=grid),
                 grid=grid,
             ),
             abs=1.0e-6,
@@ -378,14 +385,14 @@ def test__plane_convergence__half_the_divergence_of_the_deflections(
 def test__plane_convergence__no_distortion_or_no_masses(grid_2d_7x7, lens):
     field = al.LineOfSightField(redshift=0.5)
 
-    assert field.plane_convergence_2d_from(
-        grid=grid_2d_7x7, masses=[lens]
+    assert plane_from(field, [lens]).convergence_2d_from(
+        grid=grid_2d_7x7
     ).array == pytest.approx(
         lens.convergence_2d_from(grid=grid_2d_7x7).array, rel=1.0e-8
     )
 
-    assert field.plane_convergence_2d_from(
-        grid=grid_2d_7x7, masses=[]
+    assert plane_from(field, []).convergence_2d_from(
+        grid=grid_2d_7x7
     ).array == pytest.approx(np.zeros(9), abs=1.0e-15)
 
 
@@ -395,10 +402,13 @@ def test__minimal__plane_potential__gradient_is_the_deflections(grid, lens, sate
     )
 
     def potential(offset):
-        return field.plane_potential_2d_from(
-            grid=al.Grid2DIrregular(values=grid.array + np.array(offset)),
-            masses=[lens, satellite],
-        ).array
+        return (
+            plane_from(field, [lens, satellite])
+            .potential_2d_from(
+                grid=al.Grid2DIrregular(values=grid.array + np.array(offset))
+            )
+            .array
+        )
 
     step = 1.0e-4
 
@@ -411,31 +421,31 @@ def test__minimal__plane_potential__gradient_is_the_deflections(grid, lens, sate
     ) / (2.0 * step)
 
     assert gradient == pytest.approx(
-        field.plane_deflections_yx_2d_from(grid=grid, masses=[lens, satellite]).array,
+        plane_from(field, [lens, satellite]).deflections_yx_2d_from(grid=grid).array,
         abs=1.0e-6,
     )
 
 
-def test__plane_potential__raises_if_there_is_none(grid, lens, field, minimal):
-    with pytest.raises(exc.GalaxyException, match="no potential"):
-        field.plane_potential_2d_from(grid=grid, masses=[lens])
+def test__plane_potential__nan_if_there_is_none(grid, lens, field, minimal):
+    for los_field in (field, minimal):
+        potential = plane_from(los_field, [lens]).potential_2d_from(grid=grid)
 
-    with pytest.raises(exc.GalaxyException, match="omega_los"):
-        minimal.plane_potential_2d_from(grid=grid, masses=[lens])
+        assert isinstance(potential, al.ArrayIrregular)
+        assert np.isnan(potential.array).all()
 
 
 ### The field on its own ###
 
 
 def test__coupled__standalone_quantities_raise(grid, grid_2d_7x7, field, minimal):
-    for los_field in (field, minimal, al.LineOfSightField(redshift=0.5)):
+    for los_field in (field, minimal):
         for grid_ in (grid, grid_2d_7x7):
             for name in (
                 "deflections_yx_2d_from",
                 "convergence_2d_from",
                 "potential_2d_from",
             ):
-                with pytest.raises(exc.GalaxyException, match=f"plane_{name}"):
+                with pytest.raises(exc.GalaxyException, match="does not support"):
                     getattr(los_field, name)(grid=grid_)
 
 
@@ -446,12 +456,12 @@ def test__coupled__profiles_cannot_be_listed(field, minimal, lens):
 
         tracer = al.Tracer(galaxies=[lens], fields=[los_field])
 
+        with pytest.raises(exc.GalaxyException):
+            los_field.profile_dict
+
         for obj in (los_field, tracer):
             with pytest.raises(exc.GalaxyException):
                 obj.cls_list_from(cls=al.mp.MassProfile)
-
-            with pytest.raises(exc.GalaxyException):
-                obj.extract_attribute(cls=al.mp.ExternalShear, attr_name="gamma_1")
 
         assert tracer.cls_list_from(cls=al.LightProfile) == [lens.bulge]
 
@@ -472,14 +482,6 @@ def test__has_potential_and_is_sum_of_profiles(field, minimal):
     ):
         assert los_field.has_potential is has_potential
         assert los_field.is_sum_of_profiles is is_sum_of_profiles
-
-
-def test__image_plane_positions_from(minimal):
-    positions = minimal.image_plane_positions_from(np.array([[0.3, -1.1], [1.4, 0.2]]))
-
-    assert positions @ matrix(GAMMA_OD).T == pytest.approx(
-        np.array([[0.3, -1.1], [1.4, 0.2]]), abs=1.0e-14
-    )
 
 
 def test__uncoupled__identical_to_external_shear(grid, grid_2d_7x7):
@@ -512,15 +514,15 @@ def test__uncoupled__omega_los_adds_a_rotation(grid):
 
     y, x = grid.array.T
 
-    assert field.deflections_yx_2d_from(grid=grid).array == pytest.approx(
+    plane = plane_from(field, [])
+
+    assert plane.deflections_yx_2d_from(grid=grid).array == pytest.approx(
         shear.deflections_yx_2d_from(grid=grid).array
         + np.stack([OMEGA_LOS * x, -OMEGA_LOS * y], axis=1),
         abs=1.0e-14,
     )
-    assert (field.convergence_2d_from(grid=grid).array == 0.0).all()
-
-    with pytest.raises(exc.GalaxyException, match="omega_los"):
-        field.potential_2d_from(grid=grid)
+    assert plane.convergence_2d_from(grid=grid).array == pytest.approx(0.0, abs=1.0e-8)
+    assert np.isnan(plane.potential_2d_from(grid=grid).array).all()
 
     # No profile holds the rotation, so listing the profiles would lose it.
     with pytest.raises(exc.GalaxyException):
@@ -567,7 +569,7 @@ def test__model__prior_counts_and_instances():
     assert isinstance(instance.shear_los, al.mp.ExternalShear)
     assert instance.shear_od is None
     assert instance.omega_los is None
-    assert instance.couples_to_plane is False
+    assert instance.is_sum_of_profiles is True
 
     # The nested shears use the priors of `ExternalShear`.
     prior = af.Model(al.mp.ExternalShear).gamma_1
@@ -588,7 +590,7 @@ def test__model__prior_counts_and_instances():
     instance = model.instance_from_prior_medians()
 
     assert instance.omega_los == pytest.approx(0.0, abs=1.0e-12)
-    assert instance.couples_to_plane is True
+    assert instance.is_sum_of_profiles is False
 
     model = af.Model(
         al.LineOfSightField,

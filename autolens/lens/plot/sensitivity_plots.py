@@ -61,8 +61,6 @@ def subplot_tracer_images(
     from autogalaxy.util.plot_utils import _critical_curves_from, _caustics_from
     from autoarray.plot.utils import numpy_lines as _to_lines
 
-    from autolens.lens.plot.critical_curves import critical_curves_and_caustics_from
-
     grid = aa.Grid2D.from_mask(mask=mask)
 
     image = tracer_perturb.image_2d_from(grid=grid)
@@ -76,19 +74,13 @@ def subplot_tracer_images(
     unmasked_grid = mask.derive_grid.unmasked
 
     try:
-        if tracer_perturb.has_potential:
-            tan_cc_p, rad_cc_p = _critical_curves_from(tracer_perturb, unmasked_grid)
-        else:
-            tan_cc_p, rad_cc_p, _, _ = critical_curves_and_caustics_from(tracer_perturb, unmasked_grid)
+        tan_cc_p, rad_cc_p = _critical_curves_from(tracer_perturb, unmasked_grid)
         perturb_cc_lines = _to_lines(list(tan_cc_p) + list(rad_cc_p))
     except Exception:
         perturb_cc_lines = None
 
     try:
-        if tracer_perturb.has_potential:
-            tan_ca_p, rad_ca_p = _caustics_from(tracer_perturb, unmasked_grid)
-        else:
-            _, _, tan_ca_p, rad_ca_p = critical_curves_and_caustics_from(tracer_perturb, unmasked_grid)
+        tan_ca_p, rad_ca_p = _caustics_from(tracer_perturb, unmasked_grid)
         perturb_ca_lines = _to_lines(list(tan_ca_p) + list(rad_ca_p))
     except Exception:
         perturb_ca_lines = None

@@ -25,7 +25,6 @@ import autofit as af
 import autogalaxy as ag
 from autogalaxy.profiles.mass.abstract.abstract import MassProfile
 
-from autolens.lens.line_of_sight import plane as los_plane
 from autolens.twins._galaxies import galaxy_dict_from, galaxy_name_from
 from autolens.twins.transform.stellar_dark import NAME as STELLAR_DARK_NAME
 
@@ -150,7 +149,7 @@ def _dark_model_from(dark, truth, free_scale_radius, free_inner_slope, priors):
 
 
 def _field_model_from(field, free_shear):
-    """A model of the field's own class (e.g. ``MassField``) whose ``ExternalShear`` components are free if asked."""
+    """A ``MassField`` model whose ``ExternalShear`` components are free if asked."""
     components = {
         key: (
             af.Model(ag.mp.ExternalShear)
@@ -159,7 +158,7 @@ def _field_model_from(field, free_shear):
         )
         for key, profile in field.profile_dict.items()
     }
-    return af.Model(type(field), redshift=field.redshift, **components)
+    return af.Model(ag.MassField, redshift=field.redshift, **components)
 
 
 def _source_name_from(galaxies: Dict, lens_name: str) -> str:
@@ -258,10 +257,6 @@ def stellar_dark_model_from(
             raise ValueError(
                 f"Unknown priors keys {unknown}; the keys are {list(DEFAULT_PRIORS)}."
             )
-
-    los_plane.raise_unless_sum_of_profiles(
-        twin.tracer, feature="Building a stellar-plus-dark model is"
-    )
 
     record = stellar_dark_record_from(twin, galaxy)
     truth = record.truth

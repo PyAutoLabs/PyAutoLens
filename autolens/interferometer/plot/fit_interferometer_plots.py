@@ -11,7 +11,7 @@ from autoarray.plot.utils import subplots, save_figure, conf_subplot_figsize, ti
 from autoarray.plot.utils import cb_unit_interferometer_dirty, cb_unit_interferometer_image
 from autoarray.inversion.mappers.abstract import Mapper
 from autoarray.inversion.plot.mapper_plots import plot_mapper
-from autolens.lens.plot.tracer_plots import plane_image_from, plot_potential_undefined
+from autolens.lens.plot.tracer_plots import plane_image_from
 
 # Canonical, single-source definition (shared with the imaging fit plots),
 # homed under autolens.lens.plot to avoid a circular import through the
@@ -699,7 +699,7 @@ def subplot_tracer_from_fit(
       2: Source plane (no zoom) with caustics
       3: Lens image (log10) with critical curves
       4: Convergence (log10)
-      5: Potential (log10), blank if `tracer.has_potential` is `False`
+      5: Potential (log10)
       6: Deflections Y with critical curves
       7: Deflections X with critical curves
       8: Magnification with critical curves
@@ -794,15 +794,12 @@ def subplot_tracer_from_fit(
         axes_flat[4].axis("off")
 
     # Panel 5: Potential (log10)
-    if not tracer.has_potential:
-        plot_potential_undefined(ax=axes_flat[5], title=_pf("Potential"))
-    else:
-        try:
-            potential = tracer.potential_2d_from(grid=grid)
-            plot_array(array=potential, ax=axes_flat[5], title=_pf("Potential"),
-                       colormap=colormap, use_log10=True, cb_unit="")
-        except Exception:
-            axes_flat[5].axis("off")
+    try:
+        potential = tracer.potential_2d_from(grid=grid)
+        plot_array(array=potential, ax=axes_flat[5], title=_pf("Potential"),
+                   colormap=colormap, use_log10=True, cb_unit="")
+    except Exception:
+        axes_flat[5].axis("off")
 
     # Panel 6: Deflections Y
     plot_array(array=deflections_y, ax=axes_flat[6], title=_pf("Deflections Y"),

@@ -30,7 +30,6 @@ from autolens.analysis.positions import PositionsLH, physical_separation_from
 from autolens.point.max_separation import (
     SourceMaxSeparation,
 )
-from autolens.lens.line_of_sight import plane as los_plane
 from autolens.lens.tracer import Tracer
 from autolens.lens import tracer_util
 from autolens.point.solver import PointSolver
@@ -464,20 +463,9 @@ class Result(AgResultDataset):
             )
 
         if mass_centre_radial_distance_min is not None:
-            tracer = self.max_log_likelihood_tracer
-
-            # The shears of a line-of-sight field cannot be listed, so only the galaxies' centres are in that case.
-            if los_plane.is_sum_of_profiles(tracer):
-                mass_centre = tracer.extract_attribute(
-                    cls=ag.mp.MassProfile, attr_name="centre"
-                )
-            else:
-                mass_centre = los_plane.image_plane_positions_from(
-                    tracer,
-                    positions=ag.Galaxies(tracer.galaxies)
-                    .extract_attribute(cls=ag.mp.MassProfile, attr_name="centre")
-                    .array,
-                )
+            mass_centre = self.max_log_likelihood_tracer.extract_attribute(
+                cls=ag.mp.MassProfile, attr_name="centre"
+            )
 
             distances = positions.distances_to_coordinate_from(
                 coordinate=mass_centre[0]

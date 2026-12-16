@@ -227,13 +227,8 @@ def mass_centres_from(tracer) -> np.ndarray:
     duplicates removed.
 
     External shear is skipped, as its ``centre`` has no physical meaning.
-
-    The centres are image-plane positions. They differ from the centres of the profiles if a line-of-sight field
-    changes where light crosses the lens plane.
     """
     import autogalaxy as ag
-
-    from autolens.lens.line_of_sight import plane as los_plane
 
     centres = []
     for galaxy in getattr(tracer, "galaxies", []):
@@ -253,9 +248,7 @@ def mass_centres_from(tracer) -> np.ndarray:
                 continue
             if np.all(np.isfinite(centre)) and centre not in centres:
                 centres.append(centre)
-    return los_plane.image_plane_positions_from(
-        tracer, positions=np.asarray(centres, dtype=float).reshape(-1, 2)
-    )
+    return np.asarray(centres, dtype=float).reshape(-1, 2)
 
 
 def plot_mass_centres(ax, tracer, size: float = 140, linewidths: float = 2):
