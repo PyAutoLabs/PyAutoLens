@@ -26,7 +26,7 @@ import autogalaxy as ag
 
 from autogalaxy.analysis.result import ResultDataset as AgResultDataset
 
-from autolens.analysis.positions import PositionsLH
+from autolens.analysis.positions import PositionsLH, physical_separation_from
 from autolens.point.max_separation import (
     SourceMaxSeparation,
 )
@@ -259,6 +259,10 @@ class Result(AgResultDataset):
         a double source plane lens) the input `plane_redshift_list` can be used to specify which source planea
         the position threshold is computed for.
 
+        The threshold is in physical units, as `PositionsLH` expects. If the lens has a `MassSheetFrame` its
+        source-plane separation is converted to them, so the threshold can be used whether or not the next search
+        fits a frame.
+
         Parameters
         ----------
         factor
@@ -300,7 +304,12 @@ class Result(AgResultDataset):
             data=positions, noise_map=None, tracer=tracer, plane_redshift=plane_redshift
         )
 
-        threshold = factor * np.nanmax(positions_fits.max_separation_of_plane_positions)
+        max_separation = physical_separation_from(
+            separation=np.nanmax(positions_fits.max_separation_of_plane_positions),
+            tracer=tracer,
+        )
+
+        threshold = factor * max_separation
 
         if minimum_threshold is not None:
             if threshold < minimum_threshold:

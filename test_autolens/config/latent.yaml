@@ -13,3 +13,5 @@ total_lensed_source_flux_mujy: false
 total_source_flux_mujy: false
 magnification: false
 effective_einstein_radius: false
+mass_sheet_frame_lambda0: false
+mass_sheet_frame_m_ap_physical: false

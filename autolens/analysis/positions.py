@@ -37,6 +37,63 @@ from autolens.point.max_separation import (
 from autolens import exc
 
 
+def mass_sheet_frame_from(tracer: Tracer) -> Optional[ag.mp.MassSheetFrame]:
+    """
+    Returns the `MassSheetFrame` of a tracer, searching its galaxies and its fields, or `None` if
+    it does not have one.
+
+    A frame sets the units of the whole source plane, so a tracer with more than one has no single
+    conversion to physical units. That is an error in how the model is set up, so it raises a
+    `SetupException`, which stops a fit. A `PositionsException` is a `FitException`, for which a
+    search resamples.
+
+    Only frames which are attributes of a galaxy or field are found, not one inside the
+    `profile_list` of another profile.
+
+    Parameters
+    ----------
+    tracer
+        The tracer whose mass profiles are searched.
+    """
+    frames = tracer.cls_list_from(cls=ag.mp.MassSheetFrame)
+
+    if len(frames) > 1:
+        raise exc.SetupException(
+            f"The tracer has {len(frames)} MassSheetFrame mass profiles. Each would set the units of "
+            f"the source plane, so source-plane separations cannot be converted to physical units. "
+            f"Use one MassSheetFrame, with all of the lens's mass profiles in its profile_list."
+        )
+
+    return frames[0] if frames else None
+
+
+def physical_separation_from(separation, tracer: Tracer, xp=np):
+    """
+    Returns a separation in the source plane of a tracer in physical units.
+
+    The source plane of a lens with a `MassSheetFrame` is the physical one divided by the frame's
+    `lambda0`, so separations there are multiplied by it. Without a frame the separation is
+    returned as it is.
+
+    Parameters
+    ----------
+    separation
+        The separation in arc-seconds in the source plane of the tracer.
+    tracer
+        The tracer which computed the separation.
+    xp
+        The array module (`numpy` or `jax.numpy`).
+    """
+    frame = mass_sheet_frame_from(tracer=tracer)
+
+    if frame is None:
+        return separation
+
+    lambda0, _ = frame.lambda0_and_mass_scale_from(xp=xp)
+
+    return lambda0 * separation
+
+
 class PositionsLH:
     def __init__(
         self,
@@ -72,14 +129,18 @@ class PositionsLH:
         For multiple source planes, the `plane_redshift` can be used to pair the image-plane positions with the
         redshift of the source plane they trace too.
 
+        The threshold is in physical units for every lens model. If the lens has a `MassSheetFrame`, its source-plane
+        separations are converted to physical units before they are compared with the threshold, so the penalty is that
+        of the physical lens.
+
         Parameters
         ----------
         positions
             The arcsecond coordinates of the lensed source multiple images which are used to compute the likelihood
             penalty.
         threshold
-            If the maximum separation of any two source plane coordinates is above the threshold the penalty term
-            is applied.
+            If the maximum separation of any two source plane coordinates (in physical units) is above the threshold
+            the penalty term is applied.
         log_likelihood_penalty_factor
             A factor which multiplies how far source pixels do not trace within the threshold of one another, with a
             larger factor producing a larger penalty making the non-linear parameter space gradient steeper.
@@ -123,7 +184,7 @@ class PositionsLH:
         - The arc second coordinates of the lensed source multiple images used for the model-fit.
         - The radial distance of these coordinates from (0.0, 0.0).
         - The threshold value used by the likelihood penalty.
-        - The maximum source plane separation of the maximum likelihood tracer.
+        - The maximum source plane separation of the maximum likelihood tracer, in physical units.
 
         Parameters
         ----------
@@ -146,6 +207,11 @@ class PositionsLH:
                 plane_redshift=self.plane_redshift,
             )
 
+            max_separation = physical_separation_from(
+                separation=positions_fit.max_separation_of_plane_positions,
+                tracer=tracer,
+            )
+
             distances = positions_fit.data.distances_to_coordinate_from(
                 coordinate=(0.0, 0.0)
             )
@@ -159,7 +225,7 @@ class PositionsLH:
             f.write(f"Radial Distance from (0.0, 0.0): \n {distances} \n\n")
             f.write(f"Threshold = {self.threshold} \n")
             f.write(
-                f"Max Source Plane Separation of Maximum Likelihood Model = {positions_fit.max_separation_of_plane_positions}"
+                f"Max Source Plane Separation of Maximum Likelihood Model = {max_separation}"
             )
             f.write("")
 
@@ -178,6 +244,8 @@ class PositionsLH:
         a defined threshold, a penalty term is applied to the log likelihood:
 
             penalty = log_likelihood_penalty_factor * (max_separation - threshold)
+
+        The maximum separation is in physical units (see `physical_separation_from`).
 
         If the separation is within the threshold, no penalty is applied.
 
@@ -213,8 +281,12 @@ class PositionsLH:
             xp=xp,
         )
 
-        max_separation = xp.max(
-            positions_fit.furthest_separations_of_plane_positions.array
+        max_separation = physical_separation_from(
+            separation=xp.max(
+                positions_fit.furthest_separations_of_plane_positions.array
+            ),
+            tracer=tracer,
+            xp=xp,
         )
 
         penalty = self.log_likelihood_penalty_factor * (max_separation - self.threshold)
