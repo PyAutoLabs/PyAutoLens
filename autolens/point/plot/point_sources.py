@@ -32,6 +32,8 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
+from autolens.lens.line_of_sight import plane as los_plane
+from autolens.lens.line_of_sight.lens_calc import eigen_value_from
 from autolens.point.plot import positions_panel as pp
 
 # Sources are distinguished by colour (up to this many) and marker shape.
@@ -422,7 +424,8 @@ def curves_for_planes(
     The deflection field from the image plane to plane ``j`` of the FULL tracer is evaluated once on a
     ``shape x shape`` grid covering ``extent`` (``[x_min, x_max, y_min, y_max]``), differentiated with
     ``np.gradient`` into the convergence and shear, and contoured with marching squares where
-    ``λt = 1 - κ - γ = 0`` (tangential critical curves) and ``λr = 1 - κ + γ = 0`` (radial). Each critical curve is
+    ``λt = 1 - κ - γ = 0`` (tangential critical curves) and ``λr = 1 - κ + γ = 0`` (radial), or the eigenvalues of
+    ``autolens.lens.line_of_sight.lens_calc`` if the deflections have a curl. Each critical curve is
     ray-traced to plane ``j`` for its caustic.
 
     When every mass-bearing galaxy sits in one lens plane, the deflection to any later plane is the last plane's
@@ -476,11 +479,19 @@ def curves_for_planes(
         alpha_x = deflections[:, 1].reshape(shape, shape)
         day_dy, day_dx = np.gradient(alpha_y, dy, dx)
         dax_dy, dax_dx = np.gradient(alpha_x, dy, dx)
-        kappa = 0.5 * (day_dy + dax_dx)
-        gamma = np.hypot(0.5 * (dax_dx - day_dy), 0.5 * (day_dx + dax_dy))
 
-        tangential = _contour_lines(1.0 - kappa - gamma, y_min, x_min, dy, dx)
-        radial = _contour_lines(1.0 - kappa + gamma, y_min, x_min, dy, dx)
+        if los_plane.has_potential(tracer):
+            kappa = 0.5 * (day_dy + dax_dx)
+            gamma = np.hypot(0.5 * (dax_dx - day_dy), 0.5 * (day_dx + dax_dy))
+            eigen_value_t, eigen_value_r = 1.0 - kappa - gamma, 1.0 - kappa + gamma
+        else:
+            eigen_value_t, eigen_value_r = (
+                eigen_value_from(day_dy, dax_dy, day_dx, dax_dx, sign=sign)
+                for sign in (-1.0, 1.0)
+            )
+
+        tangential = _contour_lines(eigen_value_t, y_min, x_min, dy, dx)
+        radial = _contour_lines(eigen_value_r, y_min, x_min, dy, dx)
 
         def _caustics(lines):
             return [line - deflections_to_plane_from(tracer, line, j) for line in lines]

@@ -431,10 +431,10 @@ def effective_einstein_radius(fit, magzero, xp=np):
 
     NumPy path: ``LensCalc.einstein_radius_from(grid=fit.dataset.grids.lp)``.
     """
-    from autogalaxy.operate.lens_calc import LensCalc
+    from autolens.lens.line_of_sight.lens_calc import lens_calc_cls_from
 
     try:
-        lens_calc = LensCalc.from_mass_obj(fit.tracer)
+        lens_calc = lens_calc_cls_from(fit.tracer).from_mass_obj(fit.tracer)
         if xp is not np and _jax_zero_contour_available():
             return lens_calc.einstein_radius_jit_from()
         return lens_calc.einstein_radius_from(grid=fit.dataset.grids.lp)

@@ -20,6 +20,7 @@ import autogalaxy as ag
 import autogalaxy.plot as aplt
 
 from autolens import exc
+from autolens.lens.line_of_sight import plane as los_plane
 
 
 def fields_list_from(fields) -> List[ag.MassField]:
@@ -240,6 +241,8 @@ def traced_grid_2d_list_from(
     traced_grid_list = []
     traced_deflection_list = []
 
+    los_plane.check_planes(planes=planes)
+
     redshift_list = [galaxies[0].redshift for galaxies in planes]
 
     for plane_index, galaxies in enumerate(planes):
@@ -272,8 +275,8 @@ def traced_grid_2d_list_from(
             if plane_index == plane_index_limit:
                 return traced_grid_list
 
-        deflections_yx_2d = sum(
-            (g.deflections_yx_2d_from(grid=scaled_grid, xp=xp) for g in galaxies)
+        deflections_yx_2d = los_plane.mass_quantity_from(
+            members=galaxies, method="deflections_yx_2d_from", grid=scaled_grid, xp=xp
         )
 
         traced_deflection_list.append(deflections_yx_2d)
@@ -366,6 +369,14 @@ def grid_2d_at_redshift_from(
 
     plane_redshifts = plane_redshifts_from(galaxies=galaxies)
 
+    field, _ = los_plane.coupled_field_and_masses_from(members=list(galaxies))
+
+    if field is not None and redshift not in plane_redshifts:
+        raise exc.LineOfSightException(
+            f"The grid cannot be traced to redshift {redshift}, because the {type(field).__name__} describes the line "
+            f"of sight to the lens plane and to the source plane only. The planes are at redshifts {plane_redshifts}."
+        )
+
     if redshift <= plane_redshifts[0]:
         return grid.copy()
 
@@ -432,7 +443,9 @@ def time_delays_from(
 
     with \( D_d, D_s, D_{ds} \) the angular diameter distances to the lens, to the source, and from lens to source.
 
-    The time delay is computed using the Fermat potential, as described by the equations above.
+    The time delay is computed using the Fermat potential, as described by the equations above. This is not the time
+    delay of a lens with a line-of-sight field which distorts the lens plane or has a rotation, so an exception is
+    raised for one.
 
     An input cosmology object can change the cosmological model, which is used to compute the scaling
     factors between planes (which are derived from their redshifts and angular diameter distances). It is these
@@ -460,6 +473,8 @@ def time_delays_from(
             "The time delay calculation requires exactly two planes, but the input galaxies have "
             f"{len(plane_redshifts)} planes with redshifts {plane_redshifts}."
         )
+
+    los_plane.raise_unless_sum_of_profiles(galaxies, feature="Time delays are")
 
     z_l, z_s = plane_redshifts[0], plane_redshifts[1]
 

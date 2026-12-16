@@ -23,6 +23,7 @@ import autoarray as aa
 from autogalaxy.operate.lens_calc import LensCalc
 from autogalaxy.util.shear_field import ShearYX2DIrregular
 
+from autolens.lens.line_of_sight import plane as los_plane
 from autolens.weak.dataset import WeakDataset
 
 
@@ -77,6 +78,8 @@ class SimulatorShearYX:
         name
             Optional label passed through to ``WeakDataset.name``.
         """
+        los_plane.raise_unless_sum_of_profiles(tracer, feature="Weak lensing is")
+
         if not isinstance(grid, aa.Grid2DIrregular):
             grid = aa.Grid2DIrregular(values=grid)
 

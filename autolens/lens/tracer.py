@@ -38,6 +38,8 @@ from autogalaxy.profiles.mass.abstract.abstract import MassProfile
 from autogalaxy.profiles.point_sources import Point, PointSolved
 
 from autolens.lens import tracer_util
+from autolens.lens.line_of_sight import plane as los_plane
+from autolens.lens.line_of_sight.fields import AbstractLineOfSightField
 
 
 LENSABLE_CLS = (LightProfile, aa.Pixelization, Point, PointSolved)
@@ -338,6 +340,10 @@ class Tracer(ABC, ag.OperateImageGalaxies):
             `MassField`; the tracer stores a fresh list in either case. Each is placed at its own redshift in the
             multi-plane calculation exactly like a galaxy's mass, but contributes no light. Attaching these
             components to a `Galaxy` instead remains fully supported and is not deprecated.
+
+            A `LineOfSightField`, or a `LineOfSightMinimalField` with a `shear_od`, also changes where light crosses
+            the lens plane. It must be at the redshift of the lens, in a tracer with at most two planes, and be the
+            only line-of-sight field.
         """
 
         # if isinstance(galaxies, af.ModelInstance):
@@ -359,6 +365,22 @@ class Tracer(ABC, ag.OperateImageGalaxies):
         self.fields = fields
 
         self.cosmology = cosmology or ag.cosmo.Planck15()
+
+        self._validate_line_of_sight_fields()
+
+    def _validate_line_of_sight_fields(self):
+        """
+        Raise if a line-of-sight field which distorts the lens plane is not the only one, or is not in the first of at
+        most two planes.
+
+        Planes are not checked if a redshift is traced by JAX. The ray-tracing checks them in that case.
+        """
+        members = self.members
+
+        field, _ = los_plane.coupled_field_and_masses_from(members=members)
+
+        if field is not None and not tracer_util._any_traced(members):
+            los_plane.check_planes(planes=self.planes)
 
     @property
     def members(self) -> List:
@@ -1076,8 +1098,8 @@ class Tracer(ABC, ag.OperateImageGalaxies):
         """
         # Members, not galaxies: the deflections of the tracer are the deflections of every mass it holds,
         # and a `MassField`'s mass is mass.
-        return sum(
-            [galaxy.deflections_yx_2d_from(grid=grid, xp=xp) for galaxy in self.members]
+        return los_plane.tracer_mass_quantity_from(
+            tracer=self, method="deflections_yx_2d_from", grid=grid, xp=xp
         )
 
     @aa.decorators.to_vector_yx
@@ -1133,8 +1155,8 @@ class Tracer(ABC, ag.OperateImageGalaxies):
             The 2D (y, x) coordinates where values of the convergence are evaluated.
         """
         # Members, not galaxies: a field's convergence (e.g. a `MassSheet`) is part of the tracer's convergence.
-        return sum(
-            [galaxy.convergence_2d_from(grid=grid, xp=xp) for galaxy in self.members]
+        return los_plane.tracer_mass_quantity_from(
+            tracer=self, method="convergence_2d_from", grid=grid, xp=xp
         )
 
     @aa.decorators.to_array
@@ -1155,15 +1177,28 @@ class Tracer(ABC, ag.OperateImageGalaxies):
 
         See the `autogalaxy.profiles.mass` package for details of how potentials are computed from a mass profile.
 
+        An exception is raised if the tracer has no potential (see `has_potential`).
+
         Parameters
         ----------
         grid
             The 2D (y, x) coordinates where values of the potential are evaluated.
         """
         # Members, not galaxies: a field's potential (e.g. an `ExternalPotential`) is part of the tracer's.
-        return sum(
-            [galaxy.potential_2d_from(grid=grid, xp=xp) for galaxy in self.members]
+        return los_plane.tracer_mass_quantity_from(
+            tracer=self, method="potential_2d_from", grid=grid, xp=xp
         )
+
+    @property
+    def has_potential(self) -> bool:
+        """
+        Whether the deflections of the tracer are those of a potential, so that `potential_2d_from` can be used.
+
+        This is `False` if the tracer has a `LineOfSightField`, or a `LineOfSightMinimalField` with an `omega_los`:
+        their deflections have a curl. `potential_2d_from` then raises an exception, and plots of the tracer leave the
+        potential out.
+        """
+        return los_plane.has_potential(self)
 
     @aa.decorators.to_array
     def time_delays_from(self, grid: aa.type.Grid2DLike, xp=np) -> aa.Array2D:
@@ -1361,6 +1396,10 @@ class Tracer(ABC, ag.OperateImageGalaxies):
                 return getattr(value, name)
             except (AttributeError, IndexError):
                 return None
+
+        for member in self.members:
+            if isinstance(member, AbstractLineOfSightField):
+                member.check_profiles_can_be_listed(cls=cls)
 
         # Members, not galaxies: this lists the *attributes of profiles* (e.g. every mass profile centre),
         # so a field's profiles are included alongside the galaxies'.

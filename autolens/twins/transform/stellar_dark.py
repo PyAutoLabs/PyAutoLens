@@ -18,6 +18,7 @@ from autogalaxy.profiles.light.abstract import LightProfile
 from autogalaxy.profiles.mass.abstract.abstract import MassProfile
 from autonerves.class_path import get_class_path
 
+from autolens.lens.line_of_sight import plane as los_plane
 from autolens.twins._galaxies import galaxy_dict_from, galaxy_name_from
 from autolens.twins.aperture import (
     check_aperture_in_grid,
@@ -247,6 +248,8 @@ class ReplaceTotalMassWithStellarPlusDark:
     def apply(self, twin):
         tracer = twin.tracer
         setup = twin.setup
+
+        los_plane.raise_unless_sum_of_profiles(tracer, feature=f"{NAME} is")
 
         name = galaxy_name_from(twin, self.galaxy)
         if self.budget_galaxy is not None and (

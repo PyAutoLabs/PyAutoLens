@@ -22,6 +22,7 @@ import autogalaxy as ag
 from autogalaxy.profiles.light.abstract import LightProfile
 from autogalaxy.profiles.mass.abstract.abstract import MassProfile
 
+from autolens.lens.line_of_sight import plane as los_plane
 from autolens.twins.aperture import einstein_radius_from
 from autolens.twins.transform.stellar_dark import DEFAULT_APERTURE_SETTINGS
 
@@ -228,6 +229,9 @@ def compare(
         does one ``quad`` per point, so for gNFW twins pass coarse sub-sizes and few
         ``radii``.
     """
+    for tracer in (parent.tracer, twin.tracer):
+        los_plane.raise_unless_sum_of_profiles(tracer, feature="Comparing twins is")
+
     setup = parent.setup
     grid = _uniform_grid_from(setup.mask) if grid is None else grid
     aperture_settings = {

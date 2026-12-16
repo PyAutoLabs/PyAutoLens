@@ -6,6 +6,7 @@ import autogalaxy as ag
 
 from autogalaxy.util.plot_utils import plot_array
 from autoarray.plot.utils import subplots, save_figure, hide_unused_axes, conf_subplot_figsize, tight_layout
+from autoarray.plot.utils import apply_labels
 from autoarray.plot.utils import numpy_positions as _to_positions
 
 
@@ -130,6 +131,23 @@ def plane_image_from(
     )
 
 
+def plot_potential_undefined(ax, title: str = "Potential"):
+    """
+    Leave the potential panel of a subplot blank, with a title which says that the tracer has no potential.
+
+    This is used if `Tracer.has_potential` is `False`.
+
+    Parameters
+    ----------
+    ax
+        The axes of the panel.
+    title
+        The title the panel has when there is a potential.
+    """
+    apply_labels(ax, title=f"{title} (Undefined)", is_subplot=True)
+    ax.axis("off")
+
+
 def subplot_tracer(
     tracer,
     grid: aa.type.Grid2DLike,
@@ -152,7 +170,7 @@ def subplot_tracer(
       2: source plane image (with caustics)
       3: lens galaxy image (log10)
       4: convergence (log10, with critical curves)
-      5: potential (log10, with critical curves)
+      5: potential (log10, with critical curves), blank if `tracer.has_potential` is `False`
       6: deflections y (with critical curves)
       7: deflections x (with critical curves)
       8: magnification (with critical curves)
@@ -183,7 +201,6 @@ def subplot_tracer(
     lens_image = lens_galaxies.image_2d_from(grid=traced_grids[0])
 
     convergence = tracer.convergence_2d_from(grid=grid)
-    potential = tracer.potential_2d_from(grid=grid)
 
     deflections = tracer.deflections_yx_2d_from(grid=grid)
     deflections_y = aa.Array2D(values=deflections.slim[:, 0], mask=grid.mask)
@@ -208,8 +225,11 @@ def subplot_tracer(
                colormap=colormap, use_log10=True)
     plot_array(array=convergence, ax=axes_flat[4], title=_pf("Convergence"),
                colormap=colormap, use_log10=True)
-    plot_array(array=potential, ax=axes_flat[5], title=_pf("Potential"),
-               colormap=colormap, use_log10=True)
+    if tracer.has_potential:
+        plot_array(array=tracer.potential_2d_from(grid=grid), ax=axes_flat[5], title=_pf("Potential"),
+                   colormap=colormap, use_log10=True)
+    else:
+        plot_potential_undefined(ax=axes_flat[5], title=_pf("Potential"))
     plot_array(array=deflections_y, ax=axes_flat[6], title=_pf("Deflections Y"),
                lines=image_plane_lines, line_colors=image_plane_line_colors, colormap=colormap)
     plot_array(array=deflections_x, ax=axes_flat[7], title=_pf("Deflections X"),
@@ -379,6 +399,9 @@ def fits_tracer(
     ``deflections_x``, all evaluated on a zoomed grid derived from
     *grid*'s mask.
 
+    If ``tracer.has_potential`` is ``False`` the ``potential`` extension keeps its
+    place but holds NaNs, and its header has the card ``HASPOT = F``.
+
     Parameters
     ----------
     tracer : Tracer
@@ -396,9 +419,16 @@ def fits_tracer(
     grid_zoom = aa.Grid2D.from_mask(mask=zoom.mask_2d_from(buffer=1))
 
     deflections = tracer.deflections_yx_2d_from(grid=grid_zoom).native
+    convergence = tracer.convergence_2d_from(grid=grid_zoom).native
+
+    if tracer.has_potential:
+        potential = tracer.potential_2d_from(grid=grid_zoom).native
+    else:
+        potential = np.full(convergence.shape, np.nan)
+
     image_list = [
-        tracer.convergence_2d_from(grid=grid_zoom).native,
-        tracer.potential_2d_from(grid=grid_zoom).native,
+        convergence,
+        potential,
         deflections[:, :, 0],
         deflections[:, :, 1],
     ]
@@ -409,6 +439,9 @@ def fits_tracer(
         # Computed by the library on a grid it built, so every HDU is in native row order.
         rows_native=True,
     )
+    if not tracer.has_potential:
+        hdu_list["potential"].header["HASPOT"] = (False, "The tracer has no potential")
+
     hdu_list.writeto(output_path / "tracer.fits", overwrite=True)
 
 

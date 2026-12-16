@@ -15,6 +15,8 @@ from typing import Tuple
 import autoarray as aa
 import autogalaxy as ag
 
+from autolens.lens.line_of_sight.lens_calc import lens_calc_cls_from
+
 
 def einstein_radius_from(
     tracer, grid: aa.type.Grid2DLike, pixel_scale: float = 0.05
@@ -39,7 +41,7 @@ def einstein_radius_from(
         If the tracer has no tangential critical curve inside the grid.
     """
     einstein_radius = float(
-        ag.LensCalc.from_tracer(tracer).einstein_radius_from(
+        lens_calc_cls_from(tracer).from_tracer(tracer).einstein_radius_from(
             grid=grid, pixel_scale=pixel_scale
         )
     )
