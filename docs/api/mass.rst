@@ -63,6 +63,7 @@ Multipoles [ag.mp]
    :recursive:
 
    PowerLawMultipole
+   PowerLawMultipoleElliptical
 
 Point Mass [ag.mp]
 ------------------
