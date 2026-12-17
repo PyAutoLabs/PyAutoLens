@@ -21,8 +21,8 @@ Profile classes are matched by EXACT type (a subclass may change the deflection)
 ``dPIEMassB0Sph``, ``dPIEMassSph``                                                          ``dpie``
 ``dPIEMassB0``, ``dPIEMass``                                                                ``edpie``
 ``NFWSph``, ``NFWMCRLudlowSph``, ``NFWMCRDuffySph``, ``NFWVirialMassConcSph``,
-``NFWMCRScatterLudlowSph``                                                                  ``nfw``
-``NFW``, ``NFWMCRLudlow``, ``NFWMCRScatterLudlow``                                          ``nfwe``
+``NFWMCRScatterLudlowSph``, ``NFWM200Sph``                                                  ``nfw``
+``NFW``, ``NFWMCRLudlow``, ``NFWMCRScatterLudlow``, ``NFWM200``                             ``nfwe``
 ==========================================================================================  ===========
 
 An elliptical dPIE (family ``edpie``) is stacked as two pieces: zero-core (a concrete ``ra`` equal to 0) as
@@ -50,9 +50,11 @@ _CLASS_NAMES = {
     "NFWMCRDuffySph": "nfw",
     "NFWVirialMassConcSph": "nfw",
     "NFWMCRScatterLudlowSph": "nfw",
+    "NFWM200Sph": "nfw",
     "NFW": "nfwe",
     "NFWMCRLudlow": "nfwe",
     "NFWMCRScatterLudlow": "nfwe",
+    "NFWM200": "nfwe",
 }
 
 # the elliptical dPIE's ellipticity clamp (the library's `_ellip`)
