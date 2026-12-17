@@ -300,10 +300,13 @@ JAX_ROUND_TRIP_FITS = [JAX_FITS[0], JAX_FITS[3]]
 
 
 def _jax_solver():
-    # Coarser than `_solver` so the subprocess compiles quickly.
+    # Coarser than `_solver` so the subprocess traces quickly: the triangle solver unrolls one step per halving
+    # of the triangle size, so every trace grows with `n_steps`, and tracing (not XLA compile) is most of this
+    # check on a warm compile cache. 0.025 on this grid is 2 steps (0.001 was 7), which still finds the dataset's
+    # 4 true images (1 step adds 2 spurious ones). The checks compare JAX with NumPy on this same solver.
     return al.PointSolver.for_grid(
         grid=al.Grid2D.uniform(shape_native=(50, 50), pixel_scales=0.1),
-        pixel_scale_precision=0.001,
+        pixel_scale_precision=0.025,
     )
 
 
