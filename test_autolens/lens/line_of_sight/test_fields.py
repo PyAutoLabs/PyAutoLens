@@ -349,6 +349,111 @@ def test__gamma_los__error_is_second_order():
     assert error(0.1) / error(1.0) == pytest.approx(0.01, rel=0.1)
 
 
+### The full field of a minimal field ###
+
+
+def scaled_field_from(scale):
+    return al.LineOfSightField(
+        redshift=0.5,
+        shear_od=shear_from(scale * np.array(GAMMA_OD)),
+        shear_os=shear_from(scale * np.array(GAMMA_OS)),
+        shear_ds=shear_from(scale * np.array(GAMMA_DS)),
+    )
+
+
+def test__field_from__explicit_matrices(minimal):
+    shear_ds = shear_from(GAMMA_DS)
+    field = minimal.field_from(shear_ds=shear_ds)
+
+    assert isinstance(field, al.LineOfSightField)
+    assert field.redshift == 0.5
+    assert field.shear_od is minimal.shear_od
+    assert field.shear_ds is shear_ds
+
+    # A_os = A_ds inv(A_od) A_LOS for symmetric A_od.
+    a_os = (
+        matrix(GAMMA_DS)
+        @ np.linalg.inv(matrix(GAMMA_OD))
+        @ matrix(GAMMA_LOS, omega=OMEGA_LOS)
+    )
+
+    assert (field.shear_os.gamma_1, field.shear_os.gamma_2) == pytest.approx(
+        (0.5 * (a_os[0, 0] - a_os[1, 1]), -0.5 * (a_os[0, 1] + a_os[1, 0])),
+        abs=1.0e-14,
+    )
+
+
+def test__field_from__round_trip_error_is_third_order():
+    def error(scale):
+        field = scaled_field_from(scale)
+        restored = field.minimal_field_from().field_from(shear_ds=field.shear_ds)
+
+        assert restored.shear_od is field.shear_od
+        assert restored.shear_ds is field.shear_ds
+
+        return max(
+            abs(restored.shear_os.gamma_1 - field.shear_os.gamma_1),
+            abs(restored.shear_os.gamma_2 - field.shear_os.gamma_2),
+        )
+
+    assert 1.0e-5 < error(1.0) < 1.0e-3
+    assert error(0.5) / error(1.0) == pytest.approx(1.0 / 8.0, rel=0.05)
+    assert error(0.25) / error(0.5) == pytest.approx(1.0 / 8.0, rel=0.05)
+
+
+def test__field_from__shears_which_are_none_are_zero():
+    field = al.LineOfSightMinimalField(
+        redshift=0.5, shear_los=shear_from(GAMMA_LOS)
+    ).field_from()
+
+    assert field.shear_od is None
+    assert field.shear_ds is None
+    assert (field.shear_os.gamma_1, field.shear_os.gamma_2) == pytest.approx(
+        GAMMA_LOS, abs=1.0e-15
+    )
+
+    # Without its shear_od, a minimal field gives a shear_os which contains the foreground shear.
+    od, os = 1.0e-4 * np.array(GAMMA_OD), 1.0e-4 * np.array(GAMMA_OS)
+    minimal = al.LineOfSightField(
+        redshift=0.5, shear_od=shear_from(od), shear_os=shear_from(os)
+    ).minimal_field_from()
+    field = al.LineOfSightMinimalField(
+        redshift=0.5, shear_los=minimal.shear_los
+    ).field_from()
+
+    assert (field.shear_os.gamma_1, field.shear_os.gamma_2) == pytest.approx(
+        tuple(os + od), abs=1.0e-10
+    )
+
+
+def test__field_from__shear_ds_which_is_not_an_external_shear__raises(minimal):
+    with pytest.raises(exc.GalaxyException, match="shear_ds"):
+        minimal.field_from(shear_ds=GAMMA_DS)
+
+
+def test__field_from__jax_jit():
+    jax = pytest.importorskip("jax")
+    jnp = jax.numpy
+
+    def shear_os_from(values, xp=np):
+        minimal = al.LineOfSightMinimalField(
+            redshift=0.5,
+            shear_los=shear_from(values[0:2]),
+            shear_od=shear_from(values[2:4]),
+            omega_los=values[4],
+        )
+        shear_os = minimal.field_from(shear_ds=shear_from(values[5:7]), xp=xp).shear_os
+
+        return xp.array([shear_os.gamma_1, shear_os.gamma_2])
+
+    values = np.array([*GAMMA_LOS, *GAMMA_OD, OMEGA_LOS, *GAMMA_DS])
+
+    jitted = jax.jit(lambda values: shear_os_from(values, xp=jnp))(values)
+
+    assert isinstance(jitted, jax.Array)
+    assert np.asarray(jitted) == pytest.approx(shear_os_from(values), abs=1.0e-8)
+
+
 ### Convergence and potential ###
 
 

@@ -8,6 +8,8 @@ import autolens as al
 from autogalaxy.operate.lens_calc import LensCalc
 from autogalaxy.util.shear_field import ShearYX2DIrregular
 
+from autolens import exc
+
 
 def _isothermal_tracer(einstein_radius=1.6, ell_comps=(0.0, 0.05)):
     lens = al.Galaxy(
@@ -115,3 +117,80 @@ def test__simulator_shear_yx__integration_isothermal_shear_magnitude_is_nontrivi
     assert np.all(np.isfinite(magnitudes))
     # For a singular isothermal sphere, |gamma| ~ kappa = 0.5 * theta_E / theta = 0.5 at theta_E.
     assert magnitudes.mean() == pytest.approx(0.5, rel=0.2)
+
+
+@pytest.mark.parametrize("reduced", [False, True])
+def test__simulator_shear_yx__transformed_source_plane__raises(reduced):
+    """
+    The source plane of a `LineOfSightMinimalField` is a transformation of the true one, which changes the shears of
+    background galaxies. This is true even if the field only has a `shear_los`, or is simulated on its own.
+    """
+    grid = aa.Grid2DIrregular(values=[(0.7, 0.5), (1.0, 1.0)])
+    galaxies = _isothermal_tracer().galaxies
+    shear = al.mp.ExternalShear(gamma_1=0.02, gamma_2=-0.03)
+
+    simulator = al.SimulatorShearYX(noise_sigma=0.0, seed=0, reduced=reduced)
+
+    uncoupled = al.LineOfSightMinimalField(redshift=0.5, shear_los=shear)
+    coupled = al.LineOfSightMinimalField(redshift=0.5, shear_los=shear, shear_od=shear)
+
+    for obj in (
+        al.Tracer(galaxies=galaxies, fields=[uncoupled]),
+        al.Tracer(galaxies=galaxies, fields=[coupled]),
+        uncoupled,
+    ):
+        with pytest.raises(exc.LineOfSightException, match="field_from"):
+            simulator.via_tracer_from(tracer=obj, grid=grid)
+
+        with pytest.raises(exc.LineOfSightException, match="field_from"):
+            simulator.via_tracer_random_positions_from(tracer=obj, n_galaxies=3)
+
+
+def test__simulator_shear_yx__true_source_plane__shears_are_unchanged():
+    grid = aa.Grid2DIrregular(values=[(0.7, 0.5), (1.0, 1.0)])
+    galaxies = _isothermal_tracer().galaxies
+    mass = galaxies[0].mass
+    shear = al.mp.ExternalShear(gamma_1=0.02, gamma_2=-0.03)
+    mass_field = al.MassField(redshift=0.5, shear=shear)
+    full = al.LineOfSightField(redshift=0.5, shear_od=shear, shear_os=shear)
+
+    simulator = al.SimulatorShearYX(noise_sigma=0.0, seed=0)
+
+    class HasShear:
+        """An input which has the shear method and nothing else."""
+
+        def shear_yx_2d_via_hessian_from(self, grid):
+            return LensCalc.from_mass_obj(mass).shear_yx_2d_via_hessian_from(grid=grid)
+
+    for obj, lens_calc in (
+        *(
+            (tracer, LensCalc.from_tracer(tracer))
+            for tracer in (
+                al.Tracer(galaxies=galaxies, fields=[mass_field]),
+                al.Tracer(galaxies=galaxies, fields=[full]),
+                al.Tracer(
+                    galaxies=[
+                        al.Galaxy(redshift=0.5, mass=mass, shear=shear),
+                        galaxies[1],
+                    ]
+                ),
+            )
+        ),
+        *(
+            (obj, LensCalc.from_mass_obj(obj))
+            for obj in (
+                mass,
+                galaxies[0],
+                al.Galaxies([galaxies[0], mass_field]),
+                mass_field,
+                shear,
+            )
+        ),
+        (HasShear(), LensCalc.from_mass_obj(mass)),
+    ):
+        dataset = simulator.via_tracer_from(tracer=obj, grid=grid)
+
+        np.testing.assert_array_equal(
+            np.asarray(dataset.shear_yx),
+            np.asarray(lens_calc.shear_yx_2d_via_hessian_from(grid=grid)),
+        )

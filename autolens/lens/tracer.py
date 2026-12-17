@@ -378,6 +378,19 @@ class Tracer(ABC, ag.OperateImageGalaxies):
         return list(self.galaxies) + list(self.fields)
 
     @property
+    def has_true_source_plane(self) -> bool:
+        """
+        Whether positions in the source plane are the true ones, as opposed to a linear transformation of them.
+
+        A strong lens model cannot tell the two apart, because its source is unknown, but the transformation changes the
+        weak-lensing shears of background galaxies. This is `False` if any member of the tracer declares it to be, and
+        depends on the types of the members, never on parameter values, so it is static under JAX.
+        """
+        return all(
+            getattr(member, "has_true_source_plane", True) for member in self.members
+        )
+
+    @property
     def galaxies_ascending_redshift(self) -> List[ag.Galaxy]:
         """
         Returns the galaxies in the tracer in ascending redshift order.

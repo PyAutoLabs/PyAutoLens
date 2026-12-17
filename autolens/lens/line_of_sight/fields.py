@@ -35,6 +35,9 @@ class AbstractLineOfSightField(MassField):
     has_potential = (
         False  # Whether the deflections of its plane are the gradient of a potential.
     )
+    has_true_source_plane = (
+        True  # Whether source positions are the true ones, not transformed ones.
+    )
 
     def __init__(self, redshift: float, **shears: Optional[ExternalShear]):
         super().__init__(redshift=redshift)
@@ -102,13 +105,16 @@ class LineOfSightField(AbstractLineOfSightField):
     where :math:`\alpha` is the deflection of the other masses in the plane and each :math:`A` is the distortion matrix
     of one shear.
 
-    The three shears are degenerate in a lens model, so use this field when they are known. ``minimal_field_from``
-    returns the equivalent ``LineOfSightMinimalField``, which can be fitted.
+    Strong lensing alone cannot measure the three shears, so use this field when they are known or when weak lensing is
+    fitted too. For strong lensing alone, ``minimal_field_from`` returns the equivalent ``LineOfSightMinimalField``,
+    which can be fitted.
 
     - **Planes:** the tracer must have one lens plane, at the redshift of the field, and at most one source plane.
     - **Light and mass:** lens light is at observed positions and lens mass at distorted ones. Do not tie their shapes
       or centres, for example with a light and mass profile.
-    - **Weak lensing:** this field predicts the shear of background galaxies.
+    - **Weak lensing:** this field predicts the shear of background galaxies, so joint fits of strong and weak lensing
+      should use it. Strong lensing measures :math:`\gamma_{\rm od}` and :math:`\gamma_{\rm LOS}`, and weak lensing
+      measures :math:`\gamma_{\rm os}`. Together they give :math:`\gamma_{\rm ds}`.
     - **Potential:** the deflections are not the gradient of a potential in general, so the potential is NaN and time
       delays raise an error.
     """
@@ -216,15 +222,21 @@ class LineOfSightMinimalField(AbstractLineOfSightField):
       and at most one source plane.
     - **Light and mass:** with ``shear_od``, lens light is at observed positions and lens mass at distorted ones. Do not
       tie their shapes or centres, for example with a light and mass profile.
-    - **Weak lensing:** the shears of background galaxies are wrong by a constant,
-      :math:`\gamma_{\rm od} - \gamma_{\rm ds}` to first order. The same is true of an ``ExternalShear`` used as
-      :math:`\gamma_{\rm LOS}`. Use a ``LineOfSightField`` for weak lensing.
+    - **Measured shear:** a fit measures the reduced shear :math:`\gamma / (1 - \kappa)` of the exact
+      :math:`A_{\rm LOS}`, because the lens and the source absorb its convergence :math:`\kappa`.
+    - **Weak lensing:** ``FitWeak`` and ``SimulatorShearYX`` raise an error, because the transformed source changes the
+      shears of background galaxies. Far from the lens they are wrong by :math:`\gamma_{\rm od} - \gamma_{\rm ds}` to
+      first order. Use a ``LineOfSightField``, which ``field_from`` returns if :math:`\gamma_{\rm ds}` is known. An
+      ``ExternalShear`` used as :math:`\gamma_{\rm LOS}` has the same offset, but it is not checked, because the code
+      cannot know what the shear represents.
     - **Potential:** with ``omega_los`` the potential is NaN. Time delays raise an error with ``shear_od`` or
       ``omega_los``.
     - **Fermat potential:** with ``shear_od`` and no ``omega_los``, ``LensCalc.fermat_potential_from`` is valid for
       :math:`\tilde\beta`: its differences between images of one source give the time delays to first order in the
       shears.
     """
+
+    has_true_source_plane = False
 
     def __init__(
         self,
@@ -278,3 +290,36 @@ class LineOfSightMinimalField(AbstractLineOfSightField):
     def gamma_los(self) -> Tuple[float, float]:
         """The (gamma_1, gamma_2) components of `shear_los`."""
         return self.shear_los.gamma_1, self.shear_los.gamma_2
+
+    def field_from(
+        self, shear_ds: Optional[ExternalShear] = None, xp=np
+    ) -> LineOfSightField:
+        """
+        Returns the `LineOfSightField` which is equivalent to this field, given the shear from the deflector to the
+        source. This is the inverse of `LineOfSightField.minimal_field_from`.
+
+        Its `shear_os` is the shear of A_os = inv(M) A_LOS, where M = A_od^T inv(A_ds). A `LineOfSightField` has no
+        convergence or rotation on its sight lines, so those of A_os are dropped. They are of second order or higher in
+        the shears. The shears of a field converted to its minimal form and back change only at third order.
+
+        If `shear_od` is `None` it is taken to be zero, so the result is right only if there is no foreground shear. If
+        there is one, the other masses have absorbed it, and `shear_os` is wrong by gamma_od to first order.
+
+        Parameters
+        ----------
+        shear_ds
+            The shear from the deflector to the source, which this field does not hold. `None` is no shear.
+        """
+        field = LineOfSightField(
+            redshift=self.redshift, shear_od=self.shear_od, shear_ds=shear_ds
+        )
+
+        _, matrix_los, _ = self.plane_matrices_from(xp=xp)
+
+        gamma_1, gamma_2, _ = matrices.shear_and_rotation_from(
+            xp.linalg.inv(field.source_transformation_from(xp=xp)) @ matrix_los
+        )
+
+        field.shear_os = ExternalShear(gamma_1=gamma_1, gamma_2=gamma_2)
+
+        return field
