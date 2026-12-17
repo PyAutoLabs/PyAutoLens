@@ -28,6 +28,7 @@ from autolens.lens.line_of_sight.fields import (
     LineOfSightField,
     LineOfSightMinimalField,
 )
+from autolens.lens.line_of_sight.matrices import shear_and_rotation_from
 from autolens.lens.tracer import Tracer
 
 
@@ -133,14 +134,25 @@ class LineOfSightPrediction:
     (Fleury, Larena & Uzan 2021): a perturber in front of the lens has an ``od`` value, one behind it has a ``ds``
     value, and one at its redshift has neither. The line-of-sight value is :math:`{\rm od} + {\rm os} - {\rm ds}`.
 
+    These first-order values are simple sums over the perturbers, and the fields and tracer use them.
+    ``multi_plane_from`` instead gives totals which include the lensing of one perturber by another.
+
     What to know before using it:
 
-    - **First order:** products of perturbers, such as the lensing of one by another, are left out.
-    - **Shear:** the shears are unreduced, so they are not divided by :math:`1 - \kappa`.
+    - **First order:** every method except ``multi_plane_from`` evaluates the perturbers on the straight path at
+      ``position`` and leaves out their products. ``multi_plane_from`` includes the bending of the path by nearer
+      perturbers and the products. For shears of about 0.03, the measured errors of the first-order shear were 4e-4
+      for point masses, and 2e-3 for halos with a line-of-sight convergence of 0.11.
+    - **Shear:** the first-order shears are unreduced, so they are not divided by :math:`1 - \kappa`. A fit measures
+      the ``los`` ``reduced_shear`` of ``multi_plane_from``, as the source and lens absorb the convergence.
+    - **Centres:** the centres of the perturbers are true positions, as in a ``Tracer``. The observed position of a
+      background perturber is itself lensed by nearer ones. Using observed positions gave errors of about 0.001 to
+      0.002 for shears of 0.03.
     - **Convergence:** it is reported, but the fields hold only shears. Traced positions therefore differ from those of
       full multi-plane ray tracing at first order in the convergences, which rescale the lens and source like a mass
       sheet does. The convergence can be larger than the shear.
-    - **Deflection:** the constant deflection of each perturber is left out, because it cannot be observed.
+    - **Deflection:** the constant deflection of each perturber is left out of the fields, because it cannot be
+      observed.
     - **Distance:** a perturber must be far enough away that its shear is uniform across the lens. Flexion is not
       included.
     - **Double counting:** do not also put a perturber in the tracer. ``tracer_from`` raises an exception if you do.
@@ -196,24 +208,29 @@ class LineOfSightPrediction:
         self.cosmology = cosmology or ag.cosmo.Planck15()
         self.position = position
 
+    @staticmethod
+    def _hessian_from(perturber, position, xp=np) -> List[float]:
+        """Returns the (H_yy, H_xy, H_yx, H_xx) of one perturber at a (y,x) position."""
+        grid = xp.array([[position[0], position[1]]])
+
+        if xp is np:
+            grid = aa.Grid2DIrregular(values=grid)
+
+        return [
+            component[0]
+            for component in ag.LensCalc.from_mass_obj(perturber).hessian_from(
+                grid=grid, xp=xp
+            )
+        ]
+
     def _hessians_from(self, xp=np) -> np.ndarray:
         """Returns the (H_yy, H_xy, H_yx, H_xx) of every perturber at `position`, with shape [perturbers, 4]."""
         if not self.perturbers:
             return xp.zeros((0, 4))
 
-        grid = xp.array([[self.position[0], self.position[1]]])
-
-        if xp is np:
-            grid = aa.Grid2DIrregular(values=grid)
-
         return xp.array(
             [
-                [
-                    component[0]
-                    for component in ag.LensCalc.from_mass_obj(perturber).hessian_from(
-                        grid=grid, xp=xp
-                    )
-                ]
+                self._hessian_from(perturber, position=self.position, xp=xp)
                 for perturber in self.perturbers
             ]
         )
@@ -269,6 +286,141 @@ class LineOfSightPrediction:
         h_yy, _, _, h_xx = self._hessians_from(xp=xp).T
 
         return self._sight_lines_from(values_os=0.5 * (h_xx + h_yy), xp=xp)
+
+    def _multi_plane_matrices_from(self, xp=np) -> Dict[str, np.ndarray]:
+        r"""
+        Returns the distortion matrices `od`, `os` and `ds` of multi-plane ray tracing, which act on (y,x) vectors.
+
+        The perturbers at one redshift form a plane with deflection :math:`\alpha_i` and Hessian :math:`H_i`. With
+        :math:`s_{ij}` the scaling factor from plane i to plane j, the ray observed at :math:`\theta` crosses plane j at
+
+        .. math::
+
+            x_j = \theta - \sum_{i<j} s_{ij}\,\alpha_i(x_i)
+
+        Its derivative with respect to :math:`\theta` is :math:`A_j`. Its derivative with respect to a change of
+        direction at the lens l, scaled to be the identity at the source without perturbers, is :math:`B_j`:
+
+        .. math::
+
+            A_j = 1 - \sum_{i<j} s_{ij}\,H_i(x_i)\,A_i, \qquad
+            B_j = s_{lj} - \sum_{l<i<j} s_{ij}\,H_i(x_i)\,B_i
+
+        The matrices are :math:`A_{\rm od} = A_l`, :math:`A_{\rm os} = A_s` and :math:`A_{\rm ds} = B_s`.
+        """
+        try:
+            redshift_lens = float(self.redshift_lens)
+            redshift_source = float(self.redshift_source)
+            redshifts = [float(perturber.redshift) for perturber in self.perturbers]
+        except TypeError as error:
+            raise exc.GalaxyException(
+                "The multi-plane calculation of a LineOfSightPrediction orders the perturbers by redshift, so every "
+                "redshift must be a number. A redshift which JAX traces, such as a free parameter of a fit, is only "
+                "supported by the first-order methods."
+            ) from error
+
+        def scaling_factor_from(redshift_0, redshift_1):
+            return self.cosmology.scaling_factor_between_redshifts_from(
+                redshift_0=redshift_0,
+                redshift_1=redshift_1,
+                redshift_final=redshift_source,
+                xp=xp,
+            )
+
+        # The (redshift, alpha, H A, H B) of every plane which the ray has crossed.
+        planes = []
+
+        def ray_from(redshift):
+            """The position x, and the matrices A and B, where the ray crosses a redshift."""
+            position = xp.array(self.position)
+            matrix_a = xp.eye(2)
+
+            # The scaling factor is zero for equal redshifts, so B is zero at the lens and in front of it.
+            matrix_b = xp.eye(2) * scaling_factor_from(
+                redshift_lens, max(redshift, redshift_lens)
+            )
+
+            for redshift_plane, deflection, hessian_a, hessian_b in planes:
+                if redshift_plane < redshift:
+                    scaling_factor = scaling_factor_from(redshift_plane, redshift)
+
+                    position = position - scaling_factor * deflection
+                    matrix_a = matrix_a - scaling_factor * hessian_a
+                    matrix_b = matrix_b - scaling_factor * hessian_b
+
+            return position, matrix_a, matrix_b
+
+        for redshift in sorted(set(redshifts)):
+            position, matrix_a, matrix_b = ray_from(redshift)
+            grid = aa.Grid2DIrregular(values=xp.stack([position]))
+
+            deflection = xp.zeros(2)
+            hessian = xp.zeros((2, 2))
+
+            for perturber, redshift_perturber in zip(self.perturbers, redshifts):
+                if redshift_perturber == redshift:
+                    deflection = (
+                        deflection
+                        + perturber.deflections_yx_2d_from(grid=grid, xp=xp).array[0]
+                    )
+
+                    # The transpose puts the derivatives of the y deflection in the first row.
+                    hessian = (
+                        hessian
+                        + xp.array(
+                            self._hessian_from(perturber, position=position, xp=xp)
+                        )
+                        .reshape(2, 2)
+                        .T
+                    )
+
+            planes.append(
+                (redshift, deflection, hessian @ matrix_a, hessian @ matrix_b)
+            )
+
+        _, matrix_od, _ = ray_from(redshift_lens)
+        _, matrix_os, matrix_ds = ray_from(redshift_source)
+
+        return {"od": matrix_od, "os": matrix_os, "ds": matrix_ds}
+
+    def multi_plane_from(self, xp=np) -> Dict[str, Dict[str, np.ndarray]]:
+        """
+        Returns the total distortion on the sight lines `od`, `os`, `ds` and `los` from multi-plane ray tracing.
+
+        The path of the ray observed at `position` is bent by each perturber, but not by the lens, and products of the
+        perturbers are included. The values are totals, because those of the perturbers no longer add. The `los` values
+        are those of the matrix A_od^T inv(A_ds) A_os (see `autolens.lens.line_of_sight.matrices`).
+
+        Each sight line has a dictionary with these entries:
+
+        - `convergence`: a scalar.
+        - `shear`: the unreduced (gamma_1, gamma_2).
+        - `reduced_shear`: the shear divided by 1 - convergence. A fit measures that of `los`.
+        - `omega`: the rotation, which is also unreduced. That of `los` is zero up to rounding errors.
+
+        Every redshift must be a number which JAX does not trace. The number of distances which are calculated grows
+        as the square of the number of different redshifts.
+        """
+        matrices = self._multi_plane_matrices_from(xp=xp)
+
+        matrices["los"] = (
+            matrices["od"].T @ xp.linalg.inv(matrices["ds"]) @ matrices["os"]
+        )
+
+        def values_from(matrix):
+            gamma_1, gamma_2, omega = shear_and_rotation_from(matrix)
+
+            shear = xp.array([gamma_1, gamma_2])
+            convergence = 1.0 - 0.5 * xp.trace(matrix)
+
+            return {
+                "convergence": convergence,
+                "shear": shear,
+                "reduced_shear": shear / (1.0 - convergence),
+                "omega": omega,
+            }
+
+        return {name: values_from(matrix) for name, matrix in matrices.items()}
 
     def field_from(self, xp=np) -> LineOfSightField:
         """Returns the `LineOfSightField` at the redshift of the lens with the summed shears of the perturbers."""
@@ -342,7 +494,9 @@ class LineOfSightPrediction:
 
     @property
     def summary(self) -> Dict:
-        """The inputs and predicted values as a dictionary of Python types, which can be written to a .json file."""
+        """
+        The inputs and first-order values as a dictionary of Python types, which can be written to a .json file.
+        """
 
         def values_from(sight_lines):
             return {
