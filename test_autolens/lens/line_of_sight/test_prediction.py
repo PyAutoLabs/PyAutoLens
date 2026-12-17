@@ -170,10 +170,11 @@ def derivative_from(func, step=1.0e-3):
     ).T
 
 
-def ray_traced_matrices_from(values, scale, position):
-    """The (y,x) matrices A_od, A_os and A_ds of full multi-plane ray tracing through the perturbers."""
-    massless = [al.Galaxy(redshift=Z_LENS), al.Galaxy(redshift=Z_SOURCE)]
-    galaxies = perturbers_from(values, scale=scale) + massless
+def ray_traced_matrices_from(perturbers, position):
+    """The (y,x) matrices A_od, A_os, A_ds and A_LOS of full multi-plane ray tracing through the perturbers."""
+    position = np.array(position)
+    source = al.Galaxy(redshift=Z_SOURCE)
+    galaxies = perturbers + [al.Galaxy(redshift=Z_LENS), source]
 
     matrix_od, matrix_os = (
         derivative_from(
@@ -183,24 +184,30 @@ def ray_traced_matrices_from(values, scale, position):
     )
 
     # A_ds is the distortion of light which leaves one point of the lens plane in different directions and travels to
-    # the source, so it crosses only the perturbers behind the lens. A deflection by `offset` in the lens plane changes
-    # the direction of a ray but not where it leaves that plane. If nothing is behind the lens it moves the source
-    # position by -offset, and the perturbers distort this to -A_ds offset. The ray crosses the lens plane at
-    # `position`, as nothing is in front of it, so a mass sheet with kappa = 1 and its centre at position - offset
-    # deflects it by exactly `offset`. No distance ratio or Hessian of the code under test is used.
-    behind = [value for value in values if value[0] > Z_LENS]
+    # the source, so it depends only on the perturbers behind the lens. A deflection by `offset` in the lens plane
+    # changes the direction of a ray but not where it leaves that plane. If nothing is behind the lens it moves the
+    # source position by -offset, and the perturbers distort this to -A_ds offset. A mass sheet with kappa = 1 and its
+    # centre at crossing - offset deflects the ray which crosses the lens plane at `crossing` by exactly `offset`. No
+    # distance ratio or Hessian of the code under test is used.
+    crossing = traced_from(galaxies, position, Z_LENS)
 
     def source_position_from(offset):
-        sheet = al.mp.MassSheet(centre=tuple(position - offset), kappa=1.0)
+        sheet = al.mp.MassSheet(centre=tuple(crossing - offset), kappa=1.0)
 
         return traced_from(
-            perturbers_from(behind, scale=scale)
-            + [al.Galaxy(redshift=Z_LENS, sheet=sheet), massless[1]],
+            perturbers + [al.Galaxy(redshift=Z_LENS, sheet=sheet), source],
             position,
             Z_SOURCE,
         )
 
-    return matrix_od, matrix_os, -derivative_from(source_position_from)
+    matrix_ds = -derivative_from(source_position_from)
+
+    return {
+        "od": matrix_od,
+        "os": matrix_os,
+        "ds": matrix_ds,
+        "los": matrix_od.T @ np.linalg.inv(matrix_ds) @ matrix_os,
+    }
 
 
 def shear_and_convergence_from(matrix):
@@ -224,19 +231,10 @@ def test__agrees_with_multi_plane_ray_tracing_to_first_order(position):
     values = FRONT + LENS_PLANE + BEHIND
 
     def errors_from(scale):
-        matrix_od, matrix_os, matrix_ds = ray_traced_matrices_from(
-            values, scale=scale, position=np.array(position)
-        )
-        truth = {
-            "od": matrix_od,
-            "os": matrix_os,
-            "ds": matrix_ds,
-            "los": matrix_od.T @ np.linalg.inv(matrix_ds) @ matrix_os,
-        }
+        perturbers = perturbers_from(values, scale=scale)
+        truth = ray_traced_matrices_from(perturbers, position=position)
 
-        prediction = prediction_from(
-            perturbers_from(values, scale=scale), position=position
-        )
+        prediction = prediction_from(perturbers, position=position)
         shears = prediction.shears_from()
         convergences = prediction.convergences_from()
 
@@ -266,6 +264,200 @@ def test__agrees_with_multi_plane_ray_tracing_to_first_order(position):
         assert coarse < 5.0e-4, name
         assert coarse / middle == pytest.approx(4.0, rel=0.1), name
         assert middle / fine == pytest.approx(4.0, rel=0.1), name
+
+
+### Multi-plane totals ###
+
+
+def point_masses_from(values):
+    """Point masses, which have the same shears on a straight path from the origin as those of `perturbers_from`."""
+    return [
+        al.Galaxy(
+            redshift=redshift,
+            mass=al.mp.PointMass(
+                centre=centre, einstein_radius=np.sqrt(0.5 * radius * np.hypot(*centre))
+            ),
+        )
+        for redshift, centre, radius in values
+    ]
+
+
+def multi_plane_matrices_from(prediction):
+    """The (y,x) matrices with the convergences, unreduced shears and rotations of `multi_plane_from`."""
+    matrices = {}
+
+    for name, values in prediction.multi_plane_from().items():
+        gamma_1, gamma_2 = values["shear"]
+        kappa, omega = values["convergence"], values["omega"]
+
+        matrices[name] = np.array(
+            [
+                [1.0 - kappa + gamma_1, -gamma_2 - omega],
+                [-gamma_2 + omega, 1.0 - kappa - gamma_1],
+            ]
+        )
+
+    return matrices
+
+
+def first_order_matrices_from(prediction):
+    """The (y,x) matrices with the summed first-order convergences and shears."""
+    shears = prediction.shears_from()
+    convergences = prediction.convergences_from()
+
+    return {
+        name: (1.0 - convergences[name].sum()) * np.eye(2)
+        + np.array([[gamma_1, -gamma_2], [-gamma_2, -gamma_1]])
+        for name in SIGHT_LINES
+        for gamma_1, gamma_2 in [shears[name].sum(axis=0)]
+    }
+
+
+def assert_matrices_agree(matrices, expected, tolerance):
+    assert tuple(matrices) == SIGHT_LINES
+
+    for name in SIGHT_LINES:
+        np.testing.assert_allclose(
+            matrices[name], expected[name], rtol=0.0, atol=tolerance, err_msg=name
+        )
+
+
+@pytest.mark.parametrize("profiles_from", [point_masses_from, perturbers_from])
+@pytest.mark.parametrize("position", [(0.0, 0.0), (1.5, -2.0)])
+def test__multi_plane__agrees_with_multi_plane_ray_tracing(profiles_from, position):
+    """The finite differences of the rays have an error of step^2 / 6 times the third derivative of the deflections."""
+    perturbers = profiles_from(FRONT + LENS_PLANE + BEHIND)
+    prediction = prediction_from(perturbers, position=position)
+
+    truth = ray_traced_matrices_from(perturbers, position=position)
+
+    assert_matrices_agree(
+        multi_plane_matrices_from(prediction), truth, tolerance=1.0e-9
+    )
+
+    # The test is sensitive to the terms which the first-order values leave out.
+    first_order = first_order_matrices_from(prediction)
+
+    for name in SIGHT_LINES:
+        assert np.abs(first_order[name] - truth[name]).max() > 1.0e-4, name
+
+    values = prediction.multi_plane_from()
+
+    if profiles_from is perturbers_from:
+        assert 0.1 < values["los"]["convergence"] < 0.3
+
+    # A_LOS is symmetric, because the deflections of every plane are gradients. Without the transpose of A_od its
+    # rotation would be about twice that of A_od, which is far larger than the tolerances.
+    assert abs(values["od"]["omega"]) > 1.0e-6
+    assert values["los"]["omega"] == pytest.approx(0.0, abs=1.0e-12)
+
+    for name in SIGHT_LINES:
+        assert values[name]["reduced_shear"] == pytest.approx(
+            values[name]["shear"] / (1.0 - values[name]["convergence"]), abs=1.0e-14
+        )
+
+
+def test__multi_plane__first_order_limit():
+    """The first-order values leave out products of perturbers, so the difference falls by four per halving of mass."""
+
+    def differences_from(scale):
+        prediction = prediction_from(
+            perturbers_from(FRONT + LENS_PLANE + BEHIND, scale=scale),
+            position=(1.5, -2.0),
+        )
+        matrices = multi_plane_matrices_from(prediction)
+        first_order = first_order_matrices_from(prediction)
+
+        return [
+            np.abs(matrices[name] - first_order[name]).max() for name in SIGHT_LINES
+        ]
+
+    coarse, middle, fine = map(differences_from, (0.125, 0.0625, 0.03125))
+
+    assert np.divide(coarse, middle) == pytest.approx(4.0, rel=0.1)
+    assert np.divide(middle, fine) == pytest.approx(4.0, rel=0.05)
+
+
+def test__multi_plane__no_perturbers__zeros():
+    for perturbers in ([], [al.Galaxy(redshift=0.3), al.MassField(redshift=0.7)]):
+        values = prediction_from(perturbers, position=(0.4, -0.3)).multi_plane_from()
+
+        assert tuple(values) == SIGHT_LINES
+
+        for name in SIGHT_LINES:
+            assert values[name]["shear"].shape == (2,)
+            assert values[name]["reduced_shear"].shape == (2,)
+
+            for value in values[name].values():
+                assert not np.any(value)
+
+
+@pytest.mark.parametrize(
+    "values, sight_lines",
+    [
+        (FRONT[:1], ("od", "os")),
+        (LENS_PLANE, ("os",)),
+        (BEHIND[:1], ("os", "ds")),
+        # Perturbers at one redshift do not act on each other, so they behave like a single perturber.
+        ([FRONT[0], (0.2, (-9.0, 11.0), 0.7)], ("od", "os")),
+        ([LENS_PLANE[0], (0.5, (-9.0, 11.0), 0.7)], ("os",)),
+        ([BEHIND[0], (0.7, (-9.0, 11.0), 0.7)], ("os", "ds")),
+    ],
+)
+def test__multi_plane__one_plane_of_perturbers(values, sight_lines):
+    """The matrices of one plane of perturbers are exact at first order, except for their product A_LOS."""
+    prediction = prediction_from(perturbers_from(values), position=(0.4, -0.3))
+
+    matrices = multi_plane_matrices_from(prediction)
+    expected = first_order_matrices_from(prediction)
+
+    expected["los"] = expected["od"].T @ np.linalg.inv(expected["ds"]) @ expected["os"]
+
+    assert_matrices_agree(matrices, expected, tolerance=1.0e-13)
+
+    for name in ("od", "os", "ds"):
+        assert (np.abs(matrices[name] - np.eye(2)).max() > 1.0e-3) == (
+            name in sight_lines
+        )
+
+
+def test__multi_plane__input_order_does_not_matter(prediction):
+    # The last perturber has the redshift of the first.
+    perturbers = prediction.perturbers + perturbers_from([(0.2, (-9.0, 11.0), 0.7)])
+
+    expected = multi_plane_matrices_from(
+        prediction_from(perturbers, position=prediction.position)
+    )
+
+    for order in ([5, 4, 3, 2, 1, 0], [3, 0, 4, 2, 5, 1]):
+        shuffled = prediction_from(
+            [perturbers[index] for index in order], position=prediction.position
+        )
+
+        assert_matrices_agree(
+            multi_plane_matrices_from(shuffled), expected, tolerance=1.0e-14
+        )
+
+
+def test__multi_plane__mass_field_perturber():
+    components = {
+        "shear": al.mp.ExternalShear(gamma_1=0.03, gamma_2=-0.05),
+        "sheet": al.mp.MassSheet(centre=(3.0, 1.0), kappa=0.04),
+    }
+    halos = perturbers_from(FRONT + BEHIND)
+    position = (0.4, -0.3)
+
+    prediction = prediction_from(
+        [al.MassField(redshift=0.3, **components)] + halos, position=position
+    )
+
+    assert_matrices_agree(
+        multi_plane_matrices_from(prediction),
+        ray_traced_matrices_from(
+            [al.Galaxy(redshift=0.3, **components)] + halos, position=position
+        ),
+        tolerance=1.0e-9,
+    )
 
 
 ### Configurations of perturbers ###
@@ -702,6 +894,82 @@ def test__jax__jit_and_gradient():
     assert np.isfinite(gradients).all()
     assert np.abs(gradients[:2]).min() > 1.0e-4
     assert np.asarray(gradients) == pytest.approx(finite_differences, abs=1.0e-7)
+
+
+def test__multi_plane__jax__jit_and_gradient():
+    jax = pytest.importorskip("jax")
+    jnp = jax.numpy
+
+    values = FRONT + BEHIND[:1]
+    radii = np.array([radius for _, _, radius in values])
+
+    def multi_plane_of(radii, xp=np):
+        return prediction_from(
+            perturbers_from(
+                [(z, centre, radius) for (z, centre, _), radius in zip(values, radii)]
+            ),
+            position=(0.4, -0.3),
+        ).multi_plane_from(xp=xp)
+
+    def values_from(radii, xp=np):
+        values = multi_plane_of(radii, xp=xp)
+
+        return xp.array(
+            [
+                *values["los"]["reduced_shear"],
+                values["los"]["convergence"],
+                values["od"]["omega"],
+            ]
+        )
+
+    @jax.jit
+    def jitted(radii):
+        return (
+            multi_plane_of(radii, xp=jnp),
+            jax.jacrev(values_from)(radii, xp=jnp),
+        )
+
+    result, gradients = jitted(radii)
+    expected = multi_plane_of(radii)
+
+    for name in SIGHT_LINES:
+        assert set(result[name]) == set(expected[name])
+
+        for key, value in expected[name].items():
+            assert np.asarray(result[name][key]) == pytest.approx(value, abs=1.0e-9)
+
+    finite_differences = np.array(
+        [
+            (values_from(radii + step) - values_from(radii - step)) / 0.02
+            for step in 0.01 * np.eye(len(radii))
+        ]
+    ).T
+
+    assert np.isfinite(gradients).all()
+    assert np.abs(gradients[:3]).min() > 1.0e-4
+    assert np.asarray(gradients) == pytest.approx(finite_differences, abs=1.0e-6)
+
+
+def test__multi_plane__traced_redshift__raises():
+    """The perturbers are ordered by redshift, so it must be known. The first-order values do not need the order."""
+    jax = pytest.importorskip("jax")
+    jnp = jax.numpy
+
+    def prediction_of(redshift):
+        return prediction_from(
+            perturbers_from([(redshift, *FRONT[0][1:]), FRONT[1]]), position=(0.4, -0.3)
+        )
+
+    gamma_los = jax.jit(
+        lambda redshift: jnp.array(prediction_of(redshift).field_from(xp=jnp).gamma_los)
+    )(0.2)
+
+    assert np.asarray(gamma_los) == pytest.approx(
+        prediction_of(0.2).gamma_los, abs=1.0e-8
+    )
+
+    with pytest.raises(exc.GalaxyException, match="orders the perturbers by redshift"):
+        jax.jit(lambda redshift: prediction_of(redshift).multi_plane_from(xp=jnp))(0.2)
 
 
 def test__json_round_trip(prediction, cosmology, tmp_path):

@@ -69,7 +69,7 @@ Attaching external mass components directly to a ``Galaxy`` remains supported.
 - **Weak lensing:** use a ``LineOfSightField``. With a ``LineOfSightMinimalField`` the shears of background galaxies are wrong by a constant, the observer-to-lens shear minus the lens-to-source shear to first order. The same is true of an ``ExternalShear`` fitted to a strong lens.
 - **Potential and time delays:** the potential is NaN for a ``LineOfSightField``, or if ``omega_los`` is given. Time delays and COOLEST export raise an error unless the field is a ``LineOfSightMinimalField`` with only a ``shear_los``.
 
-``LineOfSightPrediction`` calculates these shears from the mass of known galaxies or halos near the line of sight, to first order in their mass. Its ``field_from`` and ``minimal_field_from`` return the matching fields, and its ``tracer_from`` adds the field to your lens and source galaxies. Do not also put the perturbers in the tracer, or their shear is counted twice.
+``LineOfSightPrediction`` calculates these shears from the mass of known galaxies or halos near the line of sight, to first order in their mass. Its ``field_from`` and ``minimal_field_from`` return the matching fields, and its ``tracer_from`` adds the field to your lens and source galaxies. Do not also put the perturbers in the tracer, or their shear is counted twice. Its ``multi_plane_from`` returns the total convergence, shear and rotation of each sight line with the bending of light by one perturber before the next included.
 
 .. currentmodule:: autolens
 
