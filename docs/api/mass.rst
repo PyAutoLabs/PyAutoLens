@@ -93,6 +93,7 @@ Stellar [ag.mp]
    Sersic
    SersicSph
    SersicApertureMass
+   SersicStellarMass
    SersicCore
    SersicCoreSph
    Exponential
@@ -118,6 +119,8 @@ Dark [ag.mp]
    gNFWSph
    gNFWApertureMass
    gNFWApertureMassSph
+   gNFWM200
+   gNFWM200Sph
    gNFWMCRLudlow
    gNFWVirialMassConcSph
    gNFWVirialMassgNFWConcSph
@@ -125,6 +128,10 @@ Dark [ag.mp]
    NFWSph
    NFWApertureMass
    NFWApertureMassSph
+   NFWM200
+   NFWM200Sph
+   Ludlow16
+   Duffy08
    NFWMCRDuffySph
    NFWMCRLudlow
    NFWMCRLudlowSph

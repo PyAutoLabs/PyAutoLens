@@ -23,7 +23,7 @@ TOL = 1e-10  # arcsec
 N_MODELS = 2
 N_POINTS = 400
 
-ELLIPTICAL_NFW = ("NFW", "NFWMCRLudlow", "NFWMCRScatterLudlow")
+ELLIPTICAL_NFW = ("NFW", "NFWMCRLudlow", "NFWMCRScatterLudlow", "NFWM200")
 
 
 def _ell(rng, e=None):
@@ -106,6 +106,15 @@ MAKERS = {
         ell_comps=_ell(r),
         mass_at_200=10 ** r.uniform(11, 15),
         scatter_sigma=r.uniform(-1, 1),
+    ),
+    "NFWM200Sph": lambda r: ag.mp.NFWM200Sph(
+        centre=_centre(r), mass_at_200=10 ** r.uniform(11, 15), c200=r.uniform(3, 15)
+    ),
+    "NFWM200": lambda r: ag.mp.NFWM200(
+        centre=_centre(r),
+        ell_comps=_ell(r),
+        mass_at_200=10 ** r.uniform(11, 15),
+        c200=ag.mp.Ludlow16(scatter_sigma=r.uniform(-1, 1)),
     ),
 }
 

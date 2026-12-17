@@ -9,6 +9,7 @@ def _halo_parameter_extractor_from(profile_cls):
         for cls in (
             getattr(ag.mp, "KaplinghatCoredNFWSph", None),
             getattr(ag.mp, "KaplinghatCoredNFWMCRLudlowSph", None),
+            getattr(ag.mp, "KaplinghatCoredNFWM200Sph", None),
         )
         if cls is not None
     )
@@ -17,6 +18,7 @@ def _halo_parameter_extractor_from(profile_cls):
         for cls in (
             getattr(ag.mp, "YangSIDMSph", None),
             getattr(ag.mp, "YangSIDMMCRLudlowSph", None),
+            getattr(ag.mp, "YangSIDMM200Sph", None),
         )
         if cls is not None
     )
