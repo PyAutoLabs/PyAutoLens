@@ -6,6 +6,8 @@ import autoarray as aa
 import autofit as af
 import autolens as al
 
+from autofit.non_linear.fitness import Fitness
+
 from autolens.weak.fit import FitWeak
 from autolens.weak.model.result import ResultWeak
 
@@ -233,3 +235,49 @@ def test__factor_graph__setup_raises_setup_exception__weak():
 
     with pytest.raises(exc.SetupException, match="evaluated before the setup"):
         factor_graph.log_likelihood_function(instance)
+
+
+def _line_of_sight_model(cls, **shears):
+    model = _lens_model()
+    model.fields = af.Collection(line_of_sight=af.Model(cls, redshift=0.5, **shears))
+
+    return model
+
+
+@pytest.mark.parametrize(
+    "shears",
+    [
+        {"shear_los": al.mp.ExternalShear},
+        {"shear_los": al.mp.ExternalShear, "shear_od": al.mp.ExternalShear},
+    ],
+)
+@pytest.mark.parametrize("use_jax", [False, True])
+def test__transformed_source_plane__model_fit_stops(shears, use_jax):
+    """
+    The error follows from the model and not from its parameters, so the fitness function must raise it instead of
+    asking the search to resample.
+    """
+    if use_jax:
+        pytest.importorskip("jax")
+
+    model = _line_of_sight_model(cls=al.LineOfSightMinimalField, **shears)
+    analysis = al.AnalysisWeak(dataset=_make_dataset(), use_jax=use_jax)
+
+    fitness = Fitness(model=model, analysis=analysis, resample_figure_of_merit=-np.inf)
+
+    with pytest.raises(exc.LineOfSightException, match="field_from"):
+        fitness(np.full(model.prior_count, 0.01))
+
+
+def test__line_of_sight_field__model_fit_is_allowed():
+    model = _line_of_sight_model(
+        cls=al.LineOfSightField,
+        shear_od=al.mp.ExternalShear,
+        shear_os=al.mp.ExternalShear,
+        shear_ds=al.mp.ExternalShear,
+    )
+    analysis = al.AnalysisWeak(dataset=_make_dataset(), use_jax=False)
+
+    fitness = Fitness(model=model, analysis=analysis, resample_figure_of_merit=-np.inf)
+
+    assert np.isfinite(fitness(np.full(model.prior_count, 0.01)))

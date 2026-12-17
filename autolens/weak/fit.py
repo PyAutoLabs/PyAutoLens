@@ -20,7 +20,8 @@ The model quantity adapts to what the dataset declares:
   tracer's outermost (source) plane; galaxies at or below the lens redshift carry zero signal. Without
   redshifts the fit assumes the tracer's single effective source plane — exactly the pre-scaling behaviour.
   The scale factors are computed eagerly from concrete plane redshifts (galaxy redshifts are fixed
-  constants, not sampled parameters), which keeps them outside any JAX trace.
+  constants, not sampled parameters), which keeps them outside any JAX trace. The scaling multiplies the whole
+  shear, so it is approximate for a line-of-sight field, whose shears do not all scale by this ratio.
 
 The class is deliberately standalone — it does not inherit from ``autoarray.fit.fit_dataset.AbstractFit``,
 which is shaped for "data + noise_map + mask" pixel-grid fits. ``FitPoint`` (in ``autolens.point``) follows
@@ -39,6 +40,7 @@ from autogalaxy.operate.lens_calc import LensCalc
 from autogalaxy.util.shear_field import ShearYX2DIrregular
 
 from autolens.weak.dataset import WeakDataset
+from autolens.weak.weak_util import raise_unless_true_source_plane
 
 
 class FitWeak:
@@ -51,11 +53,14 @@ class FitWeak:
         dataset
             The observed weak-lensing shear catalogue.
         tracer
-            The PyAutoLens ``Tracer`` whose mass profiles generate the model shear field.
+            The PyAutoLens ``Tracer`` whose mass profiles generate the model shear field. A tracer whose
+            ``has_true_source_plane`` is ``False`` raises an ``exc.LineOfSightException``.
         xp
             The array module (``numpy`` or ``jax.numpy``). With ``jax.numpy`` the fit statistics are
             traceable and ``model_shear`` returns a raw array rather than a ``ShearYX2DIrregular``.
         """
+        raise_unless_true_source_plane(tracer=tracer)
+
         self.dataset = dataset
         self.tracer = tracer
         self._xp = xp

@@ -24,6 +24,7 @@ from autogalaxy.operate.lens_calc import LensCalc
 from autogalaxy.util.shear_field import ShearYX2DIrregular
 
 from autolens.weak.dataset import WeakDataset
+from autolens.weak.weak_util import raise_unless_true_source_plane
 
 
 class SimulatorShearYX:
@@ -70,13 +71,16 @@ class SimulatorShearYX:
         Parameters
         ----------
         tracer
-            A PyAutoLens ``Tracer`` object exposing ``shear_yx_2d_via_hessian_from``.
+            A PyAutoLens ``Tracer`` object exposing ``shear_yx_2d_via_hessian_from``. A tracer whose
+            ``has_true_source_plane`` is ``False`` raises an ``exc.LineOfSightException``.
         grid
             The (y, x) source-galaxy positions where the shear is measured. Must be an ``aa.Grid2DIrregular``
             (or convertible to one).
         name
             Optional label passed through to ``WeakDataset.name``.
         """
+        raise_unless_true_source_plane(tracer=tracer)
+
         if not isinstance(grid, aa.Grid2DIrregular):
             grid = aa.Grid2DIrregular(values=grid)
 

@@ -8,6 +8,7 @@ import autolens as al
 
 from autogalaxy.operate.lens_calc import LensCalc
 
+from autolens import exc
 from autolens.weak.fit import FitWeak
 
 
@@ -120,3 +121,49 @@ def test__figure_of_merit_equals_log_likelihood():
     fit = FitWeak(dataset=dataset, tracer=_isothermal_tracer())
 
     assert fit.figure_of_merit == fit.log_likelihood
+
+
+def test__transformed_source_plane__raises():
+    """
+    The source plane of a `LineOfSightMinimalField` is a transformation of the true one, which changes the shears of
+    background galaxies. This is true even if the field only has a `shear_los`.
+    """
+    dataset = _make_dataset()
+    galaxies = _isothermal_tracer().galaxies
+    shear = al.mp.ExternalShear(gamma_1=0.02, gamma_2=-0.03)
+
+    for field in (
+        al.LineOfSightMinimalField(redshift=0.5, shear_los=shear),
+        al.LineOfSightMinimalField(
+            redshift=0.5, shear_los=shear, shear_od=shear, omega_los=0.01
+        ),
+    ):
+        tracer = al.Tracer(galaxies=galaxies, fields=[field])
+
+        with pytest.raises(exc.LineOfSightException, match="field_from"):
+            FitWeak(dataset=dataset, tracer=tracer)
+
+
+def test__true_source_plane__model_shear_is_unchanged():
+    dataset = _make_dataset()
+    galaxies = _isothermal_tracer().galaxies
+    shear = al.mp.ExternalShear(gamma_1=0.02, gamma_2=-0.03)
+
+    lens = al.Galaxy(redshift=0.5, mass=galaxies[0].mass, shear=shear)
+
+    for tracer in (
+        al.Tracer(galaxies=galaxies),
+        al.Tracer(galaxies=[lens, galaxies[1]]),
+        al.Tracer(galaxies=galaxies, fields=[al.MassField(redshift=0.5, shear=shear)]),
+        al.Tracer(
+            galaxies=galaxies,
+            fields=[al.LineOfSightField(redshift=0.5, shear_od=shear, shear_os=shear)],
+        ),
+    ):
+        fit = FitWeak(dataset=dataset, tracer=tracer)
+
+        expected = LensCalc.from_tracer(tracer).shear_yx_2d_via_hessian_from(
+            grid=dataset.positions
+        )
+
+        np.testing.assert_array_equal(np.asarray(fit.model_shear), np.asarray(expected))

@@ -482,6 +482,88 @@ def test__weak_lensing__full_field_is_the_shear_of_the_jacobian(lens, source, fu
     )
 
 
+def weak_shears_from(galaxies, field, grid):
+    """The (gamma_2, gamma_1) shears of background galaxies, without the check of the weak-lensing classes."""
+    lens_calc = al.LensCalc.from_tracer(al.Tracer(galaxies=galaxies, fields=[field]))
+
+    return np.asarray(lens_calc.shear_yx_2d_via_hessian_from(grid=grid))
+
+
+def scaled_full_from(scale):
+    return al.LineOfSightField(
+        redshift=0.5,
+        shear_od=shear_from(scale * np.array(GAMMA_OD)),
+        shear_os=shear_from(scale * np.array(GAMMA_OS)),
+        shear_ds=shear_from(scale * np.array(GAMMA_DS)),
+    )
+
+
+def test__weak_lensing__offset_of_the_minimal_field(grid, lens, source):
+    def error(galaxies, scale):
+        full = scaled_full_from(scale)
+
+        offset = weak_shears_from(
+            galaxies, full.minimal_field_from(), grid
+        ) - weak_shears_from(galaxies, full, grid)
+
+        convergence = np.asarray(
+            al.LensCalc.from_tracer(
+                al.Tracer(galaxies=galaxies, fields=[full])
+            ).convergence_2d_via_hessian_from(grid=grid)
+        )
+        expected = scale * (np.array(GAMMA_OD) - np.array(GAMMA_DS))[::-1]
+
+        return np.abs(offset - (1.0 - convergence)[:, None] * expected).max()
+
+    # The transformation multiplies the whole Jacobian, so the offset is smaller where the lens has convergence.
+    galaxies = [lens, source]
+
+    assert 1.0e-3 < error(galaxies, 1.0) < 5.0e-3
+    assert error(galaxies, 0.5) / error(galaxies, 1.0) == pytest.approx(0.25, rel=0.05)
+
+    # Without a lens, the offset is the same everywhere and the error is of third order.
+    galaxies = [al.Galaxy(redshift=0.5), source]
+
+    assert 1.0e-4 < error(galaxies, 1.0) < 1.0e-3
+    assert error(galaxies, 0.5) / error(galaxies, 1.0) == pytest.approx(0.125, rel=0.05)
+
+
+def test__weak_lensing__field_from_restores_the_shears_to_third_order(
+    grid, lens, source
+):
+    def error(scale):
+        full = scaled_full_from(scale)
+        restored = full.minimal_field_from().field_from(shear_ds=full.shear_ds)
+
+        return np.abs(
+            weak_shears_from([lens, source], restored, grid)
+            - weak_shears_from([lens, source], full, grid)
+        ).max()
+
+    assert 1.0e-5 < error(1.0) < 1.0e-3
+    assert error(0.5) / error(1.0) == pytest.approx(1.0 / 8.0, rel=0.05)
+
+
+def test__has_true_source_plane(
+    lens, source, full, five, coupled, rotating, uncoupled, mass_field
+):
+    galaxies = [lens, source]
+
+    assert al.Tracer(galaxies=galaxies).has_true_source_plane is True
+
+    for field in (full, mass_field):
+        tracer = al.Tracer(galaxies=galaxies, fields=[field])
+        assert tracer.has_true_source_plane is True
+
+    for field in (five, coupled, rotating, uncoupled):
+        tracer = al.Tracer(galaxies=galaxies, fields=[mass_field, field])
+        assert tracer.has_true_source_plane is False
+
+    # A field in the list of galaxies is a member of the tracer too.
+    tracer = al.Tracer(galaxies=[lens, source, uncoupled])
+    assert tracer.has_true_source_plane is False
+
+
 def test__coolest__uncoupled_field_is_an_external_shear(
     lens, source, uncoupled, tmp_path
 ):
