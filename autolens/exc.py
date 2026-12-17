@@ -20,6 +20,8 @@ class LineOfSightException(GalaxyException):
     Raised when a `Tracer` holds a line-of-sight field (`LineOfSightField` or `LineOfSightMinimalField`) it cannot use,
     for example with more than two planes, or when a feature does not support that field.
 
+    Also raised when a `LineOfSightPrediction` cannot be combined with the galaxies of a `Tracer`.
+
     Deliberately NOT a subclass of `af.exc.FitException`: it follows from the composition of the model, so resampling
     cannot help and a model-fit must stop with a clear message.
     """
