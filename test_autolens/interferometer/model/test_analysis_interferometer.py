@@ -313,6 +313,126 @@ def test__save_attributes__array_free_dataset__aggregator_round_trip(
         ).figure_of_merit == pytest.approx(figure_of_merit, rel=1.0e-8)
 
 
+def _primary_beam_from(dataset):
+    """
+    A Gaussian primary beam on the real-space mask of `dataset` (peak 1 at the centre) whose FWHM is 2.2
+    arcsec, so across the `interferometer_7` mask the beam runs from 1 down to ~0.3.
+    """
+    from autoarray.dataset.interferometer.primary_beam import ARCSEC_PER_RADIAN
+
+    dish_diameter_m = 12.0
+    fwhm_arcsec = 2.2
+    frequency_hz = (
+        1.13 * 299792458.0 / dish_diameter_m / (fwhm_arcsec / ARCSEC_PER_RADIAN)
+    )
+
+    return aa.primary_beam_gaussian_from(
+        mask=dataset.real_space_mask,
+        frequency_hz=frequency_hz,
+        dish_diameter_m=dish_diameter_m,
+    )
+
+
+def test__save_attributes__array_free_beamed_dataset__aggregator_round_trip(
+    interferometer_7, tmp_path
+):
+    """
+    An array-free dataset with a primary beam writes it as a trailing `PRIMARY_BEAM` HDU after its
+    `SparseTerms` (via autogalaxy's `interferometer_hdu_list_from`), and the shared aggregator loader passes it
+    back to `from_sparse_terms`, so the reloaded sparse operator carries an identical beam and tracer fits
+    reproduce the beamed log evidence / figure of merit, which differ from the beamless ones.
+    """
+    import numpy as np
+    from astropy.io import fits
+
+    from autolens.aggregator import _interferometer_from
+
+    def array_free_dataset_from(primary_beam):
+        return aa.Interferometer.from_stream(
+            [
+                (
+                    interferometer_7.uv_wavelengths,
+                    interferometer_7.data,
+                    interferometer_7.noise_map,
+                )
+            ],
+            real_space_mask=interferometer_7.real_space_mask,
+            transformer_class=type(interferometer_7.transformer),
+            primary_beam=primary_beam,
+        )
+
+    dataset = array_free_dataset_from(
+        primary_beam=_primary_beam_from(interferometer_7)
+    )
+    dataset_beamless = array_free_dataset_from(primary_beam=None)
+
+    paths = af.DirectoryPaths(name="array_free_beamed", path_prefix=str(tmp_path))
+
+    al.AnalysisInterferometer(dataset=dataset, use_jax=False).save_attributes(
+        paths=paths
+    )
+
+    with fits.open(paths.image_path / "dataset.fits") as hdu_list:
+        assert [hdu.name for hdu in hdu_list] == [
+            "MASK",
+            "NUFFT_PRECISION_OPERATOR",
+            "DIRTY_IMAGE",
+            "DIRTY_BEAM",
+            "SPARSE_TERMS_SCALARS",
+            "PRIMARY_BEAM",
+        ]
+
+    dataset_reloaded = _interferometer_from(fit=_FitStub(paths=paths))[0]
+
+    assert dataset_reloaded.is_array_free
+
+    np.testing.assert_array_equal(
+        dataset_reloaded.primary_beam_slim, dataset.primary_beam_slim
+    )
+    np.testing.assert_array_equal(
+        dataset_reloaded.sparse_operator.primary_beam_slim,
+        dataset.sparse_operator.primary_beam_slim,
+    )
+
+    mass = al.mp.Isothermal(centre=(0.0, 0.0), einstein_radius=1.0)
+    source = al.Galaxy(
+        redshift=1.0,
+        pixelization=al.Pixelization(
+            mesh=al.mesh.RectangularUniform(shape=(3, 3)),
+            regularization=al.reg.Constant(coefficient=1.0),
+        ),
+    )
+
+    tracer = al.Tracer(galaxies=[al.Galaxy(redshift=0.5, mass=mass), source])
+
+    log_evidence = al.FitInterferometer(dataset=dataset, tracer=tracer).log_evidence
+
+    assert al.FitInterferometer(
+        dataset=dataset_reloaded, tracer=tracer
+    ).log_evidence == pytest.approx(log_evidence, rel=1.0e-10)
+    assert al.FitInterferometer(
+        dataset=dataset_beamless, tracer=tracer
+    ).log_evidence != pytest.approx(log_evidence, rel=1.0e-6)
+
+    lens_light = al.Galaxy(
+        redshift=0.5,
+        bulge=al.lp.Sersic(intensity=0.1, centre=(0.05, 0.05)),
+        mass=mass,
+    )
+    tracer = al.Tracer(galaxies=[lens_light, source])
+
+    figure_of_merit = al.FitInterferometer(
+        dataset=dataset, tracer=tracer
+    ).figure_of_merit
+
+    assert al.FitInterferometer(
+        dataset=dataset_reloaded, tracer=tracer
+    ).figure_of_merit == pytest.approx(figure_of_merit, rel=1.0e-10)
+    assert al.FitInterferometer(
+        dataset=dataset_beamless, tracer=tracer
+    ).figure_of_merit != pytest.approx(figure_of_merit, rel=1.0e-6)
+
+
 @pytest.mark.parametrize("array_free", [False, True])
 def test__save_attributes__registers_dataset_fits_in_database(
     interferometer_7, tmp_path, array_free

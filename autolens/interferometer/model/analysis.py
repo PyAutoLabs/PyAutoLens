@@ -351,6 +351,7 @@ class AnalysisInterferometer(AnalysisDataset):
 
         - The real space mask applied to the dataset, in the `PrimaryHDU`.
         - The interferometer dataset (data / noise-map / uv_wavelengths).
+        - The primary beam, as a trailing `PRIMARY_BEAM` HDU, when the dataset carries one.
 
          It is common for these attributes to be loaded by many of the template aggregator functions given in the
          `aggregator` modules. For example, when using the database tools to perform a fit, the default behaviour is for
