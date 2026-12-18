@@ -17,6 +17,13 @@ unregister a pytree node. ``autolens.jax.registration.register_tracer_classes`` 
 already registered, so running these checks in-process would break every test after them. A fresh
 interpreter keeps them independent of test order. The same entry point (``python <this file>
 parity <output_dir> [<fit_positions_cls>]`` / ``python <this file> multi_start <output_dir> declared reverse``) is what a GPU run invokes.
+
+Both checks are held to the unit-test budget, and their cost is almost all XLA compilation and
+fit output (PyAutoLens#942). So each parity check compiles a program only when it adds coverage
+(see ``_check_parity``). The ``multi_start`` subprocess runs with the I/O-only switches
+``PYAUTO_SKIP_VISUALIZATION``, ``PYAUTO_SKIP_FIT_OUTPUT`` and ``PYAUTO_SKIP_LATENTS``. They skip
+the plots, pre- and post-fit files and latent samples the test never reads, and leave the search
+and its result unchanged.
 """
 
 import os
@@ -118,7 +125,12 @@ def _check_parity(fit_positions_cls_name="FitPositionsSourceSolved"):
 
     The image-plane fits differentiate through the ``PointSolver``'s implicit-function gradient,
     where forward and reverse agree to ~1e-10 relative rather than to round-off, so they are held
-    to ``rtol=1e-6``."""
+    to ``rtol=1e-6``.
+
+    ``Fitness.grad`` is checked on the source-plane fit only. It is ``grad_from(self.call, <declared
+    mode>)``, which is the same ``jax.jacfwd`` program as ``value_and_grad_from(..., "forward")``
+    and does not depend on the fit class. On an image-plane fit it would be a third compile of the
+    ``PointSolver`` program, the most expensive step of the check, and would add no coverage."""
     from autofit.jax import register_model
     from autofit.jax.gradient import value_and_grad_from
     from autofit.non_linear.fitness import Fitness
@@ -140,7 +152,9 @@ def _check_parity(fit_positions_cls_name="FitPositionsSourceSolved"):
     reverse = jax.jit(jax.value_and_grad(fitness.call))
     forward = jax.jit(value_and_grad_from(fitness.call, "forward"))
     # `Fitness.grad` builds the analysis's declared mode (forward); jitted here only for speed.
-    fitness_grad = jax.jit(fitness.grad)
+    # Checked on the source-plane fit only (see the docstring).
+    check_fitness_grad = fit_positions_cls is al.FitPositionsSourceSolved
+    fitness_grad = jax.jit(fitness.grad) if check_fitness_grad else None
 
     vectors = [np.asarray(model.physical_values_from_prior_medians, dtype=float)]
     for key in range(16):
@@ -169,9 +183,10 @@ def _check_parity(fit_positions_cls_name="FitPositionsSourceSolved"):
         np.testing.assert_allclose(value_f, value_r, rtol=1e-10)
         scale = np.max(np.abs(grad_r))
         np.testing.assert_allclose(grad_f, grad_r, rtol=rtol, atol=1e-12 * scale)
-        np.testing.assert_allclose(
-            fitness_grad(vector), grad_r, rtol=rtol, atol=1e-12 * scale
-        )
+        if check_fitness_grad:
+            np.testing.assert_allclose(
+                fitness_grad(vector), grad_r, rtol=rtol, atol=1e-12 * scale
+            )
         worst = max(worst, float(np.max(np.abs(np.asarray(grad_f) - grad_r)) / scale))
 
     print(
@@ -205,13 +220,21 @@ def _check_multi_start(gradient_mode=None):
     print(f"{tag}.LOG_LIKELIHOOD={float(result.log_likelihood)!r}")
 
 
-def _run(*args, tmp_path):
+# I/O-only switches (autonerves.test_mode): the search and its result are unchanged.
+SKIP_FIT_IO = {
+    "PYAUTO_SKIP_VISUALIZATION": "1",
+    "PYAUTO_SKIP_FIT_OUTPUT": "1",
+    "PYAUTO_SKIP_LATENTS": "1",
+}
+
+
+def _run(*args, tmp_path, env=None):
     result = subprocess.run(
         [sys.executable, __file__, *args],
         capture_output=True,
         text=True,
         cwd=tmp_path,
-        env={**os.environ, "PYAUTO_SKIP_WORKSPACE_VERSION_CHECK": "1"},
+        env={**os.environ, "PYAUTO_SKIP_WORKSPACE_VERSION_CHECK": "1", **(env or {})},
     )
     assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
     parsed = dict(
@@ -233,7 +256,9 @@ def test__forward_gradient_matches_reverse_through_fitness(
 
 def test__multi_start_gradient_point_source_fit_runs_in_forward_mode(tmp_path):
     # One interpreter, both fits: the AnalysisPoint declaration, then the search override.
-    parsed, _ = _run("multi_start", str(tmp_path), "declared", "reverse", tmp_path=tmp_path)
+    parsed, _ = _run(
+        "multi_start", str(tmp_path), "declared", "reverse", tmp_path=tmp_path, env=SKIP_FIT_IO
+    )
 
     assert parsed["declared.MODE"] == "forward"
     assert parsed["reverse.MODE"] == "reverse"
