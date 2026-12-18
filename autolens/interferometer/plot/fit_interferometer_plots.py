@@ -251,7 +251,8 @@ def subplot_fit(
         fig, axes = subplots(2, 3, figsize=conf_subplot_figsize(2, 3))
         axes_flat = list(axes.flatten())
 
-        plot_array(array=fit.dataset.dirty_image_natural, ax=axes_flat[0],
+        plot_array(array=fit.dataset.dirty_image_natural, north_arrow=True,
+                   sky_frame=fit.dataset.sky_frame, ax=axes_flat[0],
                    title=_pf("Dirty Image (Natural)"), colormap=colormap,
                    cb_unit=cb_unit_interferometer_dirty())
         plot_array(array=fit.dirty_model_image_natural, ax=axes_flat[1],
@@ -304,7 +305,8 @@ def subplot_fit(
     )
 
     # Panel 1: the naturally weighted, normalised dirty image (Jy/beam)
-    plot_array(array=fit.dataset.dirty_image_natural, ax=axes_flat[1], title=_pf("Dirty Image"),
+    plot_array(array=fit.dataset.dirty_image_natural, north_arrow=True,
+               sky_frame=fit.dataset.sky_frame, ax=axes_flat[1], title=_pf("Dirty Image"),
                colormap=colormap, cb_unit=cb_unit_interferometer_dirty())
 
     # Panel 2: dirty model image with critical curves
@@ -450,7 +452,8 @@ def subplot_fit_dirty_images(
         fig, axes = subplots(1, 3, figsize=conf_subplot_figsize(1, 3))
         axes_flat = list(axes.flatten())
 
-        plot_array(array=fit.dataset.dirty_image_natural, ax=axes_flat[0],
+        plot_array(array=fit.dataset.dirty_image_natural, north_arrow=True,
+                   sky_frame=fit.dataset.sky_frame, ax=axes_flat[0],
                    title=_pf("Dirty Image (Natural)"), colormap=colormap,
                    use_log10=use_log10, cb_unit=cb_unit_interferometer_dirty())
         plot_array(array=fit.dirty_model_image_natural, ax=axes_flat[1],
@@ -471,7 +474,8 @@ def subplot_fit_dirty_images(
 
     dirty_normalized_residual_map = fit.dirty_normalized_residual_map
 
-    plot_array(array=fit.dataset.dirty_image_natural, ax=axes_flat[0], title=_pf("Dirty Image"),
+    plot_array(array=fit.dataset.dirty_image_natural, north_arrow=True,
+               sky_frame=fit.dataset.sky_frame, ax=axes_flat[0], title=_pf("Dirty Image"),
                colormap=colormap, use_log10=use_log10, cb_unit=cb_unit_interferometer_dirty())
     plot_array(array=fit.dirty_signal_to_noise_map, ax=axes_flat[1],
                title=_pf("Dirty Signal-To-Noise Map"), colormap=colormap, cb_unit="")
@@ -554,6 +558,8 @@ def subplot_fit_interferometer_combined(
         plot_array(
             array=fit.dataset.dirty_image_natural,
             ax=row_axes[0],
+            north_arrow=True,
+            sky_frame=fit.dataset.sky_frame,
             title=_pf(
                 f"Dirty Image (Natural) (ch {row})"
                 if array_free

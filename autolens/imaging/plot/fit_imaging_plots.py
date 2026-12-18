@@ -289,7 +289,7 @@ def subplot_fit(
     fig, axes = subplots(3, 4, figsize=conf_subplot_figsize(3, 4))
     axes_flat = list(axes.flatten())
 
-    plot_array(array=fit.data, ax=axes_flat[0], title=_pf("Data"), colormap=colormap)
+    plot_array(array=fit.data, north_arrow=True, ax=axes_flat[0], title=_pf("Data"), colormap=colormap)
 
     plot_array(array=fit.model_data, ax=axes_flat[1], title=_pf("Model Image"),
                colormap=colormap, lines=image_plane_lines,
@@ -431,7 +431,7 @@ def subplot_fit_x1_plane(
     except (IndexError, AttributeError, ValueError):
         vmax = None
 
-    plot_array(array=fit.data, ax=axes_flat[0], title=_pf("Data"), colormap=colormap, vmax=vmax)
+    plot_array(array=fit.data, north_arrow=True, ax=axes_flat[0], title=_pf("Data"), colormap=colormap, vmax=vmax)
 
     plot_array(array=fit.signal_to_noise_map, ax=axes_flat[1],
                title=_pf("Signal-To-Noise Map"), colormap=colormap)
@@ -530,7 +530,7 @@ def subplot_fit_log10(
     fig, axes = subplots(3, 4, figsize=conf_subplot_figsize(3, 4))
     axes_flat = list(axes.flatten())
 
-    plot_array(array=fit.data, ax=axes_flat[0], title=_pf("Data"), colormap=colormap,
+    plot_array(array=fit.data, north_arrow=True, ax=axes_flat[0], title=_pf("Data"), colormap=colormap,
                use_log10=True)
 
     plot_array(array=fit.model_data, ax=axes_flat[1], title=_pf("Model Image"),
@@ -656,7 +656,7 @@ def subplot_fit_log10_x1_plane(
     except (IndexError, AttributeError, ValueError):
         vmax = None
 
-    plot_array(array=fit.data, ax=axes_flat[0], title=_pf("Data"), colormap=colormap,
+    plot_array(array=fit.data, north_arrow=True, ax=axes_flat[0], title=_pf("Data"), colormap=colormap,
                vmax=vmax, use_log10=True)
 
     try:
@@ -729,7 +729,7 @@ def subplot_of_planes(
         fig, axes = subplots(1, 4, figsize=conf_subplot_figsize(1, 4))
         axes_flat = list(axes.flatten())
 
-        plot_array(array=fit.data, ax=axes_flat[0], title=_pf("Data"), colormap=colormap)
+        plot_array(array=fit.data, north_arrow=True, ax=axes_flat[0], title=_pf("Data"), colormap=colormap)
 
         try:
             subtracted = fit.subtracted_images_of_planes_list[pidx]
@@ -927,7 +927,7 @@ def subplot_fit_combined(
     for row, fit in enumerate(fit_list):
         row_axes = all_axes[row]
 
-        plot_array(array=fit.data, ax=row_axes[0], title=_pf("Data"), colormap=colormap)
+        plot_array(array=fit.data, north_arrow=True, ax=row_axes[0], title=_pf("Data"), colormap=colormap)
 
         try:
             subtracted = fit.subtracted_images_of_planes_list[1]
@@ -1004,7 +1004,7 @@ def subplot_fit_combined_log10(
     for row, fit in enumerate(fit_list):
         row_axes = all_axes[row]
 
-        plot_array(array=fit.data, ax=row_axes[0], title=_pf("Data"), colormap=colormap,
+        plot_array(array=fit.data, north_arrow=True, ax=row_axes[0], title=_pf("Data"), colormap=colormap,
                    use_log10=True)
 
         try:
