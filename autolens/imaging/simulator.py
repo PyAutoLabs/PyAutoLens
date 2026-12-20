@@ -13,11 +13,12 @@ This is the primary entry point for generating synthetic lens datasets for testi
 validation, and mock-data studies.
 """
 import numpy as np
-from typing import List
+from typing import List, Optional
 
 import autoarray as aa
 import autogalaxy as ag
 
+from autolens import exc
 from autolens.lens.tracer import Tracer
 
 class SimulatorImaging(aa.SimulatorImaging):
@@ -126,7 +127,12 @@ class SimulatorImaging(aa.SimulatorImaging):
 
         return self.via_tracer_from(tracer=tracer, grid=grid)
 
-    def via_deflections_and_galaxies_from(self, deflections : aa.VectorYX2D, galaxies : List[ag.Galaxy]) -> aa.Imaging:
+    def via_deflections_and_galaxies_from(
+        self,
+        deflections : aa.VectorYX2D,
+        galaxies : List[ag.Galaxy],
+        padded_deflections : Optional[aa.VectorYX2D] = None,
+    ) -> aa.Imaging:
         """
         Simulate an `Imaging` dataset from an input deflection angle map and list of galaxies.
 
@@ -142,13 +148,66 @@ class SimulatorImaging(aa.SimulatorImaging):
         The steps of the `SimulatorImaging` simulation process (e.g. PSF convolution, noise addition) are
         described in the `SimulatorImaging` `__init__` method docstring.
 
+        By default the galaxies' light is only evaluated on the image grid of the input `deflections`, so the PSF
+        convolution has edge effects: light from just outside the image which the PSF would blur into the edge
+        pixels is missing, and the outer rows and columns (half the PSF kernel width) are too faint compared to
+        `via_tracer_from`. The deflection angles cannot be extrapolated beyond the image, so to remove these edge
+        effects pass `padded_deflections`, computed on the image grid padded by the PSF kernel shape (e.g. via
+        `grid.padded_grid_from(kernel_shape_native=psf.kernel.shape_native)`). The galaxies' light is then
+        evaluated on this padded grid, convolved and trimmed back to the image shape, exactly as in
+        `via_tracer_from`.
+
         Parameters
         ----------
+        deflections
+            The deflection angle map on the image-plane grid, which defines the shape and pixel scales of the
+            simulated image.
         galaxies
-            The galaxies used to create the tracer, which describes the ray-tracing and strong lens configuration
-            used to simulate the imaging dataset.
-        grid
-            The image-plane 2D grid of (y,x) coordinates grid which the image of the strong lens is generated on.
+            The galaxies whose light is evaluated on the deflected (source-plane) grid to simulate the image of
+            the strong lens.
+        padded_deflections
+            Optional deflection angle map on the image grid padded by the PSF kernel shape, i.e. of shape
+            `(ny + ky - 1, nx + kx - 1)` for an image of shape `(ny, nx)` and kernel of shape `(ky, kx)`. If input,
+            the image is simulated on this padded grid and trimmed after convolution, removing PSF edge effects.
+        """
+        if padded_deflections is not None:
+
+            kernel_shape = self.psf.kernel.shape_native
+
+            expected_shape = (
+                deflections.shape_native[0] + kernel_shape[0] - 1,
+                deflections.shape_native[1] + kernel_shape[1] - 1,
+            )
+
+            if tuple(padded_deflections.shape_native) != expected_shape:
+                raise exc.DatasetException(
+                    f"The padded_deflections have shape {tuple(padded_deflections.shape_native)}, but must "
+                    f"have shape {expected_shape}: the deflections shape {tuple(deflections.shape_native)} "
+                    f"padded by the PSF kernel shape {tuple(kernel_shape)} (as given by "
+                    f"grid.padded_grid_from(kernel_shape_native=psf.kernel.shape_native))."
+                )
+
+            padded_image = self._image_via_deflections_from(
+                deflections=padded_deflections, galaxies=galaxies
+            )
+
+            dataset = self.via_image_from(image=padded_image)
+
+            return dataset.trimmed_after_convolution_from(kernel_shape=kernel_shape)
+
+        image = self._image_via_deflections_from(
+            deflections=deflections, galaxies=galaxies
+        )
+
+        return self.via_image_from(image=image)
+
+    @staticmethod
+    def _image_via_deflections_from(
+        deflections : aa.VectorYX2D, galaxies : List[ag.Galaxy]
+    ) -> aa.Array2D:
+        """
+        Evaluate the summed image of the galaxies on the uniform grid of the input deflection angle map, after
+        ray-tracing it to the source-plane via the lens equation.
         """
         grid = aa.Grid2D.uniform(
             shape_native=deflections.shape_native,
@@ -164,9 +223,7 @@ class SimulatorImaging(aa.SimulatorImaging):
             over_sampler=grid.over_sampler
         )
 
-        image = sum(map(lambda g: g.image_2d_from(grid=deflected_grid), galaxies))
-
-        return self.via_image_from(image=image)
+        return sum(map(lambda g: g.image_2d_from(grid=deflected_grid), galaxies))
 
     def via_source_image_from(self, tracer : Tracer, grid : aa.type.Grid2DLike, source_image : aa.Array2D) -> aa.Imaging:
         """
