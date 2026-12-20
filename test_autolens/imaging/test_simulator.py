@@ -91,3 +91,42 @@ def test__via_deflections_and_galaxies_from__default__unpadded_path_unchanged():
     )
 
     assert (dataset.data.array == dataset_via_image.data.array).all()
+
+
+def test__via_source_image_from__matches_via_tracer_from_at_edges():
+    # The source image samples the same light profile the tracer's source galaxy carries, so the two routes
+    # differ only by the source-plane interpolation; a smooth (n=1) source keeps that small. Before the fix the
+    # image was zero-padded, a no-op against the convolver's own zero boundary, so the edge pixels missed the flux
+    # the PSF blurs in from outside the image (max edge difference ~6% of the peak here).
+    simulator, _, _, grid = _simulator_tracer_and_grid()
+
+    source_light = al.lp.SersicSph(
+        centre=(0.0, 0.0), intensity=1.0, effective_radius=0.4, sersic_index=1.0
+    )
+    tracer = al.Tracer(
+        galaxies=[
+            al.Galaxy(
+                redshift=0.5,
+                mass=al.mp.IsothermalSph(centre=(0.01, 0.02), einstein_radius=0.6),
+            ),
+            al.Galaxy(redshift=1.0, light=source_light),
+        ]
+    )
+
+    source_plane_grid = al.Grid2D.uniform(shape_native=(201, 201), pixel_scales=0.02)
+    source_image = source_light.image_2d_from(grid=source_plane_grid)
+
+    dataset = simulator.via_source_image_from(
+        tracer=tracer, grid=grid, source_image=source_image
+    )
+    reference = simulator.via_tracer_from(tracer=tracer, grid=grid)
+
+    data = dataset.data.native.array
+    ref = reference.data.native.array
+
+    assert data.shape == grid.shape_native
+
+    diff = np.abs(data - ref)
+    edges = max(diff[0].max(), diff[-1].max(), diff[:, 0].max(), diff[:, -1].max())
+
+    assert edges < 1.0e-3 * ref.max()

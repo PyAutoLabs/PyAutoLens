@@ -255,16 +255,18 @@ class SimulatorImaging(aa.SimulatorImaging):
             The image of the source-plane and source galaxy which is interpolated to compute the lensed image.
         """
 
-        image = tracer.image_2d_via_input_plane_image_from(
-            grid=grid,
+        # Evaluate the image on the grid padded by the PSF kernel shape, as `via_tracer_from` does, so the
+        # convolution blurs in the flux from just outside the image. Zero-padding the image instead would equal
+        # the convolver's own zero boundary, leaving PSF edge effects at the image border.
+        kernel_shape = self.psf.kernel.shape_native
+
+        padded_grid = grid.padded_grid_from(kernel_shape_native=kernel_shape)
+
+        padded_image = tracer.image_2d_via_input_plane_image_from(
+            grid=padded_grid,
             plane_image=source_image
         )
 
-        padded_image = image.padded_before_convolution_from(
-            kernel_shape=self.psf.kernel.shape_native
-        )
         dataset = self.via_image_from(image=padded_image)
 
-        return dataset.trimmed_after_convolution_from(
-            kernel_shape=self.psf.kernel.shape_native
-        )
+        return dataset.trimmed_after_convolution_from(kernel_shape=kernel_shape)
