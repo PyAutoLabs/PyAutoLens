@@ -81,6 +81,7 @@ from autolens.lens.tracer import Tracer
 
 def _coolest_modules():
     try:
+        from coolest.template.classes.fits_file import FitsFile
         from coolest.template.classes.parameter import PointEstimate
         from coolest.template import lazy
         from coolest.template.standard import COOLEST
@@ -91,7 +92,7 @@ def _coolest_modules():
             "is an optional dependency of PyAutoLens. Install it via "
             "`pip install autolens[coolest]` or `pip install coolest`."
         ) from e
-    return PointEstimate, lazy, COOLEST, JSONSerializer
+    return PointEstimate, lazy, COOLEST, JSONSerializer, FitsFile
 
 
 def _path_no_ext(file_path: str) -> str:
@@ -251,7 +252,7 @@ def _attach_fits(grid_parameter, fits_name: str):
     because ``IrregularGrid.set_grid`` reads any file of that name in the
     current working directory and overwrites the grid's field of view with it.
     """
-    from coolest.template.classes.fits_file import FitsFile
+    _, _, _, _, FitsFile = _coolest_modules()
 
     grid_parameter.fits_file = FitsFile(fits_name)
 
@@ -473,7 +474,7 @@ def to_coolest(
             f"The `on_unsupported` input of `to_coolest` must be 'raise' or "
             f"'skip', but '{on_unsupported}' was passed."
         )
-    PointEstimate, lazy, COOLEST, JSONSerializer = _coolest_modules()
+    PointEstimate, lazy, COOLEST, JSONSerializer, _ = _coolest_modules()
 
     if galaxies is None:
         if fit is None:
@@ -805,7 +806,7 @@ def from_coolest(
         instead of the default ``ag.mp.PowerLaw``. Both give the identical
         mass distribution.
     """
-    _, _, _, JSONSerializer = _coolest_modules()
+    _, _, _, JSONSerializer, _ = _coolest_modules()
 
     root = JSONSerializer(_path_no_ext(file_path), check_external_files=False).load(
         verbose=False
