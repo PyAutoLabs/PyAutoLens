@@ -195,6 +195,24 @@ def _field_of_view_from(shape_native, pixel_size: float):
     return (-half_x, half_x), (-half_y, half_y)
 
 
+def _square_for_coolest(shape_native) -> bool:
+    """
+    Whether a regular grid of this shape can be read back by COOLEST, whose
+    reader takes ``num_pix_x`` from the FITS array's row count and so rejects
+    any non-square regular grid. A non-square shape warns.
+    """
+    if int(shape_native[0]) == int(shape_native[1]):
+        return True
+
+    warnings.warn(
+        f"The observation grid {tuple(shape_native)} is not square, and COOLEST's "
+        "reader cannot load a non-square `PixelatedRegularGrid`, so a `Basis` light "
+        "profile is not exported as a pixel grid and is treated as unsupported.",
+        UserWarning,
+    )
+    return False
+
+
 def _is_light_basis(profile) -> bool:
     """
     Whether a light profile is a ``Basis`` of light profiles only. A ``Basis``
@@ -390,8 +408,10 @@ def to_coolest(
 
     Without ``fit`` neither is exported and both are treated as unsupported,
     as before. COOLEST's reader takes a regular grid's ``num_pix_x`` from the
-    FITS array's row count, so a non-square grid is read back transposed in
-    its pixel counts; the DR1 cut-outs are square.
+    FITS array's row count, so it cannot load a non-square regular grid: for a
+    non-square observation a ``Basis`` is not exported as a grid (a
+    ``UserWarning`` says so) and is treated as unsupported. The DR1 cut-outs
+    are square.
 
     Parameters
     ----------
@@ -521,6 +541,7 @@ def to_coolest(
                 and shape_native is not None
                 and _is_light_basis(profile)
                 and _basis_is_evaluable(profile)
+                and _square_for_coolest(shape_native)
             ):
                 light_entries.append(("PixelatedRegularGrid", "basis", profile))
                 skipped_ids.add(id(profile))

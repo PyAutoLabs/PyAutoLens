@@ -651,13 +651,13 @@ def test__to_coolest__a_field_with_an_unsupported_profile_raises_or_is_recorded(
 # ======================================================================================
 
 
-def _mge_delaunay_fit():
+def _mge_delaunay_fit(shape_native=(15, 15)):
     """
     A DR1-style fit: an MGE (a `Basis` of linear Gaussians) lens light, an
     isothermal mass with shear and a Delaunay pixelized source, on a small
     simulated imaging dataset.
     """
-    grid = al.Grid2D.uniform(shape_native=(15, 15), pixel_scales=0.2)
+    grid = al.Grid2D.uniform(shape_native=shape_native, pixel_scales=0.2)
 
     true_lens = al.Galaxy(
         redshift=0.5,
@@ -913,3 +913,29 @@ def test__from_coolest__pixel_grids_are_skipped_with_a_warning(tmp_path):
         "ExternalShear",
         "IsothermalSph",
     ]
+
+
+def test__to_coolest__non_square_observation_does_not_export_a_basis_grid(tmp_path):
+    # COOLEST's reader rejects a non-square `PixelatedRegularGrid`, so the MGE
+    # falls back to the unsupported path; the source grid is unaffected.
+    fit = _mge_delaunay_fit(shape_native=(15, 21))
+
+    with pytest.warns(UserWarning, match="not square"):
+        file_path = interop_coolest.to_coolest(
+            galaxies=fit.tracer_linear_light_profiles_to_light_profiles,
+            file_path=str(tmp_path / "coolest"),
+            fit=fit,
+            on_unsupported="skip",
+        )
+
+    with open(file_path) as f:
+        template = json.load(f)
+
+    profiles = [entry["profile"] for entry in template["meta"]["skipped_profiles"]]
+    assert len([p for p in profiles if p.startswith("Basis(")]) == 1
+
+    lens_entity, source_entity = [
+        entity for entity in template["lensing_entities"] if entity["type"] == "Galaxy"
+    ]
+    assert lens_entity["light_model"] == []
+    assert [p["type"] for p in source_entity["light_model"]] == ["IrregularGrid"]
