@@ -644,3 +644,298 @@ def test__to_coolest__a_field_with_an_unsupported_profile_raises_or_is_recorded(
     skipped = template["meta"]["skipped_profiles"]
 
     assert {"galaxy": "field_0", "profile": "ExternalPotential"} in skipped
+
+
+# ======================================================================================
+# Pixel grid exports (a fit's MGE lens light and pixelized source)
+# ======================================================================================
+
+
+def _mge_delaunay_fit(shape_native=(15, 15)):
+    """
+    A DR1-style fit: an MGE (a `Basis` of linear Gaussians) lens light, an
+    isothermal mass with shear and a Delaunay pixelized source, on a small
+    simulated imaging dataset.
+    """
+    grid = al.Grid2D.uniform(shape_native=shape_native, pixel_scales=0.2)
+
+    true_lens = al.Galaxy(
+        redshift=0.5,
+        bulge=al.lp.Sersic(intensity=0.5, effective_radius=0.6, sersic_index=3.0),
+        mass=al.mp.Isothermal(einstein_radius=1.0),
+    )
+    true_source = al.Galaxy(
+        redshift=1.0,
+        bulge=al.lp.Exponential(centre=(0.1, 0.1), intensity=1.0, effective_radius=0.3),
+    )
+
+    psf = al.Convolver.from_gaussian(shape_native=(3, 3), sigma=0.2, pixel_scales=0.2)
+
+    simulator = al.SimulatorImaging(
+        exposure_time=300.0,
+        psf=psf,
+        add_poisson_noise_to_data=False,
+        noise_seed=1,
+    )
+
+    dataset = simulator.via_tracer_from(
+        tracer=al.Tracer(galaxies=[true_lens, true_source]), grid=grid
+    )
+
+    mask = al.Mask2D.circular(
+        shape_native=dataset.shape_native, pixel_scales=0.2, radius=1.4
+    )
+    dataset = dataset.apply_mask(mask=mask)
+
+    lens = al.Galaxy(
+        redshift=0.5,
+        bulge=al.lp_basis.Basis(
+            profile_list=[
+                al.lp_linear.Gaussian(sigma=sigma) for sigma in (0.1, 0.3, 0.9)
+            ]
+        ),
+        mass=al.mp.Isothermal(einstein_radius=1.0),
+        shear=al.mp.ExternalShear(gamma_1=0.01, gamma_2=0.0),
+    )
+
+    pixelization = al.Pixelization(
+        mesh=al.mesh.Delaunay(pixels=16, zeroed_pixels=0),
+        regularization=al.reg.Constant(coefficient=1.0),
+    )
+    source = al.Galaxy(redshift=1.0, pixelization=pixelization)
+
+    image_plane_mesh_grid = al.image_mesh.Overlay(
+        shape=(4, 4)
+    ).image_plane_mesh_grid_from(mask=dataset.mask)
+
+    adapt_images = al.AdaptImages(
+        galaxy_image_dict={source: dataset.data},
+        galaxy_image_plane_mesh_grid_dict={source: image_plane_mesh_grid},
+    )
+
+    return al.FitImaging(
+        dataset=dataset,
+        tracer=al.Tracer(galaxies=[lens, source]),
+        adapt_images=adapt_images,
+    )
+
+
+def test__to_coolest__fit_exports_mge_and_delaunay_source_as_pixel_grids(tmp_path):
+    from astropy.io import fits
+    from coolest.template.json import JSONSerializer
+
+    fit = _mge_delaunay_fit()
+
+    tracer = fit.tracer_linear_light_profiles_to_light_profiles
+
+    file_path = interop_coolest.to_coolest(
+        galaxies=tracer,
+        file_path=str(tmp_path / "coolest"),
+        fit=fit,
+        on_unsupported="skip",
+    )
+
+    with open(file_path) as f:
+        template = json.load(f)
+
+    # Neither the MGE nor the pixelization is skipped any more.
+    assert "skipped_profiles" not in template["meta"]
+
+    lens_entity, source_entity = [
+        entity for entity in template["lensing_entities"] if entity["type"] == "Galaxy"
+    ]
+
+    assert [p["type"] for p in lens_entity["light_model"]] == ["PixelatedRegularGrid"]
+    assert [p["type"] for p in lens_entity["mass_model"]] == ["SIE"]
+    assert [p["type"] for p in source_entity["light_model"]] == ["IrregularGrid"]
+
+    lens_pixels = lens_entity["light_model"][0]["parameters"]["pixels"]
+    source_pixels = source_entity["light_model"][0]["parameters"]["pixels"]
+
+    # The FITS files sit beside the JSON and are named by file name alone.
+    assert lens_pixels["fits_file"]["path"] == "coolest_galaxy_0_light_0.fits"
+    assert source_pixels["fits_file"]["path"] == "coolest_galaxy_1_light_0.fits"
+    assert (tmp_path / "coolest_galaxy_0_light_0.fits").exists()
+    assert (tmp_path / "coolest_galaxy_1_light_0.fits").exists()
+
+    assert lens_pixels["num_pix_x"] == 15
+    assert lens_pixels["num_pix_y"] == 15
+    assert lens_pixels["field_of_view_x"] == pytest.approx([-1.5, 1.5])
+    assert lens_pixels["field_of_view_y"] == pytest.approx([-1.5, 1.5])
+
+    # The lens light image is the solved MGE evaluated on the observation grid,
+    # stored bottom row first as COOLEST indexes it.
+    basis = tracer.galaxies[0].bulge
+    image = basis.image_2d_from(
+        grid=al.Grid2D.uniform(shape_native=(15, 15), pixel_scales=0.2)
+    ).native
+    lens_fits = fits.getdata(tmp_path / "coolest_galaxy_0_light_0.fits")
+    assert np.max(np.abs(np.asarray(image))) > 0.0
+    assert lens_fits == pytest.approx(np.flipud(np.asarray(image)), rel=1e-6)
+
+    # The source is the fit's reconstruction at its source-plane mesh centres.
+    mapper = fit.inversion.cls_list_from(cls=al.Mapper)[0]
+    reconstruction = fit.inversion.reconstruction_dict[mapper]
+    mesh_grid = np.asarray(mapper.source_plane_mesh_grid)
+    table = fits.getdata(tmp_path / "coolest_galaxy_1_light_0.fits")
+    assert table["x"] == pytest.approx(mesh_grid[:, 1])
+    assert table["y"] == pytest.approx(mesh_grid[:, 0])
+    assert table["z"] == pytest.approx(np.asarray(reconstruction))
+    assert source_pixels["num_pix"] == len(reconstruction)
+
+    # COOLEST's loader reads both grids back, and each FITS passes the check
+    # `check_external_files` makes: its relative path resolves beside the JSON.
+    # (The observation block carries no FITS, so a whole-template load with
+    # `check_external_files=True` still stops there.)
+    from coolest.template.classes.grid import IrregularGrid, PixelatedRegularGrid
+
+    root = JSONSerializer(str(tmp_path / "coolest"), check_external_files=False).load(
+        verbose=False
+    )
+
+    lens_grid = root.lensing_entities[0].light_model[0].parameters["pixels"]
+    assert lens_grid.get_pixels(directory=str(tmp_path)) == pytest.approx(lens_fits)
+
+    checked_lens_grid = PixelatedRegularGrid(
+        lens_pixels["fits_file"]["path"],
+        field_of_view_x=tuple(lens_pixels["field_of_view_x"]),
+        field_of_view_y=tuple(lens_pixels["field_of_view_y"]),
+        num_pix_x=15,
+        num_pix_y=15,
+        check_fits_file=True,
+        fits_file_dir=str(tmp_path),
+    )
+    assert checked_lens_grid.pixel_size == pytest.approx(0.2)
+
+    checked_source_grid = IrregularGrid(
+        source_pixels["fits_file"]["path"],
+        check_fits_file=True,
+        fits_file_dir=str(tmp_path),
+    )
+    assert checked_source_grid.num_pix == len(reconstruction)
+    _, _, z = checked_source_grid.get_xyz()
+    assert z == pytest.approx(np.asarray(reconstruction))
+
+
+def test__to_coolest__mirror_fit_y_mirrors_the_source_mesh(tmp_path):
+    from astropy.io import fits
+
+    fit = _mge_delaunay_fit()
+
+    interop_coolest.to_coolest(
+        galaxies=fit.tracer_linear_light_profiles_to_light_profiles,
+        file_path=str(tmp_path / "coolest"),
+        fit=fit,
+        mirror_fit_y=True,
+    )
+
+    mapper = fit.inversion.cls_list_from(cls=al.Mapper)[0]
+    mesh_grid = np.asarray(mapper.source_plane_mesh_grid)
+    table = fits.getdata(tmp_path / "coolest_galaxy_1_light_0.fits")
+
+    assert table["y"] == pytest.approx(-mesh_grid[:, 0])
+    assert table["x"] == pytest.approx(mesh_grid[:, 1])
+
+
+def test__to_coolest__fit_with_no_galaxies_exports_its_solved_tracer(tmp_path):
+    fit = _mge_delaunay_fit()
+
+    file_path = interop_coolest.to_coolest(
+        galaxies=None, file_path=str(tmp_path / "coolest"), fit=fit
+    )
+
+    with open(file_path) as f:
+        template = json.load(f)
+
+    lens_entity = template["lensing_entities"][0]
+    assert [p["type"] for p in lens_entity["light_model"]] == ["PixelatedRegularGrid"]
+
+
+def test__to_coolest__fit_galaxy_count_mismatch_raises(tmp_path):
+    fit = _mge_delaunay_fit()
+
+    with pytest.raises(ValueError):
+        interop_coolest.to_coolest(
+            galaxies=lens_model_galaxies()[:1],
+            file_path=str(tmp_path / "coolest"),
+            fit=fit,
+        )
+
+
+def test__to_coolest__linear_basis_without_solved_intensities_is_still_skipped(
+    tmp_path,
+):
+    fit = _mge_delaunay_fit()
+
+    # `fit.tracer` still holds the linear Gaussians, which have no intensity.
+    file_path = interop_coolest.to_coolest(
+        galaxies=fit.tracer,
+        file_path=str(tmp_path / "coolest"),
+        fit=fit,
+        on_unsupported="skip",
+    )
+
+    with open(file_path) as f:
+        template = json.load(f)
+
+    profiles = [entry["profile"] for entry in template["meta"]["skipped_profiles"]]
+
+    assert len([p for p in profiles if p.startswith("Basis(")]) == 1
+    assert "Pixelization(Delaunay)" not in profiles
+
+
+def test__from_coolest__pixel_grids_are_skipped_with_a_warning(tmp_path):
+    fit = _mge_delaunay_fit()
+
+    file_path = interop_coolest.to_coolest(
+        galaxies=fit.tracer_linear_light_profiles_to_light_profiles,
+        file_path=str(tmp_path / "coolest"),
+        fit=fit,
+    )
+
+    with pytest.warns(UserWarning, match="one-way"):
+        tracer_back = interop_coolest.from_coolest(file_path=file_path)
+
+    from autogalaxy.profiles.light.abstract import LightProfile
+    from autogalaxy.profiles.mass.abstract.abstract import MassProfile
+
+    light_profiles = []
+    mass_profiles = []
+
+    for member in tracer_back.members:
+        light_profiles += member.cls_list_from(cls=LightProfile)
+        mass_profiles += member.cls_list_from(cls=MassProfile)
+
+    assert light_profiles == []
+
+    # The fitted isothermal is circular, so it imports as an `IsothermalSph`.
+    assert sorted(type(p).__name__ for p in mass_profiles) == [
+        "ExternalShear",
+        "IsothermalSph",
+    ]
+
+
+def test__to_coolest__non_square_observation_does_not_export_a_basis_grid(tmp_path):
+    # COOLEST's reader rejects a non-square `PixelatedRegularGrid`, so the MGE
+    # falls back to the unsupported path; the source grid is unaffected.
+    fit = _mge_delaunay_fit(shape_native=(15, 21))
+
+    with pytest.warns(UserWarning, match="not square"):
+        file_path = interop_coolest.to_coolest(
+            galaxies=fit.tracer_linear_light_profiles_to_light_profiles,
+            file_path=str(tmp_path / "coolest"),
+            fit=fit,
+            on_unsupported="skip",
+        )
+
+    with open(file_path) as f:
+        template = json.load(f)
+
+    profiles = [entry["profile"] for entry in template["meta"]["skipped_profiles"]]
+    assert len([p for p in profiles if p.startswith("Basis(")]) == 1
+
+    lens_entity, source_entity = [
+        entity for entity in template["lensing_entities"] if entity["type"] == "Galaxy"
+    ]
+    assert lens_entity["light_model"] == []
+    assert [p["type"] for p in source_entity["light_model"]] == ["IrregularGrid"]

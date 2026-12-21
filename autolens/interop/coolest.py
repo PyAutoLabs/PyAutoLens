@@ -9,6 +9,25 @@ herculens, ...). Deflection / convergence maps and other derived data products
 are not exported; use the profile objects returned by ``from_coolest`` to
 compute them in either code.
 
+Pixel grid exports
+------------------
+
+Two components have no analytic COOLEST profile but are exported as pixel
+grids when ``to_coolest`` is given the ``fit`` they came from:
+
+- A ``Basis`` light profile (e.g. an MGE of Gaussians) is evaluated on the
+  observation pixel grid and written as a COOLEST ``PixelatedRegularGrid``.
+- A pixelized source (any mesh: Delaunay, Voronoi, rectangular) is written as a
+  COOLEST ``IrregularGrid``: the source-plane mesh centres and the fit's
+  reconstructed values.
+
+Each grid is a FITS file written beside the JSON template, which names it by
+its file name alone (COOLEST requires a path relative to the template), so
+COOLEST's ``check_external_files`` finds it. The grid exports are one-way:
+PyAutoLens has no light profile defined by an image or a reconstruction, so
+``from_coolest`` skips grid profiles with a warning and imports the rest of
+the model.
+
 The parameter-level conversions (ellipticity, position angle, intermediate-axis
 radii, Einstein radius rescaling) live in ``autogalaxy.interop.coolest`` — see
 that package's docstrings for the exact conventions and derivations.
@@ -40,6 +59,8 @@ import os
 import warnings
 from typing import Dict, List, Optional, Tuple, Union
 
+import numpy as np
+
 import autoarray as aa
 import autogalaxy as ag
 
@@ -49,6 +70,7 @@ from autogalaxy.interop.coolest.light import light_profile_from
 from autogalaxy.interop.coolest.mass import coolest_dict_from_mass
 from autogalaxy.interop.coolest.mass import mass_profile_from
 from autogalaxy.profiles.light.abstract import LightProfile
+from autogalaxy.profiles.light.linear import LightProfileLinear
 from autogalaxy.profiles.mass.abstract.abstract import MassProfile
 from autogalaxy.profiles.mass.dark.nfw import NFW
 from autogalaxy.profiles.mass.sheets.external_shear import ExternalShear
@@ -162,6 +184,179 @@ def _observation_from(lazy, shape_native, pixel_size: float):
     return lazy.Observation(pixels=grid)
 
 
+def _field_of_view_from(shape_native, pixel_size: float):
+    """
+    The ``(field_of_view_x, field_of_view_y)`` of a pixel grid centred on the
+    origin, matching the observation block ``_observation_from`` writes.
+    """
+    pixels_y, pixels_x = int(shape_native[0]), int(shape_native[1])
+    half_x = pixels_x * pixel_size / 2.0
+    half_y = pixels_y * pixel_size / 2.0
+    return (-half_x, half_x), (-half_y, half_y)
+
+
+def _square_for_coolest(shape_native) -> bool:
+    """
+    Whether a regular grid of this shape can be read back by COOLEST, whose
+    reader takes ``num_pix_x`` from the FITS array's row count and so rejects
+    any non-square regular grid. A non-square shape warns.
+    """
+    if int(shape_native[0]) == int(shape_native[1]):
+        return True
+
+    warnings.warn(
+        f"The observation grid {tuple(shape_native)} is not square, and COOLEST's "
+        "reader cannot load a non-square `PixelatedRegularGrid`, so a `Basis` light "
+        "profile is not exported as a pixel grid and is treated as unsupported.",
+        UserWarning,
+    )
+    return False
+
+
+def _is_light_basis(profile) -> bool:
+    """
+    Whether a light profile is a ``Basis`` of light profiles only. A ``Basis``
+    holding a mass profile is left to the analytic converters, so its mass is
+    never dropped by the light-grid export.
+    """
+    profile_list = getattr(profile, "profile_list", None)
+
+    if not profile_list:
+        return False
+
+    return all(
+        isinstance(inner_profile, LightProfile)
+        and not isinstance(inner_profile, MassProfile)
+        for inner_profile in profile_list
+    )
+
+
+def _basis_is_evaluable(profile) -> bool:
+    """
+    Whether a ``Basis`` light profile can be evaluated as an image: a linear
+    inner profile has no intensity of its own (the fit solves for it), so a
+    ``Basis`` holding one cannot be.
+    """
+    return not any(
+        isinstance(inner_profile, LightProfileLinear)
+        for inner_profile in profile.profile_list
+    )
+
+
+def _attach_fits(grid_parameter, fits_name: str):
+    """
+    Point a COOLEST grid parameter at its FITS file by file name.
+
+    The ``FitsFile`` is attached directly rather than through ``set_grid``,
+    because ``IrregularGrid.set_grid`` reads any file of that name in the
+    current working directory and overwrites the grid's field of view with it.
+    """
+    from coolest.template.classes.fits_file import FitsFile
+
+    grid_parameter.fits_file = FitsFile(fits_name)
+
+
+def _write_basis_pixel_grid(
+    coolest_profile,
+    profile,
+    shape_native,
+    pixel_size: float,
+    json_dir: str,
+    fits_name: str,
+):
+    """
+    Evaluate a ``Basis`` light profile on the observation pixel grid, write the
+    image to ``json_dir/fits_name`` and point ``coolest_profile`` (a COOLEST
+    ``PixelatedRegularGrid`` light profile) at it.
+
+    COOLEST indexes a regular grid from its bottom-left pixel (row 0 is the
+    lowest y), whereas a PyAutoLens native array starts at the top row, so the
+    image is flipped vertically before it is written.
+    """
+    from astropy.io import fits
+
+    grid = aa.Grid2D.uniform(shape_native=tuple(shape_native), pixel_scales=pixel_size)
+
+    image = np.asarray(profile.image_2d_from(grid=grid).native)
+
+    fits.PrimaryHDU(data=np.flipud(image)).writeto(
+        os.path.join(json_dir, fits_name), overwrite=True
+    )
+
+    field_of_view_x, field_of_view_y = _field_of_view_from(
+        shape_native=shape_native, pixel_size=pixel_size
+    )
+
+    pixels = coolest_profile.parameters["pixels"]
+    pixels.field_of_view_x = field_of_view_x
+    pixels.field_of_view_y = field_of_view_y
+    pixels.num_pix_x = int(shape_native[1])
+    pixels.num_pix_y = int(shape_native[0])
+    _attach_fits(grid_parameter=pixels, fits_name=fits_name)
+
+
+def _mesh_reconstructions_from(fit, galaxy) -> List:
+    """
+    The ``(mapper, reconstruction)`` pairs of a fit's inversion that belong to
+    ``galaxy`` (one of ``fit.tracer.galaxies``).
+    """
+    inversion = getattr(fit, "inversion", None)
+
+    if inversion is None:
+        return []
+
+    linear_obj_galaxy_dict = getattr(inversion, "linear_obj_galaxy_dict", None) or {}
+
+    reconstruction_dict = inversion.reconstruction_dict
+
+    return [
+        (linear_obj, reconstruction_dict[linear_obj])
+        for linear_obj, linear_obj_galaxy in linear_obj_galaxy_dict.items()
+        if linear_obj_galaxy is galaxy and isinstance(linear_obj, aa.Mapper)
+    ]
+
+
+def _write_mesh_irregular_grid(
+    coolest_profile,
+    mapper,
+    reconstruction,
+    mirror_y: bool,
+    json_dir: str,
+    fits_name: str,
+):
+    """
+    Write a pixelized source's reconstruction to ``json_dir/fits_name`` as the
+    binary table COOLEST's ``IrregularGrid`` reads (columns x, y, z: the
+    source-plane mesh centres in arcsec and the reconstructed values) and
+    point ``coolest_profile`` (a COOLEST ``IrregularGrid`` light profile) at
+    it.
+    """
+    from astropy.io import fits
+
+    mesh_grid = np.asarray(mapper.source_plane_mesh_grid)
+
+    y = mesh_grid[:, 0].astype(float)
+    x = mesh_grid[:, 1].astype(float)
+    z = np.asarray(reconstruction, dtype=float)
+
+    if mirror_y:
+        y = -y
+
+    fits.BinTableHDU.from_columns(
+        [
+            fits.Column(name="x", format="D", array=x),
+            fits.Column(name="y", format="D", array=y),
+            fits.Column(name="z", format="D", array=z),
+        ]
+    ).writeto(os.path.join(json_dir, fits_name), overwrite=True)
+
+    pixels = coolest_profile.parameters["pixels"]
+    pixels.field_of_view_x = (float(np.min(x)), float(np.max(x)))
+    pixels.field_of_view_y = (float(np.min(y)), float(np.max(y)))
+    pixels.num_pix = int(len(z))
+    _attach_fits(grid_parameter=pixels, fits_name=fits_name)
+
+
 def _set_parameters(coolest_profile, parameters: Dict, point_estimate_cls):
     for name, value in parameters.items():
         coolest_profile.parameters[name].set_point_estimate(
@@ -170,7 +365,7 @@ def _set_parameters(coolest_profile, parameters: Dict, point_estimate_cls):
 
 
 def to_coolest(
-    galaxies: Union[List[Galaxy], Tracer],
+    galaxies: Optional[Union[List[Galaxy], Tracer]],
     file_path: str,
     cosmology: Optional[ag.cosmo.LensingCosmology] = None,
     mode: str = "MAP",
@@ -179,6 +374,8 @@ def to_coolest(
     dataset=None,
     on_unsupported: str = "raise",
     metadata: Optional[Dict] = None,
+    fit=None,
+    mirror_fit_y: bool = False,
 ) -> str:
     """
     Export a lens model's analytic profile parameters to a COOLEST JSON
@@ -193,6 +390,28 @@ def to_coolest(
     A ``Tracer``'s own ``fields`` -- its ``ag.MassField`` objects -- are exported
     as COOLEST ``MassField`` entities too, named ``field_{j}``, carrying every
     mass profile they hold (not only shears and sheets).
+
+    Passing the ``fit`` the model came from also exports the two components
+    COOLEST has no analytic profile for, as pixel grids written to FITS files
+    beside the JSON (see the module docstring):
+
+    - A ``Basis`` light profile (e.g. an MGE) whose inner profiles all have
+      their intensities set is evaluated on the observation pixel grid and
+      written as a ``PixelatedRegularGrid`` light profile, in the data's units
+      per pixel. ``result.max_log_likelihood_tracer`` and
+      ``fit.tracer_linear_light_profiles_to_light_profiles`` hold the solved
+      intensities of linear profiles; a ``Basis`` still holding linear profiles
+      cannot be evaluated and is treated as unsupported.
+    - A galaxy's ``Pixelization`` is written as an ``IrregularGrid`` light
+      profile: the source-plane mesh centres of the fit's reconstruction and
+      its reconstructed values, for any mesh.
+
+    Without ``fit`` neither is exported and both are treated as unsupported,
+    as before. COOLEST's reader takes a regular grid's ``num_pix_x`` from the
+    FITS array's row count, so it cannot load a non-square regular grid: for a
+    non-square observation a ``Basis`` is not exported as a grid (a
+    ``UserWarning`` says so) and is treated as unsupported. The DR1 cut-outs
+    are square.
 
     Parameters
     ----------
@@ -232,6 +451,18 @@ def to_coolest(
         so the supported parts of the model still export.
     metadata
         Extra metadata stored in the template's ``meta`` block.
+    fit
+        The fit (e.g. an ``al.FitImaging``) the model came from. Turns on the
+        pixel grid exports above, and sets ``dataset`` to ``fit.dataset`` when
+        no ``dataset`` is passed. Its ``tracer.galaxies`` are matched to
+        ``galaxies`` by position, so both must hold the same galaxies in the
+        same order. If ``galaxies`` is ``None``,
+        ``fit.tracer_linear_light_profiles_to_light_profiles`` is exported.
+    mirror_fit_y
+        Set to True when ``galaxies`` were mirrored ``y -> -y`` relative to
+        ``fit`` (for example into a +y-north frame) so that the source-plane
+        mesh coordinates read from the fit are mirrored to match. A ``Basis``
+        is evaluated from ``galaxies`` and needs no mirroring.
 
     Returns
     -------
@@ -244,6 +475,14 @@ def to_coolest(
         )
     PointEstimate, lazy, COOLEST, JSONSerializer = _coolest_modules()
 
+    if galaxies is None:
+        if fit is None:
+            raise ValueError(
+                "`to_coolest` needs `galaxies` (a list of galaxies or a `Tracer`), "
+                "or a `fit` whose tracer is exported."
+            )
+        galaxies = fit.tracer_linear_light_profiles_to_light_profiles
+
     if isinstance(galaxies, Tracer):
         cosmology = cosmology or galaxies.cosmology
         # Read `fields` before rebinding the name: a list of galaxies has no fields.
@@ -253,6 +492,19 @@ def to_coolest(
         galaxies = list(galaxies)
         fields = []
         cosmology = cosmology or ag.cosmo.Planck15()
+
+    fit_galaxies = None
+
+    if fit is not None:
+        fit_galaxies = list(fit.tracer.galaxies)
+        if len(fit_galaxies) != len(galaxies):
+            raise ValueError(
+                f"The `fit` passed to `to_coolest` has {len(fit_galaxies)} galaxies "
+                f"but {len(galaxies)} galaxies were passed; they are matched by "
+                "position, so both must hold the same galaxies in the same order."
+            )
+        if dataset is None:
+            dataset = fit.dataset
 
     if dataset is not None:
         pixel_size = float(dataset.pixel_scales[0])
@@ -264,6 +516,11 @@ def to_coolest(
 
     metadata = dict(metadata or {})
 
+    path_no_ext = _path_no_ext(file_path)
+    json_dir = os.path.dirname(path_no_ext)
+    json_stem = os.path.basename(path_no_ext)
+    os.makedirs(json_dir, exist_ok=True)
+
     entities = []
 
     for i, galaxy in enumerate(galaxies):
@@ -273,11 +530,27 @@ def to_coolest(
         # in both lists below and is recorded only once.
         skipped_ids = set()
 
-        light_dicts = []
+        # Each entry is (COOLEST profile type, kind, content): an "analytic"
+        # profile's parameters, a "basis" light profile, or a "mesh"
+        # (mapper, reconstruction) pair.
+        light_entries = []
 
         for profile in galaxy.cls_list_from(cls=LightProfile):
+            if (
+                fit is not None
+                and shape_native is not None
+                and _is_light_basis(profile)
+                and _basis_is_evaluable(profile)
+                and _square_for_coolest(shape_native)
+            ):
+                light_entries.append(("PixelatedRegularGrid", "basis", profile))
+                skipped_ids.add(id(profile))
+                continue
             try:
-                light_dicts.append(coolest_dict_from_light(profile=profile))
+                profile_dict = coolest_dict_from_light(profile=profile)
+                light_entries.append(
+                    (profile_dict["type"], "analytic", profile_dict["parameters"])
+                )
             except (ag.exc.ProfileException, ValueError):
                 if on_unsupported == "raise":
                     raise
@@ -288,7 +561,16 @@ def to_coolest(
                     profile_name=_profile_name_from(profile),
                 )
 
-        if on_unsupported == "skip":
+        mesh_reconstructions = []
+        if fit is not None:
+            mesh_reconstructions = _mesh_reconstructions_from(
+                fit=fit, galaxy=fit_galaxies[i]
+            )
+
+        for mapper, reconstruction in mesh_reconstructions:
+            light_entries.append(("IrregularGrid", "mesh", (mapper, reconstruction)))
+
+        if on_unsupported == "skip" and not mesh_reconstructions:
             for pixelization in galaxy.cls_list_from(cls=aa.Pixelization):
                 _record_skipped(
                     metadata=metadata,
@@ -330,12 +612,39 @@ def to_coolest(
                         profile_name=_profile_name_from(profile),
                     )
 
-        light_model = lazy.LightModel(*[d["type"] for d in light_dicts])
+        light_model = lazy.LightModel(*[entry[0] for entry in light_entries])
         mass_model = lazy.MassModel(*[d["type"] for d in mass_dicts])
 
-        for coolest_profile, profile_dict in zip(
-            list(light_model) + list(mass_model), light_dicts + mass_dicts
+        for k, (coolest_profile, (_, kind, content)) in enumerate(
+            zip(list(light_model), light_entries)
         ):
+            fits_name = f"{json_stem}_{galaxy_name}_light_{k}.fits"
+            if kind == "analytic":
+                _set_parameters(
+                    coolest_profile=coolest_profile,
+                    parameters=content,
+                    point_estimate_cls=PointEstimate,
+                )
+            elif kind == "basis":
+                _write_basis_pixel_grid(
+                    coolest_profile=coolest_profile,
+                    profile=content,
+                    shape_native=shape_native,
+                    pixel_size=pixel_size,
+                    json_dir=json_dir,
+                    fits_name=fits_name,
+                )
+            else:
+                _write_mesh_irregular_grid(
+                    coolest_profile=coolest_profile,
+                    mapper=content[0],
+                    reconstruction=content[1],
+                    mirror_y=mirror_fit_y,
+                    json_dir=json_dir,
+                    fits_name=fits_name,
+                )
+
+        for coolest_profile, profile_dict in zip(list(mass_model), mass_dicts):
             _set_parameters(
                 coolest_profile=coolest_profile,
                 parameters=profile_dict["parameters"],
@@ -440,8 +749,6 @@ def to_coolest(
         metadata=metadata,
     )
 
-    path_no_ext = _path_no_ext(file_path)
-    os.makedirs(os.path.dirname(path_no_ext), exist_ok=True)
     JSONSerializer(path_no_ext, obj=root, check_external_files=False).dump_simple()
 
     return f"{path_no_ext}.json"
@@ -479,6 +786,11 @@ def from_coolest(
     COOLEST conventions to PyAutoLens conventions (see
     ``autogalaxy.interop.coolest``).
 
+    Pixel grid light profiles (``PixelatedRegularGrid``, ``IrregularGrid``),
+    such as the MGE images and pixelized source reconstructions ``to_coolest``
+    writes from a fit, have no PyAutoLens light profile: they are skipped with
+    a ``UserWarning`` naming them, and the rest of the model is imported.
+
     Parameters
     ----------
     file_path
@@ -513,6 +825,7 @@ def from_coolest(
 
     galaxies = []
     fields = []
+    grid_profiles = []
 
     for entity in entities:
         # A COOLEST `MassField` is the standard's own external-field entity, so it maps onto
@@ -523,6 +836,11 @@ def from_coolest(
 
         light_model = getattr(entity, "light_model", None) or []
         for i, coolest_profile in enumerate(light_model):
+            # A pixel grid (an exported MGE image or a pixelized source's
+            # reconstruction) has no PyAutoLens light profile: the export is one-way.
+            if "Grid" in coolest_profile.type:
+                grid_profiles.append(f"{entity.name}: {coolest_profile.type}")
+                continue
             profiles[f"light_{i}"] = light_profile_from(
                 profile_type=coolest_profile.type,
                 parameters=_parameters_from(coolest_profile),
@@ -554,5 +872,14 @@ def from_coolest(
             fields.append(ag.MassField(redshift=float(entity.redshift), **profiles))
         else:
             galaxies.append(Galaxy(redshift=float(entity.redshift), **profiles))
+
+    if grid_profiles:
+        warnings.warn(
+            "The COOLEST template holds pixel grid light profiles, which have no "
+            "PyAutoLens equivalent and are not imported (the grid export is "
+            f"one-way): {', '.join(grid_profiles)}. The rest of the model is "
+            "imported.",
+            UserWarning,
+        )
 
     return Tracer(galaxies=galaxies, fields=fields, cosmology=cosmology)
