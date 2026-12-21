@@ -1,4 +1,5 @@
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -939,3 +940,11 @@ def test__to_coolest__non_square_observation_does_not_export_a_basis_grid(tmp_pa
     ]
     assert lens_entity["light_model"] == []
     assert [p["type"] for p in source_entity["light_model"]] == ["IrregularGrid"]
+
+
+def test__attach_fits__coolest_missing__raises_with_install_instructions(monkeypatch):
+    # `None` in `sys.modules` makes the import raise, as it does without coolest.
+    monkeypatch.setitem(sys.modules, "coolest.template.classes.fits_file", None)
+
+    with pytest.raises(ImportError, match=r"pip install autolens\[coolest\]"):
+        interop_coolest._attach_fits(grid_parameter=None, fits_name="grid.fits")
