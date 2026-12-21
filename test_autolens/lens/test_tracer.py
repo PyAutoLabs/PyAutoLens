@@ -1114,3 +1114,47 @@ def test__output_to_and_load_from_json():
     assert tracer_from_json.galaxies[0].redshift == 0.5
     assert tracer_from_json.galaxies[1].redshift == 1.0
     assert tracer_from_json.galaxies[0].mass_profile.einstein_radius == 1.0
+
+
+def test__einstein_radius_via_mean_convergence_from__sums_every_lens_mass_profile():
+    dark = al.mp.NFWSph(centre=(0.0, 0.0), kappa_s=0.2, scale_radius=10.0)
+    bulge = al.mp.SersicSph(
+        centre=(0.0, 0.0),
+        intensity=1.0,
+        effective_radius=0.8,
+        sersic_index=3.0,
+        mass_to_light_ratio=1.0,
+    )
+
+    lens = al.Galaxy(redshift=0.5, dark=dark, bulge=bulge)
+    source = al.Galaxy(
+        redshift=1.0, light=al.lp.SersicSph(centre=(0.0, 0.0), intensity=1.0)
+    )
+
+    tracer = al.Tracer(galaxies=[lens, source])
+
+    einstein_radius = tracer.einstein_radius_via_mean_convergence_from()
+
+    assert einstein_radius == pytest.approx(
+        lens.einstein_radius_via_mean_convergence_from(), rel=1.0e-10
+    )
+
+    tracer_iso = al.Tracer(
+        galaxies=[
+            al.Galaxy(
+                redshift=0.5,
+                mass=al.mp.IsothermalSph(centre=(0.0, 0.0), einstein_radius=1.3),
+            ),
+            source,
+        ]
+    )
+
+    assert tracer_iso.einstein_radius_via_mean_convergence_from() == pytest.approx(
+        1.3, abs=1.0e-6
+    )
+
+    grid = al.Grid2D.uniform(shape_native=(120, 120), pixel_scales=0.05)
+
+    assert tracer_iso.einstein_radius_via_mean_convergence_from(
+        grid=grid
+    ) == pytest.approx(1.3, rel=1.0e-3)

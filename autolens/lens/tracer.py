@@ -22,7 +22,7 @@ from abc import ABC
 import numpy as np
 import warnings
 from scipy.interpolate import griddata
-from typing import Dict, List, Optional, Type, Union
+from typing import Dict, List, Optional, Tuple, Type, Union
 
 import autofit as af
 import autoarray as aa
@@ -1247,6 +1247,45 @@ class Tracer(ABC, ag.OperateImageGalaxies):
                     cls_list.append(cls_galaxy)
 
         return cls_list
+
+    def einstein_radius_via_mean_convergence_from(
+        self,
+        centre: Optional[Tuple[float, float]] = None,
+        grid: Optional[aa.type.Grid2DLike] = None,
+        **kwargs,
+    ) -> float:
+        """
+        Returns the effective Einstein radius of every mass profile in the tracer combined: the
+        radius of the circle about ``centre`` inside which their summed mean convergence is one,
+        so that M_enc(<theta_E) = pi theta_E^2 in angular units.
+
+        This is the "effective Einstein radius" quoted for stellar plus dark matter decompositions
+        (e.g. NFW + Sersic, NFW + MGE). It differs from ``LensCalc.einstein_radius_from``, which
+        uses the area of the tangential critical curve. As for ``Tracer.convergence_2d_from``, the
+        convergence of every plane is summed with no multi-plane ray-tracing, so it is intended
+        for a single lens plane.
+
+        With ``grid=None`` the enclosed mass is a sum of radial integrals (quadrature), which needs
+        every mass profile to be circularly symmetric and centred on ``centre``. Pass a uniform
+        ``grid`` to integrate the 2D convergence instead, which also supports elliptical profiles,
+        a ``Basis`` of elliptical Gaussians and off-centre components. See
+        ``ag.einstein_radius_via_mean_convergence_from`` for the ellipticity convention and the
+        remaining options.
+
+        Parameters
+        ----------
+        centre
+            The (y,x) centre of the circle, in arc-seconds. Defaults to the centre of the first
+            mass profile.
+        grid
+            If passed, the uniform grid on which the convergence is integrated.
+        kwargs
+            Passed to ``ag.einstein_radius_via_mean_convergence_from`` (e.g. ``radius_max`` or
+            ``sub_size_centre``).
+        """
+        return ag.einstein_radius_via_mean_convergence_from(
+            mass_obj=self, centre=centre, grid=grid, **kwargs
+        )
 
     def plane_index_via_redshift_from(self, redshift: float) -> Optional[int]:
         """
