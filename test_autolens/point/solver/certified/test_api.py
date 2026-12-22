@@ -5,6 +5,7 @@ warning.
 """
 
 import logging
+import pickle
 
 import numpy as np
 import pytest
@@ -73,8 +74,10 @@ def test__for_limits_and_scale():
         magnification_threshold=0.3,
         slot_rule="R7B",
         repair=False,
+        refine_levels=5,
     )
 
+    assert solver.refine_levels == 5
     assert (solver.y_min, solver.y_max, solver.x_min, solver.x_max) == (
         -2.0,
         4.0,
@@ -129,6 +132,8 @@ def test__invalid_construction_raises():
         al.CertifiedPointSolver(-1.0, 1.0, -1.0, 1.0, slot_rule="R8")
     with pytest.raises(ValueError):
         al.CertifiedPointSolver(1.0, -1.0, -1.0, 1.0)
+    with pytest.raises(ValueError):
+        al.CertifiedPointSolver(-1.0, 1.0, -1.0, 1.0, refine_levels=-1)
 
 
 @pytest.mark.parametrize(
@@ -153,6 +158,42 @@ def test__fallback_settings():
     assert fb.stop_scale == pytest.approx(0.002)
     assert fb.slot_rule == "R7B" and fb.repair is False
     assert al.CertifiedPointSolver(-1.0, 1.0, -1.0, 1.0).fallback().scale is None
+
+
+@pytest.mark.parametrize("refine_levels", [0, 7, 16])
+def test__refine_levels_reaches_every_copy_of_the_solver(refine_levels):
+    solver = al.CertifiedPointSolver.for_grid(
+        grid=al.Grid2D.uniform(shape_native=(10, 10), pixel_scales=0.1),
+        refine_levels=refine_levels,
+    )
+    children, aux = solver.tree_flatten()
+
+    assert solver.refine_levels == refine_levels
+    assert solver.fallback().refine_levels == refine_levels
+    unflattened = al.CertifiedPointSolver.tree_unflatten(aux, children)
+    assert unflattened.refine_levels == refine_levels
+    assert pickle.loads(pickle.dumps(solver)).refine_levels == refine_levels
+
+
+def test__refine_levels_is_on_by_default_and_part_of_the_cache_key():
+    solver = al.CertifiedPointSolver(-1.0, 1.0, -1.0, 1.0)
+    key, fallback = solver._cache_key(None), solver.fallback()
+
+    assert solver.refine_levels == 16
+    solver.refine_levels = 0
+
+    assert solver._cache_key(None) != key
+    assert solver.fallback() is not fallback and solver.fallback().refine_levels == 0
+
+
+def test__a_pickle_from_before_the_refinement_loads_without_it():
+    state = al.CertifiedPointSolver(-1.0, 1.0, -1.0, 1.0).__getstate__()
+    del state["refine_levels"]
+    solver = al.CertifiedPointSolver.__new__(al.CertifiedPointSolver)
+
+    solver.__setstate__(state)
+
+    assert solver.refine_levels == 0 and solver.fallback().refine_levels == 0
 
 
 # ------------------------------------------------------------------ pytrees

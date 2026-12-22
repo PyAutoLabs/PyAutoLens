@@ -269,3 +269,9 @@ def test__refused_result_returns_no_image_although_its_search_found_some(solver)
     assert not np.asarray(result.certified).any()
     assert np.all(np.isinf(np.asarray(result.positions)))
     assert np.all(np.isnan(np.asarray(result.magnifications)))
+    # a statically refused model of the same kind has the same number of rows
+    static = tracer_of(
+        al.mp.PowerLaw(centre=(0.0, 0.0), einstein_radius=1.2, slope=2.1)
+    )
+    refused = solver.solve_result(tracer=static, source_plane_coordinate=SOURCE)
+    assert refused.positions.shape == result.positions.shape

@@ -5,8 +5,9 @@ Four models from the research project (point_solver_robust), with committed inpu
 records which project files it came from): a galaxy-scale SIE + shear, a 12-member spherical dPIE + NFW cluster, a
 47-profile elliptical dPIE cluster and an elliptical NFW + elliptical dPIE cluster. For every source: every oracle image
 with |mu| > 0.1 inside the field box is returned within 1e-6" (one to one), no other image is returned, and the flag
-equals the project's frozen run. The one flagged source (nfwe_cluster m09/s1) is re-solved with ``fallback()``, whose
-flag must be the project's recorded one.
+equals the project's frozen run, which had no local refinement (``refine_levels=0``). The one flagged source
+(nfwe_cluster m09/s1) is re-solved with ``fallback()``, whose flag must be the project's recorded one, and with the
+local refinement, which must certify the oracle's images on its own.
 """
 
 import numpy as np
@@ -32,9 +33,9 @@ PROBLEMS = [
 ]
 
 
-def _solver(record):
+def _solver(record, refine_levels=0):
     return al.CertifiedPointSolver.for_limits_and_scale(
-        scale=record["scale"], **record["field"]
+        scale=record["scale"], refine_levels=refine_levels, **record["field"]
     )
 
 
@@ -132,4 +133,22 @@ def test__fallback_clears_the_flagged_source_as_the_project_recorded():
     )
 
     assert bool(result.flag) is src["fallback_flag"]
+    _check_images(src, result)
+
+
+def test__local_refinement_certifies_the_flagged_source():
+    record = load_problem("nfwe_cluster_m09")
+    src = next(s for s in record["sources"] if s["frozen_flag"])
+
+    result = _solver(record, refine_levels=16).solve_result(
+        tracer=tracer_from_record(record),
+        source_plane_coordinate=tuple(src["beta"]),
+        plane_redshift=src["redshift"],
+    )
+
+    assert not bool(result.flag) and result.causes() == ()
+    assert int(result.n_refined) > 0 and int(result.refine_levels) > 0
+    np.testing.assert_array_equal(
+        np.asarray(result.certified), np.asarray(result.image_mask)
+    )
     _check_images(src, result)

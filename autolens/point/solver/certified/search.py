@@ -767,6 +767,45 @@ def keep_rule_core_cut(plan, params, bounds, sing, core, V, T, s, beta, ratio, d
     return out & keep, ncut
 
 
+def keep_cells(plan, params, bounds, sing, core, V, s, beta, ratio, dfp):
+    """
+    (N,) bool: the keep rule of a search level on any cells V (N,3,2) of side s, for one source. A cell is discarded
+    only if it is PROVEN to hold no root of the exact model: its traced image lies further than eps_T from the source,
+    or the singular-centre cut test or the cored radial test excludes it. Every cell gets every test (no compaction);
+    s may be traced. sing, core: ``singular_setup`` and ``core_setup`` of the model.
+    """
+    N = V.shape[0]
+    X = V.reshape(-1, 2)
+    T = (X - ratio * deflections(params, X)).reshape(N, 3, 2)
+    g = V.mean(1)
+    if sing is not None:
+        sel = sing_select(sing, g)
+        tot, nz, tr, nr = bounds.eps_parts(params, g, V, s, excl=sel["excl"])
+    else:
+        tot, nz = bounds.eps_parts(params, g, V, s)
+    fin = jnp.all(jnp.isfinite(T.reshape(N, -1)), 1)
+    keep = (~fin) | ~(tri_distance(T, beta) > ratio * (tot + nz) + dfp)
+    if sing is not None:
+        keep = keep & ~cut_exclude(
+            params, sing, sel, V, T, g, s, beta, ratio, dfp, tr, nr, sie_refine=plan.sie_refine
+        )
+    if core is not None:
+        keep = keep & ~core_cut_exclude(params, bounds, core, V, T, s, beta, ratio, dfp)
+    return keep
+
+
+def children_of(V):
+    """(4N,3,2): the 4 children of each cell V (N,3,2), in the order of a search level."""
+    a, b, c = V[:, 0], V[:, 1], V[:, 2]
+    mab, mbc, mca = (a + b) / 2, (b + c) / 2, (c + a) / 2
+    return jnp.concatenate(
+        [
+            jnp.stack(q, 1)
+            for q in ([a, mab, mca], [mab, b, mbc], [mca, mbc, c], [mab, mbc, mca])
+        ]
+    )
+
+
 # ============================================================================ the search, one model, many sources
 def search(plan, params, bounds, betas, ratios, finish_fn):
     """

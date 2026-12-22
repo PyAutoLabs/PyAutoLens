@@ -6,7 +6,8 @@ inside its field box, or raises a flag.
 triangles whose traced image contains the source, this solver keeps every triangle whose traced image lies within
 a proven bound of the source (interpolation error of each mass profile plus floating-point noise), discards only
 triangles proven to hold no root, and finishes each final cell with a Newton step and a ball test that certifies a
-unique root. Anything it cannot resolve raises the flag; nothing is dropped silently.
+unique root. The final cells it cannot resolve are split further on their own (the local refinement, ``refine``) until
+each is settled by the same proofs. Anything still unresolved raises the flag; nothing is dropped silently.
 
 This module imports neither ``jax`` nor the solver's JAX modules at module level (NumPy is the library default);
 they are imported inside the methods.
@@ -54,6 +55,7 @@ class _Plan:
         self.mu_faint = float(solver.magnification_threshold)
         self.n_newton = _N_NEWTON
         self.repair = _REPAIR if solver.repair else None
+        self.refine_levels = int(solver.refine_levels)
         self.n_profiles = structure.n_profiles
         self.box_centre = solver.box_centre
         self.box_half = solver.box_half
@@ -71,7 +73,8 @@ class _Plan:
 
 
 def _slots_of(solver, structure_or_none, profiles) -> Tuple[int, int, int]:
-    """(K, K_newton, number of image slots M) the slot rule and repair give, for a refused model too."""
+    """(K, K_newton, number of image slots M) the slot rule, repair and refinement give, for a refused model
+    too."""
     from .search import SLOT_RULES
     from . import adapters
 
@@ -97,6 +100,10 @@ def _slots_of(solver, structure_or_none, profiles) -> Tuple[int, int, int]:
     if solver.repair and has_zc:
         U, nr, nphi, _ = _REPAIR
         extra = U * nr * nphi
+    if solver.refine_levels > 0:
+        from .refine import IMAGE_ROWS
+
+        extra += IMAGE_ROWS
     return K, Kn, Kn + extra
 
 
@@ -149,8 +156,8 @@ class CertifiedSolveResult:
     image_mask
         (M,) whether the row holds an image (``|mu| > magnification_threshold`` inside the field box).
     certified
-        (M,) whether the image's cell passed the ball test (a unique root of the exact model); the repair's extra
-        images are never certified.
+        (M,) whether the image's cell passed the ball test (a unique root of the exact model); one of the repair's
+        extra images only if the local refinement certifies the same root.
     flag
         ``refused | search_overflow | newton_overflow | (n_unresolved > 0)``: when it is False every image with
         ``|mu| > magnification_threshold`` in the field box is returned.
@@ -163,13 +170,20 @@ class CertifiedSolveResult:
         The cut test's slots were full at some level (reported only: untested cells stay kept, which is sound).
     n_unresolved
         Final cells not resolved (ball test failed and not proven faint), or holding an uncertified Newton point on a
-        singular or NFW centre.
+        singular or NFW centre, after the local refinement (0 when it settled every one of them).
     n_faint
         Final cells not resolved but proven faint (every point ``|mu| < magnification_threshold``).
     slots
         The number of search slots the slot rule gave.
     refusal_reasons
         Static refusal reasons (empty unless the model's composition is unsupported).
+    n_refined
+        Final cells the search left unresolved and handed to the local refinement (0 when it did not run).
+    refine_levels
+        Levels of the local refinement that had a live cell of this source.
+    refine_overflow
+        The local refinement did not have room for this source's cells or images; ``n_unresolved`` then keeps its
+        value from before the refinement.
     """
 
     def __init__(
@@ -187,6 +201,9 @@ class CertifiedSolveResult:
         n_faint,
         slots,
         refusal_reasons: Tuple[str, ...] = (),
+        n_refined=0,
+        refine_levels=0,
+        refine_overflow=False,
     ):
         self.positions = positions
         self.magnifications = magnifications
@@ -200,6 +217,9 @@ class CertifiedSolveResult:
         self.n_unresolved = n_unresolved
         self.n_faint = n_faint
         self.slots = slots
+        self.n_refined = n_refined
+        self.refine_levels = refine_levels
+        self.refine_overflow = refine_overflow
         self.refusal_reasons = tuple(refusal_reasons)
 
     @staticmethod
@@ -228,6 +248,8 @@ class CertifiedSolveResult:
             out.append("newton overflow: more final cells than the Newton slots")
         if int(self.n_unresolved) > 0:
             out.append(f"{int(self.n_unresolved)} unresolved final cell(s)")
+        if bool(self.refine_overflow):
+            out.append("refinement overflow: more unresolved cells or images than its slots")
         return tuple(out)
 
 
@@ -243,6 +265,7 @@ class CertifiedPointSolver:
         magnification_threshold: float = 0.1,
         slot_rule: str = "R7",
         repair: bool = False,
+        refine_levels: int = 16,
     ):
         """
         A certified image finder for point sources: every image with ``|mu| > magnification_threshold`` inside the
@@ -280,6 +303,11 @@ class CertifiedPointSolver:
             (``solve_with_flag``), so the repair's images would never reach a likelihood, and it costs about 10 %
             per solve and a quarter of the compile time on zero-core models. Turn it on for diagnostic
             ``solve_result`` calls on flagged models.
+        refine_levels
+            The most times the local refinement halves the final cells the search leaves unresolved, before the flag
+            is raised (16 takes the default stop scale to about 1e-7"). It changes nothing in a solve without such
+            cells. The flag clears only if every one of them is settled by the solver's own proofs; the images found
+            on the way are certified. 0 turns the refinement off.
         """
         if slot_rule not in ("R7", "R7B"):
             raise ValueError(f"slot_rule must be 'R7' or 'R7B', not {slot_rule!r}")
@@ -292,6 +320,9 @@ class CertifiedPointSolver:
         self.magnification_threshold = float(magnification_threshold)
         self.slot_rule = slot_rule
         self.repair = bool(repair)
+        self.refine_levels = int(refine_levels)
+        if self.refine_levels < 0:
+            raise ValueError("refine_levels must be 0 (no refinement) or more")
         if not (self.y_max > self.y_min and self.x_max > self.x_min):
             raise ValueError("the field box must have y_max > y_min and x_max > x_min")
         self._plans = {}
@@ -308,6 +339,8 @@ class CertifiedPointSolver:
 
     def __setstate__(self, state):
         self.__dict__.update(state)
+        # a pickle from before the local refinement keeps the behaviour it was saved with
+        self.__dict__.setdefault("refine_levels", 0)
         self.__dict__.setdefault("_plans", {})
         self.__dict__.setdefault("_jitted", {})
         self.__dict__.setdefault("_fallback", None)
@@ -322,6 +355,7 @@ class CertifiedPointSolver:
         magnification_threshold: float = 0.1,
         slot_rule: str = "R7",
         repair: bool = False,
+        refine_levels: int = 16,
     ):
         """
         A solver whose field box is the grid's full extent: its pixel centres plus half a pixel on every side.
@@ -339,6 +373,7 @@ class CertifiedPointSolver:
             magnification_threshold=magnification_threshold,
             slot_rule=slot_rule,
             repair=repair,
+            refine_levels=refine_levels,
         )
 
     @classmethod
@@ -353,6 +388,7 @@ class CertifiedPointSolver:
         magnification_threshold: float = 0.1,
         slot_rule: str = "R7",
         repair: bool = False,
+        refine_levels: int = 16,
     ):
         """A solver whose field box is the given limits."""
         return cls(
@@ -365,11 +401,12 @@ class CertifiedPointSolver:
             magnification_threshold=magnification_threshold,
             slot_rule=slot_rule,
             repair=repair,
+            refine_levels=refine_levels,
         )
 
     def fallback(self) -> "CertifiedPointSolver":
         """The fallback solver for a flagged model: same field and scale, slot rule R7B, stop scale / 4, no
-        repair. Re-solve a flagged model with it once, outside the vmapped likelihood.
+        repair, the same ``refine_levels``. Re-solve a flagged model with it once, outside the vmapped likelihood.
 
         The instance is built once and cached on this solver (and rebuilt only if this solver's settings change),
         so its compiled solves are reused by every flagged model rather than compiled again per call. The cache is
@@ -394,6 +431,7 @@ class CertifiedPointSolver:
             magnification_threshold=self.magnification_threshold,
             slot_rule="R7B",
             repair=False,
+            refine_levels=self.refine_levels,
         )
 
     # ------------------------------------------------------------------ geometry
@@ -424,6 +462,7 @@ class CertifiedPointSolver:
             self.magnification_threshold,
             self.slot_rule,
             self.repair,
+            self.refine_levels,
         )
 
     @classmethod
@@ -438,6 +477,7 @@ class CertifiedPointSolver:
             magnification_threshold,
             slot_rule,
             repair,
+            refine_levels,
         ) = aux_data
         return cls(
             y_min=y_min,
@@ -449,6 +489,7 @@ class CertifiedPointSolver:
             magnification_threshold=magnification_threshold,
             slot_rule=slot_rule,
             repair=repair,
+            refine_levels=refine_levels,
         )
 
     # ------------------------------------------------------------------ static refusal
@@ -495,6 +536,7 @@ class CertifiedPointSolver:
         from . import adapters
         from . import bounds as B
         from .finish import finish
+        from .refine import refine
         from .search import search
 
         plan = self._plan(structure)
@@ -516,6 +558,18 @@ class CertifiedPointSolver:
                 params, B.Q_MIN_ELLIPTICAL, B.PIE_NOISE_FACTOR, B.NFWE_NOISE_FACTOR
             )
             out["refused"] = jnp.broadcast_to(refused, out["overflow"].shape)
+            if plan.refine_levels > 0:
+                out = refine(
+                    plan,
+                    params_live,
+                    params,
+                    bnd,
+                    lammin,
+                    jnp.asarray(betas),
+                    jnp.asarray(ratios),
+                    out,
+                    refused,
+                )
             return out
 
         return impl
@@ -593,6 +647,11 @@ class CertifiedPointSolver:
             n_faint=out["n_faint"][0],
             slots=out["slots_K"][0],
             refusal_reasons=(),
+            **{
+                name: out[name][0]
+                for name in ("n_refined", "refine_levels", "refine_overflow")
+                if name in out  # absent when refine_levels is 0
+            },
         )
 
     def solve_with_flag(
