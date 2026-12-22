@@ -40,6 +40,14 @@ def _galaxy_image_dict_with_linear_reconstruction(
     return galaxy_image_dict
 
 
+def _mesh_is_built_on_mesh_grid(mesh: aa.AbstractMesh) -> bool:
+    """
+    Whether a mesh's pixels are the vertices of the source-plane mesh grid it is given (the Delaunay family), so
+    that datasets can share them. A rectangular mesh is overlaid on each dataset's own grid and ignores the mesh grid.
+    """
+    return isinstance(mesh, aa.mesh.Delaunay)
+
+
 class TracerToInversion(ag.AbstractToInversion):
     def __init__(
         self,
@@ -83,6 +91,10 @@ class TracerToInversion(ag.AbstractToInversion):
             the pixelization's pixels to the brightest regions of the image.
         settings
             The settings of the inversion, which controls how the linear algebra calculation is performed.
+        preloads
+            Quantities computed once and shared with other fits (e.g. the source-plane mesh of a lead or reference
+            dataset, see `aa.PreloadsImaging`). A mesh marked as already relocated
+            (`source_plane_mesh_grid_relocated`) is not relocated again against this dataset's border.
         """
         self.tracer = tracer
 
@@ -402,6 +414,70 @@ class TracerToInversion(ag.AbstractToInversion):
 
         return traced_mesh_grid_pg_list
 
+    @property
+    def relocate_mesh_grid(self) -> bool:
+        """
+        Whether each mapper relocates its source-plane mesh grid against this dataset's border.
+
+        `True` unless the mesh is preloaded and has already been relocated
+        (`preloads.source_plane_mesh_grid_relocated`), in which case every dataset sharing it uses identical vertices.
+        """
+        return (
+            self._preloads is None
+            or self._preloads.source_plane_mesh_grid is None
+            or not self._preloads.source_plane_mesh_grid_relocated
+        )
+
+    @cached_property
+    def relocated_mesh_grid_pg_list(self) -> List[List]:
+        """
+        The traced mesh grids (`traced_mesh_grid_pg_list`) after relocation against the border of this dataset's
+        traced grid, exactly as each mapper relocates them, in the same plane-grouped structure.
+
+        Shared with other datasets as `aa.PreloadsImaging(source_plane_mesh_grid=..., ` and
+        `source_plane_mesh_grid_relocated=True)`, it makes them all map onto identical vertices.
+
+        Only meshes of the Delaunay family are built on these grids; the entries of other meshes, which ignore them,
+        are returned as they are, as is everything if the mesh was relocated before it was preloaded.
+        """
+        if not self.relocate_mesh_grid:
+            return self.traced_mesh_grid_pg_list
+
+        relocated_mesh_grid_pg_list = []
+
+        for plane_index, (pixelization_list, mesh_grid_list) in enumerate(
+            zip(
+                self.cls_pg_list_from(cls=aa.Pixelization),
+                self.traced_mesh_grid_pg_list,
+            )
+        ):
+            if mesh_grid_list is None:
+                relocated_mesh_grid_pg_list.append(None)
+                continue
+
+            relocated_mesh_grid_list = []
+
+            for pixelization, mesh_grid in zip(pixelization_list, mesh_grid_list):
+                if _mesh_is_built_on_mesh_grid(pixelization.mesh):
+                    pixelization.mesh._validate_source_plane_mesh_grid(
+                        source_plane_mesh_grid=mesh_grid
+                    )
+
+                    mesh_grid = pixelization.mesh.relocated_mesh_grid_from(
+                        border_relocator=self.border_relocator,
+                        source_plane_data_grid=self.traced_grid_2d_list_of_inversion[
+                            plane_index
+                        ],
+                        source_plane_mesh_grid=mesh_grid,
+                        xp=self._xp,
+                    )
+
+                relocated_mesh_grid_list.append(mesh_grid)
+
+            relocated_mesh_grid_pg_list.append(relocated_mesh_grid_list)
+
+        return relocated_mesh_grid_pg_list
+
     @cached_property
     def mapper_galaxy_dict(self) -> Dict[aa.Mapper, ag.Galaxy]:
         """
@@ -466,8 +542,10 @@ class TracerToInversion(ag.AbstractToInversion):
                     except AttributeError:
                         adapt_galaxy_image = None
 
+                    mesh = pixelization_list[plane_index][mapper_index].mesh
+
                     mapper = to_inversion.mapper_from(
-                        mesh=pixelization_list[plane_index][mapper_index].mesh,
+                        mesh=mesh,
                         regularization=pixelization_list[plane_index][
                             mapper_index
                         ].regularization,
@@ -479,6 +557,8 @@ class TracerToInversion(ag.AbstractToInversion):
                             mapper_index
                         ],
                         adapt_galaxy_image=adapt_galaxy_image,
+                        relocate_mesh_grid=self.relocate_mesh_grid
+                        or not _mesh_is_built_on_mesh_grid(mesh),
                     )
 
                     galaxy = galaxies_with_pixelization_list[mapper_index]

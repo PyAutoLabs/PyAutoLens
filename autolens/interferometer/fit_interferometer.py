@@ -283,10 +283,16 @@ class FitInterferometer(aa.FitInterferometer, AbstractFitInversion):
         if self.preloads is None or isinstance(self.preloads, aa.PreloadsInterferometer):
             return self.preloads
 
-        return aa.PreloadsInterferometer(
+        preloads = aa.PreloadsInterferometer(
             source_plane_mesh_grid=self.preloads.source_plane_mesh_grid,
             image_plane_mesh_grid=self.preloads.image_plane_mesh_grid,
         )
+        # Set here because `PreloadsInterferometer` does not take it as an input.
+        preloads.source_plane_mesh_grid_relocated = (
+            self.preloads.source_plane_mesh_grid_relocated
+        )
+
+        return preloads
 
     @cached_property
     def inversion(self) -> Optional[aa.AbstractInversion]:
