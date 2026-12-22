@@ -72,6 +72,72 @@ def test__tracer_for_instance__subhalo_redshift_rescale_used(analysis_imaging_7x
     assert tracer.galaxies[1].mass.centre == pytest.approx((-0.19959, -0.39919), 1.0e-4)
 
 
+def _model_with_subhalo_behind_lens():
+    return af.Collection(
+        galaxies=af.Collection(
+            lens=al.Galaxy(
+                redshift=0.5,
+                mass=al.mp.IsothermalSph(centre=(0.0, 0.0), einstein_radius=1.0),
+            ),
+            subhalo=al.Galaxy(
+                redshift=0.75,
+                mass=al.mp.IsothermalSph(centre=(0.1, 0.2), einstein_radius=0.1),
+            ),
+            source=al.Galaxy(
+                redshift=1.0, bulge=al.lp.SersicSph(centre=(0.1, 0.1), intensity=1.0)
+            ),
+        )
+    )
+
+
+def test__tracer_for_instance__subhalo_centre_is_traced_from_the_model_centre_every_time(
+    analysis_imaging_7x7,
+):
+    """
+    One instance is used to make many tracers. Each must trace the image-plane centre of the model, so making a
+    tracer must not change the instance.
+    """
+    instance = _model_with_subhalo_behind_lens().instance_from_unit_vector([])
+
+    centres = [
+        analysis_imaging_7x7.tracer_via_instance_from(instance=instance)
+        .galaxies[1]
+        .mass.centre
+        for _ in range(3)
+    ]
+
+    assert centres[0] == pytest.approx((-0.19959, -0.39919), 1.0e-4)
+    assert centres[1] == centres[0]
+    assert centres[2] == centres[0]
+    assert instance.galaxies.subhalo.mass.centre == (0.1, 0.2)
+
+
+def test__positions_likelihood_with_zero_penalty__does_not_change_likelihood_of_subhalo_behind_lens(
+    masked_imaging_7x7,
+):
+    """
+    The positions penalty makes a tracer from the same instance as the fit. When the penalty is zero, the
+    likelihood must be the same as it is without positions.
+    """
+    model = _model_with_subhalo_behind_lens()
+
+    def log_likelihood_from(positions_likelihood_list):
+        analysis = al.AnalysisImaging(
+            dataset=masked_imaging_7x7,
+            positions_likelihood_list=positions_likelihood_list,
+            use_jax=False,
+        )
+        return analysis.log_likelihood_function(
+            instance=model.instance_from_unit_vector([])
+        )
+
+    positions_likelihood = al.PositionsLH(
+        positions=al.Grid2DIrregular([(1.0, 0.0), (-1.0, 0.0)]), threshold=100.0
+    )
+
+    assert log_likelihood_from([positions_likelihood]) == log_likelihood_from(None)
+
+
 def test__tracer_for_instance__fields_collection_is_folded_into_tracer_fields(
     analysis_imaging_7x7,
 ):

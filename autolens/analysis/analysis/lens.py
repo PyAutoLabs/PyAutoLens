@@ -19,7 +19,6 @@ import numpy as np
 from typing import List, Optional
 
 import autofit as af
-import autoarray as aa
 import autogalaxy as ag
 
 from autolens.analysis.positions import PositionsLH
@@ -105,24 +104,19 @@ class AnalysisLens:
         # TODO : A Subhalo class that extends the Galaxy class maybe?
 
         if hasattr(instance.galaxies, "subhalo"):
-            subhalo_centre = tracer_util.grid_2d_at_redshift_from(
+            galaxy_list = tracer_util.galaxies_with_traced_subhalo_from(
                 galaxies=instance.galaxies,
-                redshift=instance.galaxies.subhalo.redshift,
-                grid=aa.Grid2DIrregular(
-                    values=[instance.galaxies.subhalo.mass.centre], xp=self._xp
-                ),
+                subhalo=instance.galaxies.subhalo,
                 cosmology=self.cosmology,
                 xp=self._xp,
             )
-
-            instance.galaxies.subhalo.mass.centre = tuple(subhalo_centre.in_list[0])
+        else:
+            galaxy_list = list(instance.galaxies)
 
         if hasattr(instance, "cosmology"):
             cosmology = instance.cosmology
         else:
             cosmology = self.cosmology
-
-        galaxy_list = list(instance.galaxies)
 
         if hasattr(instance, "extra_galaxies"):
             if getattr(instance, "extra_galaxies", None) is not None:

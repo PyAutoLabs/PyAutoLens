@@ -11,10 +11,14 @@ to avoid cluttering the main class.  Key functions:
   redshift slicing for multi-plane calculations that include intermediate planes.
 - ``positions_in_ordered_planes_from`` — distributes a set of image-plane positions
   across the ordered plane list so that multi-plane tracing can propagate them.
+- ``galaxies_with_traced_subhalo_from`` — ray-traces a subhalo's image-plane centre to its own plane,
+  without changing the model instance it came from.
 """
+import copy
 import numpy as np
-from typing import List, Optional
+from typing import List, Optional, Union
 
+import autofit as af
 import autoarray as aa
 import autogalaxy as ag
 import autogalaxy.plot as aplt
@@ -375,6 +379,47 @@ def grid_2d_at_redshift_from(
         plane_index_limit=plane_index,
         xp=xp,
     )[plane_index]
+
+
+def galaxies_with_traced_subhalo_from(
+    galaxies: Union[af.ModelInstance, List[ag.Galaxy]],
+    subhalo: ag.Galaxy,
+    cosmology: ag.cosmo.LensingCosmology = None,
+    xp=np,
+) -> List[ag.Galaxy]:
+    """
+    Returns the galaxies as a list, with the subhalo's centre ray-traced from the image-plane to the subhalo's plane.
+
+    The centre of a subhalo is a model parameter in the image-plane, whereas a `Tracer` expects the centre of a mass
+    profile in the plane of its galaxy. For a subhalo behind the lens these differ, so the centre is ray-traced to the
+    subhalo's redshift. For one at or in front of the lens the centre is unchanged.
+
+    The traced centre is put on a copy of the subhalo and the input galaxies are not changed. One model instance is
+    used to make many tracers (e.g. by the positions likelihood and then the fit), and each must trace the image-plane
+    centre of the model, not a centre which has already been traced.
+
+    Parameters
+    ----------
+    galaxies
+        The galaxies of the lens model, including the subhalo.
+    subhalo
+        The subhalo galaxy, which must be one of the `galaxies` and whose centre is in the image-plane.
+    cosmology
+        The cosmology used for ray-tracing from which angular diameter distances between planes are computed.
+    """
+    centre = grid_2d_at_redshift_from(
+        galaxies=galaxies,
+        redshift=subhalo.redshift,
+        grid=aa.Grid2DIrregular(values=[subhalo.mass.centre], xp=xp),
+        cosmology=cosmology,
+        xp=xp,
+    )
+
+    subhalo_traced = copy.copy(subhalo)
+    subhalo_traced.mass = copy.copy(subhalo.mass)
+    subhalo_traced.mass.centre = tuple(centre.in_list[0])
+
+    return [subhalo_traced if galaxy is subhalo else galaxy for galaxy in galaxies]
 
 
 def time_delays_from(
