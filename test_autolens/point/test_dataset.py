@@ -1,3 +1,5 @@
+import json
+
 import numpy as np
 import pytest
 
@@ -236,3 +238,30 @@ def test__catalogue_image_ids_round_trip_with_unlabelled_family(tmp_path):
     for ids in [["001a"], ["001a", ""], ["001a", "001a"]]:
         with pytest.raises(ValueError):
             al.PointDataset("A", positions, 0.1, image_ids=ids)
+
+
+@pytest.mark.parametrize(
+    "env, markers",
+    [("1", {"SMALLDAT": True, "SMALLSHP": "16x16"}), ("0", {"SMALLDAT": False})],
+)
+def test__json_records_the_small_datasets_regime(monkeypatch, tmp_path, env, markers):
+    monkeypatch.setenv("PYAUTO_SMALL_DATASETS", env)
+    dataset = al.PointDataset(
+        "source_0", [(0.5, 1.0), (-0.25, 2.0)], 0.05, fluxes=[1.2, 0.8], redshift=1.0
+    )
+
+    file_path = tmp_path / "point_dataset_0.json"
+    al.output_to_json(obj=dataset, file_path=file_path)
+    payload = json.loads(file_path.read_text())
+
+    # Beside `arguments`, never inside it: those are passed to the constructor.
+    assert {k: v for k, v in payload.items() if k.startswith("SMALL")} == markers
+    assert set(payload) - set(markers) == {"type", "class_path", "arguments"}
+    assert not set(payload["arguments"]) & set(markers)
+
+    _assert_dataset_equal(al.from_json(file_path=file_path), dataset)
+
+    # A file written before the marker existed.
+    for key in markers:
+        del payload[key]
+    _assert_dataset_equal(al.from_dict(payload), dataset)
