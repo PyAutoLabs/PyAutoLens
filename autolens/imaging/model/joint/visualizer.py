@@ -190,6 +190,7 @@ class VisualizerImagingJoint(ag.VisualizerImagingJoint):
                 output_format=output_format,
                 title_prefix=analysis.title_prefix,
                 panels_from=_panels_from,
+                plot_source=plot_source,
                 band_list=analysis.band_list,
             )
             subplot_inversion_joint(

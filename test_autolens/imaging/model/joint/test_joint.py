@@ -975,17 +975,24 @@ def _assert_combined(axes, columns, source_title):
         assert axes[0, -1].collections or axes[0, -1].images
 
 
-def _assert_stack(axes, columns):
+def _assert_stack(axes, columns, source_title):
     """
-    One row, named as the stack in its legend, with the panels of `fit_combined` but not its source.
+    One row, named as the stack in its legend, with the panels and the source of `fit_combined`.
     """
-    assert [ax.get_title() for ax in axes] == columns
+    assert [ax.get_title() for ax in axes] == columns + [source_title]
     assert axes[0].get_legend().get_texts()[0].get_text() == "stack of 3 datasets"
 
-    vmin, vmax = axes[-2].images[0].get_clim()
+    vmin, vmax = axes[-3].images[0].get_clim()
 
     assert vmin == -vmax < 0.0
-    assert axes[-1].images[0].get_clim() == (0.0, vmax**2)
+    assert axes[-2].images[0].get_clim() == (0.0, vmax**2)
+
+    # Without a pixelization there is no source to draw.
+    if source_title:
+        assert axes[-1].get_legend().get_texts()[0].get_text() == "joint, 3 datasets"
+        assert axes[-1].collections or axes[-1].images
+    else:
+        assert not axes[-1].axison
 
 
 @pytest.mark.parametrize("kind", ["pixelized", "parametric"])
@@ -1020,7 +1027,9 @@ def test__fit_combined_and_stack__rows_and_one_source(kind, tmp_path, monkeypatc
         columns=columns + ["Source Plane 1"],
         source_title="Source Plane 1",
     )
-    _assert_stack(axes_dict["fit_stack"], columns=columns)
+    _assert_stack(
+        axes_dict["fit_stack"], columns=columns, source_title="Source Plane 1"
+    )
 
 
 # ===================================================================
