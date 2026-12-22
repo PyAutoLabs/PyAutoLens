@@ -1,0 +1,853 @@
+"""
+Joint fits of a lens model to several imaging datasets (`FitImagingJoint`, `AnalysisImagingJoint`).
+
+The witnesses:
+
+- one dataset: the joint analysis returns the figure of merit of `AnalysisImaging` (numpy and JAX);
+- three exposures with offsets and roll: the joint fit equals one inversion of the stacked mapping matrices;
+- a mass, shear or redshift which is not shared (R5.2), a free reference offset (R5.1) and mismatched meshes raise;
+- a joint analysis leading a factor graph gives its mesh to an interferometer factor.
+"""
+
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+import autofit as af
+import autoarray as aa
+import autolens as al
+
+from autoarray.fit import fit_util
+from autoarray.inversion.inversion.imaging.mapping import InversionImagingMapping
+from autolens.imaging.model.joint import joint_model_check
+
+PIXEL_SCALE = 0.2
+SHAPE = (17, 17)
+
+# The mapping formalism (no lazily built sparse operator), so children can be compared with a stacked mapping matrix,
+# and border relocation on, so the mesh is relocated once against the reference's traced border.
+SETTINGS = al.Settings(lazy_sparse_operator="off", use_border_relocator=True)
+
+# (grid_offset, grid_rotation_angle) of every exposure; the first is the reference.
+TRANSFORMS = [((0.0, 0.0), 0.0), ((0.03, -0.05), 20.0), ((-0.07, 0.02), -7.0)]
+
+SOURCE_PATH = str(("galaxies", "source"))
+
+
+# ===================================================================
+# Datasets and models
+# ===================================================================
+
+
+def _imaging(seed=0, sigma=0.15, noise=0.1):
+    """
+    A small imaging dataset of a ring whose data, noise map and PSF differ from one `seed` / input to the next.
+    """
+    rng = np.random.default_rng(seed)
+
+    grid = aa.Grid2D.uniform(shape_native=SHAPE, pixel_scales=PIXEL_SCALE)
+    y, x = np.asarray(grid.array).T
+
+    image = 3.0 * np.exp(-0.5 * (np.sqrt(y**2 + x**2) - 0.8) ** 2 / 0.2**2) * (
+        1.0 + 0.5 * np.sign(x)
+    )
+    noise_map = noise * rng.uniform(0.8, 1.2, size=image.size)
+
+    dataset = al.Imaging(
+        data=al.Array2D.no_mask(
+            values=image + rng.normal(0.0, noise_map),
+            shape_native=SHAPE,
+            pixel_scales=PIXEL_SCALE,
+        ),
+        noise_map=al.Array2D.no_mask(
+            values=noise_map, shape_native=SHAPE, pixel_scales=PIXEL_SCALE
+        ),
+        psf=al.Convolver.from_gaussian(
+            shape_native=(3, 3), pixel_scales=PIXEL_SCALE, sigma=sigma, normalize=True
+        ),
+        over_sample_size_lp=1,
+        over_sample_size_pixelization=1,
+    )
+
+    return dataset.apply_mask(
+        mask=al.Mask2D.circular(
+            shape_native=SHAPE, pixel_scales=PIXEL_SCALE, radius=1.4
+        )
+    )
+
+
+def _dataset_list():
+    return [
+        _imaging(seed=0, sigma=0.15, noise=0.1),
+        _imaging(seed=1, sigma=0.2, noise=0.15),
+        _imaging(seed=2, sigma=0.25, noise=0.12),
+    ]
+
+
+def _mesh_grid(dataset):
+    """
+    An overlaid mesh and two points outside the mask, which trace beyond the border so are relocated to it.
+    """
+    mesh_grid = al.image_mesh.Overlay(shape=(6, 6)).image_plane_mesh_grid_from(
+        mask=dataset.mask
+    )
+    return al.Grid2DIrregular([*mesh_grid.in_list, (1.7, 0.2), (-0.5, -1.75)])
+
+
+PIXELS = len(_mesh_grid(_imaging()))
+
+
+def _adapt_images(dataset):
+    return al.AdaptImages(
+        galaxy_name_image_dict={SOURCE_PATH: dataset.data},
+        galaxy_name_image_plane_mesh_grid_dict={SOURCE_PATH: _mesh_grid(dataset)},
+    )
+
+
+def _base_model(kind="pixelized", mesh=None, regularization=al.reg.Constant):
+    """
+    The model of one dataset: a lens with a free mass, shear and linear bulge, and a source which is pixelized, a
+    linear light profile or an ordinary light profile.
+    """
+    if kind == "pixelized":
+        source = {
+            "pixelization": af.Model(
+                al.Pixelization,
+                mesh=mesh if mesh is not None else al.mesh.Delaunay(pixels=PIXELS),
+                regularization=regularization,
+            )
+        }
+    else:
+        source = {
+            "bulge": af.Model(
+                al.lp_linear.Sersic if kind == "linear" else al.lp.Sersic
+            )
+        }
+
+    mass = af.Model(al.mp.Isothermal)
+    mass.centre = (0.03, -0.02)
+    mass.einstein_radius = af.UniformPrior(lower_limit=0.6, upper_limit=1.0)
+
+    # The source is listed first, so the plane order of the inversion is not the model order.
+    return af.Collection(
+        galaxies=af.Collection(
+            source=af.Model(al.Galaxy, redshift=1.0, **source),
+            lens=af.Model(
+                al.Galaxy,
+                redshift=0.5,
+                bulge=af.Model(
+                    al.lp.Sersic if kind == "parametric" else al.lp_linear.Sersic
+                ),
+                mass=mass,
+                shear=af.Model(al.mp.ExternalShear),
+            ),
+        ),
+        dataset_model=af.Model(al.DatasetModel),
+    )
+
+
+def _joint_model(base, total):
+    per_dataset = [base.copy() for _ in range(total)]
+
+    for index in range(1, total):
+        offset, angle = TRANSFORMS[index]
+        per_dataset[index].dataset_model.grid_offset = offset
+        per_dataset[index].dataset_model.grid_rotation_angle = angle
+
+    return af.Collection(datasets=af.Collection(*per_dataset))
+
+
+def _joint_analysis(dataset_list, adapt=True, use_jax=False, **kwargs):
+    return al.AnalysisImagingJoint(
+        dataset_list=dataset_list,
+        adapt_images_list=(
+            [_adapt_images(dataset_list[0])] + [None] * (len(dataset_list) - 1)
+            if adapt
+            else None
+        ),
+        settings=SETTINGS,
+        use_jax=use_jax,
+        raise_inversion_positions_likelihood_exception=False,
+        **kwargs,
+    )
+
+
+def _rel(value, expected):
+    value, expected = np.asarray(value), np.asarray(expected)
+    return float(np.max(np.abs(value - expected)) / np.max(np.abs(expected)))
+
+
+def _mapper(fit):
+    return fit.inversion.cls_list_from(cls=aa.Mapper)[0]
+
+
+# ===================================================================
+# 1. One dataset equals `AnalysisImaging`
+# ===================================================================
+
+
+def _positions_likelihood():
+    # The threshold is small enough that the penalty applies.
+    return al.PositionsLH(
+        positions=al.Grid2DIrregular([(1.0, 0.1), (-0.4, 0.5)]), threshold=1.0e-3
+    )
+
+
+@pytest.mark.parametrize("kind", ["pixelized", "linear", "parametric"])
+def test__one_dataset__equals_analysis_imaging(kind):
+    dataset = _imaging()
+    adapt = kind == "pixelized"
+
+    model = _joint_model(_base_model(kind=kind), total=1)
+    positions_likelihood_list = [_positions_likelihood()]
+
+    single = al.AnalysisImaging(
+        dataset=dataset,
+        adapt_images=_adapt_images(dataset) if adapt else None,
+        positions_likelihood_list=positions_likelihood_list,
+        settings=SETTINGS,
+        use_jax=False,
+    )
+    joint = _joint_analysis(
+        [dataset], adapt=adapt, positions_likelihood_list=positions_likelihood_list
+    )
+    joint.modify_before_fit(paths=None, model=model)
+
+    instance = model.instance_from_prior_medians()
+
+    expected = single.log_likelihood_function(instance=instance.datasets[0])
+    value = joint.log_likelihood_function(instance=instance)
+
+    assert single.log_likelihood_penalty_from(instance=instance.datasets[0]) > 1.0
+    assert _rel(value, expected) <= 1.0e-10
+
+
+def test__one_dataset__jax__equals_analysis_imaging():
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+
+    dataset = _imaging()
+
+    # `Constant` builds Delaunay neighbours with scipy, which JAX cannot trace; the split scheme can.
+    model = _joint_model(_base_model(regularization=al.reg.ConstantSplit), total=1)
+    single_model = model.datasets[0]
+
+    single = al.AnalysisImaging(
+        dataset=dataset,
+        adapt_images=_adapt_images(dataset),
+        settings=SETTINGS,
+        use_jax=True,
+    )
+    joint = _joint_analysis([dataset], use_jax=True)
+    joint.modify_before_fit(paths=None, model=model)
+
+    vector = jnp.asarray(model.physical_values_from_prior_medians)
+
+    expected = jax.jit(
+        lambda v: single.log_likelihood_function(
+            single_model.instance_from_vector(vector=v, xp=jnp)
+        )
+    )(vector)
+    value = jax.jit(
+        lambda v: joint.log_likelihood_function(
+            model.instance_from_vector(vector=v, xp=jnp)
+        )
+    )(vector)
+
+    assert np.isfinite(expected)
+    assert _rel(value, expected) <= 1.0e-8
+
+
+def test__jax__three_exposures__equal_numpy_and_do_not_retrace():
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+
+    from autofit.jax.pytrees import enable_pytrees, register_model
+
+    model = _joint_model(_base_model(regularization=al.reg.ConstantSplit), total=3)
+
+    enable_pytrees()
+    register_model(model)
+
+    analysis_np = _joint_analysis(_dataset_list())
+    analysis_np.modify_before_fit(paths=None, model=model)
+
+    analysis = _joint_analysis(_dataset_list(), use_jax=True)
+    analysis.modify_before_fit(paths=None, model=model)
+
+    traces = []
+
+    def fit_from(vector):
+        traces.append(1)
+        return analysis.fit_from(model.instance_from_vector(vector=vector, xp=jnp))
+
+    jitted = jax.jit(fit_from)
+
+    vector = np.asarray(model.physical_values_from_prior_medians)
+
+    # The whole fit crosses the `jax.jit` boundary, then is evaluated outside of it.
+    fit = jitted(jnp.asarray(vector))
+    jitted(jnp.asarray(vector * 1.01))
+
+    assert len(traces) == 1
+    assert isinstance(fit, al.FitImagingJoint)
+
+    expected = analysis_np.log_likelihood_function(
+        model.instance_from_vector(vector=vector)
+    )
+    value = jax.jit(
+        lambda v: analysis.log_likelihood_function(
+            model.instance_from_vector(vector=v, xp=jnp)
+        )
+    )(jnp.asarray(vector))
+
+    assert _rel(value, expected) <= 1.0e-6
+    assert _rel(fit.log_evidence, expected) <= 1.0e-6
+
+
+# ===================================================================
+# 2. Three exposures equal the stacked mapping matrix
+# ===================================================================
+
+
+class _Stacked(InversionImagingMapping):
+    """
+    One mapping inversion of the data of many: their operated mapping matrices stacked row-wise.
+    """
+
+    def __init__(self, inversion_list, settings):
+        def stacked(name):
+            values = np.concatenate(
+                [np.asarray(getattr(inv, name).array) for inv in inversion_list]
+            )
+            return aa.Array2D.no_mask(
+                values=values, shape_native=(len(values), 1), pixel_scales=1.0
+            )
+
+        super().__init__(
+            dataset=aa.DatasetInterface(
+                data=stacked("data"), noise_map=stacked("noise_map")
+            ),
+            linear_obj_list=inversion_list[0].linear_obj_list,
+            settings=settings,
+        )
+
+        self._operated_mapping_matrix_list = [
+            np.vstack(matrices)
+            for matrices in zip(
+                *[inv.operated_mapping_matrix_list for inv in inversion_list]
+            )
+        ]
+
+    @property
+    def operated_mapping_matrix_list(self):
+        return self._operated_mapping_matrix_list
+
+
+def test__three_exposures__offsets_and_roll__equal_stacked_mapping_matrix():
+    model = _joint_model(_base_model(), total=3)
+
+    analysis = _joint_analysis(_dataset_list())
+    analysis.modify_before_fit(paths=None, model=model)
+
+    instance = model.instance_from_prior_medians()
+    fit = analysis.fit_from(instance=instance)
+
+    assert fit.solve_plan is analysis.solve_plan
+    assert [route.name for route in fit.solve_plan.route_list] == ["summed"]
+
+    inversion_list = fit.inversion.inversion_list
+
+    for inversion in inversion_list:
+        assert type(inversion) is InversionImagingMapping
+
+    # Every dataset maps onto the one mesh, the reference's, which its border relocates.
+    mesh_list = [
+        inversion.cls_list_from(cls=aa.Mapper)[0].source_plane_mesh_grid
+        for inversion in inversion_list
+    ]
+    assert all(mesh is mesh_list[0] for mesh in mesh_list)
+
+    single = al.AnalysisImaging(
+        dataset=analysis.dataset_list[0],
+        adapt_images=analysis.adapt_images_list[0],
+        settings=SETTINGS,
+        use_jax=False,
+    ).fit_from(instance=instance.datasets[0])
+
+    assert np.array_equal(
+        mesh_list[0].array, _mapper(single).source_plane_mesh_grid.array
+    )
+    assert not np.allclose(
+        mesh_list[0].array, single.tracer_to_inversion.traced_mesh_grid_pg_list[1][0]
+    )
+
+    stacked = _Stacked(inversion_list=inversion_list, settings=SETTINGS)
+
+    mapped = stacked.operated_mapping_matrix @ stacked.reconstruction
+    noise_map = np.asarray(stacked.noise_map.array)
+
+    expected = fit_util.log_evidence_from(
+        chi_squared=np.sum(
+            ((np.asarray(stacked.data.array) - mapped) / noise_map) ** 2
+        ),
+        regularization_term=stacked.regularization_term,
+        log_curvature_regularization_term=stacked.log_det_curvature_reg_matrix_term,
+        log_regularization_term=stacked.log_det_regularization_matrix_term,
+        noise_normalization=np.sum(np.log(2.0 * np.pi * noise_map**2)),
+    )
+
+    assert _rel(fit.inversion.reconstruction, stacked.reconstruction) <= 1.0e-10
+    assert _rel(fit.log_evidence, expected) <= 1.0e-10
+
+    # Each dataset's fit uses the joint solution, and its own log evidence points to the joint fit's.
+    for single_fit, view in zip(fit.fit_list, fit.inversion.inversion_view_list):
+        assert single_fit.inversion is view
+
+    with pytest.raises(aa.exc.InversionException, match="FitImagingJoint.log_evidence"):
+        fit.fit_list[1].log_evidence
+
+
+def test__keys_follow_each_inversion__plane_by_plane():
+    """
+    The keys of the plan follow the order of every dataset's `linear_obj_list`, which is by plane, not model order.
+    """
+    basis = af.Model(
+        al.lp_basis.Basis,
+        profile_list=[
+            al.lp_linear.Gaussian(sigma=0.3),
+            al.lp_linear.Gaussian(sigma=0.6),
+        ],
+    )
+    base = _base_model()
+    base.galaxies.source.bulge = af.Model(al.lp_linear.Sersic)
+    base.galaxies.satellite = af.Model(al.Galaxy, redshift=0.5, bulge=basis)
+
+    model = _joint_model(base, total=2)
+
+    analysis = _joint_analysis(_dataset_list()[:2])
+    analysis.modify_before_fit(paths=None, model=model)
+
+    instance = model.instance_from_prior_medians()
+    fit = analysis.fit_from(instance=instance)
+
+    assert [key[1:] for key in analysis.solve_plan.key_list_list[0]] == [
+        (("galaxies", "lens"), 0),
+        (("galaxies", "satellite"), 0),
+        (("galaxies", "source"), 0),
+        (("galaxies", "source"), 1),
+    ]
+
+    for key_list, single_fit, dataset_instance in zip(
+        analysis.solve_plan.key_list_list, fit.fit_list, instance.datasets
+    ):
+        view = single_fit.inversion
+
+        assert len(key_list) == len(view.linear_obj_list)
+
+        for key, linear_obj in zip(key_list, view.linear_obj_list):
+            galaxy = view.linear_obj_galaxy_dict[linear_obj]
+            assert galaxy is getattr(dataset_instance.galaxies, key[1][1])
+
+    assert np.isfinite(fit.figure_of_merit)
+
+
+def test__free_redshift__plan_follows_the_plane_order_of_the_instance():
+    base = _base_model(kind="linear")
+    base.galaxies.satellite = af.Model(
+        al.Galaxy,
+        redshift=af.UniformPrior(lower_limit=0.1, upper_limit=0.7),
+        bulge=af.Model(al.lp_linear.Exponential),
+    )
+    model = _joint_model(base, total=2)
+
+    analysis = _joint_analysis(_dataset_list()[:2], adapt=False)
+    analysis.modify_before_fit(paths=None, model=model)
+
+    instance = model.instance_from_prior_medians()
+
+    # The satellite is in front of the lens at the prior medians, and behind it here.
+    for dataset_instance in instance.datasets:
+        dataset_instance.galaxies.satellite.redshift = 0.6
+
+    fit = analysis.fit_from(instance=instance)
+
+    assert [key[1][1] for key in analysis.solve_plan.key_list_list[0]] == [
+        "satellite",
+        "lens",
+        "source",
+    ]
+    assert [key[1][1] for key in fit.solve_plan.key_list_list[0]] == [
+        "lens",
+        "satellite",
+        "source",
+    ]
+
+
+def test__two_bands__equal_separate_fits_on_the_shared_mesh():
+    base = _base_model()
+    model = _joint_model(base, total=2)
+
+    coefficient = af.LogUniformPrior(lower_limit=1.0e-2, upper_limit=1.0e3)
+    model.datasets[1].galaxies.source.pixelization.regularization.coefficient = (
+        coefficient
+    )
+
+    analysis = _joint_analysis(_dataset_list()[:2], band_list=["g", "r"])
+    analysis.modify_before_fit(paths=None, model=model)
+
+    fit = analysis.fit_from(instance=model.instance_from_prior_medians())
+
+    expected = sum(
+        al.FitImaging(
+            dataset=fit.dataset_list[index],
+            tracer=fit.tracer_list[index],
+            dataset_model=fit.dataset_model_list[index],
+            settings=SETTINGS,
+            preloads=fit.reference_preloads,
+        ).log_evidence
+        for index in range(2)
+    )
+
+    assert _rel(fit.log_evidence, expected) <= 1.0e-10
+    assert set(fit.source_reconstruction_dict) == {"g", "r"}
+
+
+# ===================================================================
+# 3. Errors
+# ===================================================================
+
+
+@pytest.mark.parametrize(
+    "path, prior",
+    [
+        (("mass", "einstein_radius"), (0.5, 1.2)),
+        (("shear", "gamma_1"), (-0.1, 0.1)),
+        (("redshift",), (0.3, 0.6)),
+    ],
+)
+@pytest.mark.parametrize("band_list", [None, [0, 1]])
+def test__r5_2__unshared_lens_model_raises_within_and_across_bands(
+    path, prior, band_list
+):
+    model = _joint_model(_base_model(), total=2)
+
+    joint_model_check(model=model, band_list=band_list)
+
+    lens = model.datasets[1].galaxies.lens
+    parent = getattr(lens, path[0]) if len(path) > 1 else lens
+    setattr(parent, path[-1], af.UniformPrior(*prior))
+
+    with pytest.raises(al.exc.AnalysisException) as error:
+        _joint_analysis(_dataset_list()[:2], band_list=band_list).modify_before_fit(
+            paths=None, model=model
+        )
+
+    assert ".".join(("galaxies", "lens", *path)) in str(error.value)
+    assert "datasets 0 and 1" in str(error.value)
+    assert "R5.2" in str(error.value)
+
+
+def test__r5_2__fixed_lens_values_which_differ_raise():
+    model = _joint_model(_base_model(), total=2)
+    model.datasets[1].galaxies.source.redshift = 2.0
+
+    with pytest.raises(al.exc.AnalysisException, match="galaxies.source.redshift"):
+        joint_model_check(model=model, band_list=[0, 1])
+
+    base = _base_model()
+    base.galaxies.lens.mass = al.mp.Isothermal(einstein_radius=0.8)
+    model = _joint_model(base, total=2)
+    model.datasets[1].galaxies.lens.mass = al.mp.Isothermal(einstein_radius=0.9)
+
+    with pytest.raises(al.exc.AnalysisException, match="mass.einstein_radius"):
+        joint_model_check(model=model)
+
+
+def test__r5_2__light_may_differ_between_bands_but_not_within_one():
+    base = _base_model()
+    base.galaxies.lens.bulge = af.Model(
+        al.lp_basis.Basis, profile_list=[af.Model(al.lp_linear.Gaussian)]
+    )
+    model = _joint_model(base, total=2)
+    model.datasets[1].galaxies.lens.bulge.profile_list[0].sigma = af.UniformPrior(
+        lower_limit=0.1, upper_limit=2.0
+    )
+
+    # A `Basis` is a mass profile by inheritance, but this one holds only light.
+    joint_model_check(model=model, band_list=["g", "r"])
+
+    with pytest.raises(al.exc.AnalysisException, match="R5.2"):
+        joint_model_check(model=model)
+
+
+def test__r5_1__free_reference_offset_raises():
+    model = _joint_model(_base_model(), total=2)
+    model.datasets[0].dataset_model.grid_offset.grid_offset_1 = af.UniformPrior(
+        lower_limit=-0.1, upper_limit=0.1
+    )
+
+    with pytest.raises(al.exc.AnalysisException, match="R5.1"):
+        _joint_analysis(_dataset_list()[:2]).modify_before_fit(
+            paths=None, model=model
+        )
+
+
+def test__mismatched_meshes_and_planes_raise():
+    dataset_list = _dataset_list()[:2]
+    instance = _joint_model(_base_model(), total=2).instance_from_prior_medians()
+
+    analysis = _joint_analysis(dataset_list)
+    fit = analysis.fit_from(instance=instance)
+
+    # Each dataset traces the mesh and relocates it against its own border, as separate `FitImaging` objects do.
+    inversion_list = [
+        al.FitImaging(
+            dataset=dataset,
+            tracer=tracer,
+            dataset_model=dataset_model,
+            adapt_images=fit.adapt_images_list[0].updated_via_instance_from(
+                instance=dataset_instance
+            ),
+            settings=SETTINGS,
+        ).inversion
+        for dataset, tracer, dataset_model, dataset_instance in zip(
+            dataset_list, fit.tracer_list, fit.dataset_model_list, instance.datasets
+        )
+    ]
+
+    with pytest.raises(aa.exc.InversionException, match="same source-plane mesh"):
+        aa.JointInversion(inversion_list=inversion_list, plan=fit.solve_plan)
+
+    tracer = fit.tracer_list[1]
+
+    with pytest.raises(aa.exc.InversionException, match="different planes"):
+        al.FitImagingJoint(
+            dataset_list=dataset_list,
+            tracer_list=[
+                tracer,
+                al.Tracer(galaxies=[*tracer.galaxies, al.Galaxy(redshift=0.7)]),
+            ],
+            settings=SETTINGS,
+        )
+
+
+def test__rectangular_mesh_raises():
+    model = _joint_model(
+        _base_model(mesh=al.mesh.RectangularUniform(shape=(3, 3))), total=2
+    )
+
+    with pytest.raises(aa.exc.MeshException, match="Delaunay family"):
+        _joint_analysis(_dataset_list()[:2], adapt=False).modify_before_fit(
+            paths=None, model=model
+        )
+
+
+def test__pixelized_source_without_positions_raises(monkeypatch):
+    from autonerves import conf
+
+    monkeypatch.setitem(
+        conf.instance["general"]["test"], "disable_positions_lh_inversion_check", False
+    )
+
+    analysis = al.AnalysisImagingJoint(
+        dataset_list=_dataset_list()[:2], settings=SETTINGS, use_jax=False
+    )
+    analysis.raise_inversion_positions_likelihood_exception = True
+
+    with pytest.raises(al.exc.AnalysisException, match="positions_likelihood_list"):
+        analysis.modify_before_fit(
+            paths=None, model=_joint_model(_base_model(), total=2)
+        )
+
+
+# ===================================================================
+# 4. Factor graphs
+# ===================================================================
+
+
+def _interferometer():
+    rng = np.random.default_rng(5)
+    uv_wavelengths = rng.uniform(-1.0e5, 1.0e5, size=(20, 2))
+
+    return al.Interferometer(
+        data=al.Visibilities(rng.normal(size=20) + 1j * rng.normal(size=20)),
+        noise_map=al.VisibilitiesNoiseMap(np.full(20, 1.0 + 1.0j)),
+        uv_wavelengths=uv_wavelengths,
+        real_space_mask=al.Mask2D.circular(
+            shape_native=SHAPE, pixel_scales=PIXEL_SCALE, radius=1.2
+        ),
+        transformer_class=al.TransformerDFT,
+    )
+
+
+@pytest.mark.parametrize("joint_leads", [True, False])
+def test__factor_graph__interferometer_and_joint_share_one_mesh(
+    joint_leads, monkeypatch
+):
+    base = _base_model()
+    base.galaxies.lens.bulge = None
+    model = _joint_model(base, total=2)
+
+    joint = _joint_analysis(_dataset_list()[:2])
+
+    interferometer = al.AnalysisInterferometer(
+        dataset=_interferometer(),
+        adapt_images=_adapt_images(_imaging()),
+        settings=SETTINGS,
+        use_jax=False,
+        shared_preloads=not joint_leads,
+        raise_inversion_positions_likelihood_exception=False,
+    )
+
+    factor_list = [
+        af.AnalysisFactor(prior_model=model, analysis=joint),
+        af.AnalysisFactor(prior_model=base.copy(), analysis=interferometer),
+    ]
+
+    if not joint_leads:
+        factor_list.reverse()
+
+    factor_graph = af.FactorGraphModel(*factor_list, use_jax=False)
+
+    fit_dict = {}
+
+    for cls in (al.AnalysisImagingJoint, al.AnalysisInterferometer):
+
+        def fit_from(self, instance, preloads=None, original=cls.fit_from):
+            fit = original(self, instance=instance, preloads=preloads)
+            fit_dict[type(self)] = (fit, preloads)
+            return fit
+
+        monkeypatch.setattr(cls, "fit_from", fit_from)
+
+    log_likelihood = factor_graph.log_likelihood_function(
+        factor_graph.global_prior_model.instance_from_prior_medians()
+    )
+
+    fit_joint, preloads_joint = fit_dict[al.AnalysisImagingJoint]
+    fit_interferometer, preloads = fit_dict[al.AnalysisInterferometer]
+
+    assert preloads is preloads_joint is not None
+    assert log_likelihood == pytest.approx(
+        fit_joint.log_evidence + fit_interferometer.log_evidence, rel=1.0e-12
+    )
+
+    joint_mesh_list = [
+        _mapper(fit).source_plane_mesh_grid.array for fit in fit_joint.fit_list
+    ]
+    assert np.array_equal(joint_mesh_list[0], joint_mesh_list[1])
+
+    if joint_leads:
+        # The interferometer maps onto exactly the exported mesh, which it does not relocate again.
+        assert preloads.source_plane_mesh_grid_relocated
+        assert np.array_equal(
+            _mapper(fit_interferometer).source_plane_mesh_grid.array,
+            joint_mesh_list[0],
+        )
+    else:
+        # The interferometer's traced mesh, relocated once against the joint reference's border.
+        assert not preloads.source_plane_mesh_grid_relocated
+        assert fit_joint.reference_preloads.source_plane_mesh_grid_relocated
+        assert fit_joint.reference_preloads.mapper_galaxy_dict is None
+
+
+# ===================================================================
+# 5. Result and visualization
+# ===================================================================
+
+
+def test__result__lists_and_reconstruction_by_band():
+    model = _joint_model(_base_model(), total=2)
+
+    analysis = _joint_analysis(_dataset_list()[:2])
+    analysis.modify_before_fit(paths=None, model=model)
+
+    instance = model.instance_from_prior_medians()
+    fit = analysis.fit_from(instance=instance)
+
+    result = al.ResultImagingJoint(
+        samples_summary=SimpleNamespace(instance=instance),
+        paths=None,
+        analysis=analysis,
+    )
+
+    assert isinstance(result.max_log_likelihood_fit, al.FitImagingJoint)
+    assert result.max_log_likelihood_fit.log_evidence == pytest.approx(
+        fit.log_evidence, rel=1.0e-10
+    )
+    assert len(result.fit_list) == 2
+
+    tracer_list = result.max_log_likelihood_tracer_list
+
+    assert len(tracer_list) == 2
+    assert all(isinstance(tracer, al.Tracer) for tracer in tracer_list)
+
+    # The linear light profiles have the joint solution's intensity, in every dataset.
+    intensity_list = [
+        tracer.galaxies[1].bulge.intensity
+        for tracer in [*tracer_list, result.max_log_likelihood_tracer]
+    ]
+    assert intensity_list == pytest.approx(
+        [float(fit.inversion.reconstruction[0])] * 3, rel=1.0e-8
+    )
+
+    assert result.source_reconstruction_dict[0] == pytest.approx(
+        np.asarray(fit.source_reconstruction_dict[0]), 1.0e-8
+    )
+
+    assert len(result.adapt_images_list) == 2
+    for adapt_images in result.adapt_images_list:
+        assert SOURCE_PATH in adapt_images.galaxy_name_image_dict
+
+    brightest = np.argmax(fit.source_reconstruction_dict[0])
+
+    assert result.source_plane_centre_from().in_list[0] == pytest.approx(
+        _mapper(fit.fit_list[0]).source_plane_mesh_grid.array[brightest], 1.0e-8
+    )
+
+    # Properties of one dataset are the reference's, e.g. what a pipeline uses to set up the next search.
+    positions = al.Grid2DIrregular([(1.0, 0.1), (-0.4, 0.5)])
+
+    assert result.positions_threshold_from(positions=positions) > 0.0
+
+
+def test__visualizer__writes_the_joint_figures(tmp_path, monkeypatch):
+    import autoarray.plot.utils
+
+    monkeypatch.setattr(autoarray.plot.utils, "_FAST_PLOTS", False)
+    monkeypatch.delenv("PYAUTO_OUTPUT_MODE", raising=False)
+
+    model = _joint_model(_base_model(), total=2)
+
+    analysis = _joint_analysis(
+        _dataset_list()[:2], positions_likelihood_list=[_positions_likelihood()]
+    )
+    analysis.modify_before_fit(paths=None, model=model)
+
+    paths = SimpleNamespace(image_path=tmp_path / "image", output_path=tmp_path)
+
+    al.VisualizerImagingJoint.visualize_before_fit(
+        analysis=analysis, paths=paths, model=model
+    )
+    al.VisualizerImagingJoint.visualize(
+        analysis=analysis,
+        paths=paths,
+        instance=model.instance_from_prior_medians(),
+        during_analysis=False,
+    )
+
+    written = {
+        str(path.relative_to(tmp_path / "image").with_suffix(""))
+        for path in (tmp_path / "image").rglob("*")
+        if path.is_file()
+    }
+
+    assert {
+        "dataset_0/fit",
+        "dataset_1/fit",
+        "joint_source",
+        "footprints",
+        "inversion_joint",
+    } <= written

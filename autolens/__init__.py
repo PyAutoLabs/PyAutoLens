@@ -114,6 +114,10 @@ from .imaging.model.analysis import AnalysisImaging
 from autofit import Latent
 from .analysis.latent import LatentLens
 from .imaging.model.visualizer import VisualizerImaging
+from .imaging.model.joint.analysis import AnalysisImagingJoint
+from .imaging.model.joint.fit import FitImagingJoint
+from .imaging.model.joint.result import ResultImagingJoint
+from .imaging.model.joint.visualizer import VisualizerImagingJoint
 from .interferometer.simulator import SimulatorInterferometer
 from .interferometer.fit_interferometer import FitInterferometer
 from .interferometer.model.analysis import AnalysisInterferometer
