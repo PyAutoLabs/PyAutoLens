@@ -57,6 +57,7 @@ class TracerToInversion(ag.AbstractToInversion):
         settings: aa.Settings = None,
         xp=np,
         preloads=None,
+        dataset_model: Optional[aa.DatasetModel] = None,
     ):
         """
         Interfaces a dataset and tracer with the inversion module, to setup a linear algebra calculation.
@@ -95,10 +96,14 @@ class TracerToInversion(ag.AbstractToInversion):
             Quantities computed once and shared with other fits (e.g. the source-plane mesh of a lead or reference
             dataset, see `aa.PreloadsImaging`). A mesh marked as already relocated
             (`source_plane_mesh_grid_relocated`) is not relocated again against this dataset's border.
+        dataset_model
+            The dataset model of the fit, whose shift, rotation and linear map move an image-plane mesh grid that
+            `adapt_images` only holds in the dataset's own frame.
         """
         self.tracer = tracer
 
         self._preloads = preloads
+        self.dataset_model = dataset_model
 
         super().__init__(
             dataset=dataset,
@@ -351,6 +356,7 @@ class TracerToInversion(ag.AbstractToInversion):
                 settings=self.settings,
                 xp=self._xp,
                 path_galaxies=self.tracer.galaxies,
+                dataset_model=self.dataset_model,
             )
 
             image_plane_mesh_grid_list = to_inversion.image_plane_mesh_grid_list

@@ -93,12 +93,20 @@ def test__via_deflections_and_galaxies_from__default__unpadded_path_unchanged():
     assert (dataset.data.array == dataset_via_image.data.array).all()
 
 
-def test__via_source_image_from__matches_via_tracer_from_at_edges():
+@pytest.mark.parametrize(
+    "dataset_model",
+    [
+        al.DatasetModel(),
+        al.DatasetModel(grid_offset=(0.13, -0.08), grid_rotation_angle=25.0),
+    ],
+)
+def test__via_source_image_from__matches_via_tracer_from_at_edges(dataset_model):
     # The source image samples the same light profile the tracer's source galaxy carries, so the two routes
     # differ only by the source-plane interpolation; a smooth (n=1) source keeps that small. Before the fix the
     # image was zero-padded, a no-op against the convolver's own zero boundary, so the edge pixels missed the flux
     # the PSF blurs in from outside the image (max edge difference ~6% of the peak here).
     simulator, _, _, grid = _simulator_tracer_and_grid()
+    grid = dataset_model.transformed_grid_from(grid)
 
     source_light = al.lp.SersicSph(
         centre=(0.0, 0.0), intensity=1.0, effective_radius=0.4, sersic_index=1.0

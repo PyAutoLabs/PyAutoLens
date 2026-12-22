@@ -262,6 +262,7 @@ class FitInterferometer(aa.FitInterferometer, AbstractFitInversion):
 
         return TracerToInversion(
             dataset=dataset,
+            dataset_model=self.dataset_model,
             tracer=self.tracer,
             adapt_images=self.adapt_images,
             settings=self.settings,

@@ -957,3 +957,166 @@ def test__perfect_fit__chi_squared_0__oversampled_psf():
     fit = al.FitImaging(dataset=masked, tracer=tracer)
 
     assert fit.chi_squared == pytest.approx(0.0, abs=1.0e-10)
+
+
+# Every way a grid is moved relative to the frame the lens is defined in. The offset puts no sub-pixel exactly on a
+# profile centre, where the light is singular and rounding errors would give a non-zero chi-squared.
+SIMULATED_TRANSFORMS = {
+    "none": al.DatasetModel(),
+    "offset": al.DatasetModel(grid_offset=(0.23, -0.17)),
+    "rotation": al.DatasetModel(grid_rotation_angle=25.0),
+    "linear_map": al.DatasetModel(grid_linear_map=((1.0, 0.1), (-0.05, 0.9))),
+    "flip": al.DatasetModel(grid_linear_map=((-1.0, 0.0), (0.0, 1.0))),
+    "all": al.DatasetModel(
+        grid_offset=(0.23, -0.17),
+        grid_rotation_angle=25.0,
+        grid_linear_map=((1.0, 0.1), (-0.05, 0.9)),
+    ),
+}
+
+
+def _asymmetric_tracer():
+    """
+    Off-centre and elliptical, so an offset, rotation, flip or linear map which is lost or has the wrong sign changes
+    the image.
+    """
+    return al.Tracer(
+        galaxies=[
+            al.Galaxy(
+                redshift=0.5,
+                light=al.lp.Sersic(
+                    centre=(0.1, -0.1),
+                    ell_comps=(0.2, 0.1),
+                    intensity=0.2,
+                    effective_radius=0.4,
+                ),
+                mass=al.mp.Isothermal(
+                    centre=(0.1, -0.1), ell_comps=(0.1, -0.2), einstein_radius=1.0
+                ),
+            ),
+            al.Galaxy(
+                redshift=1.0,
+                light=al.lp.Exponential(
+                    centre=(0.15, 0.1), intensity=0.5, effective_radius=0.3
+                ),
+            ),
+        ]
+    )
+
+
+def _simulate_and_mask(grid, convolve_over_sample_size, noise=False):
+    """
+    An imaging dataset simulated on `grid` via `via_tracer_from`, masked so the edge of the image is included.
+
+    Without noise the noise map is tiny, so any difference between the simulated and fitted image gives a large
+    chi-squared.
+    """
+    s = convolve_over_sample_size
+
+    # An asymmetric and wide kernel, so the padding outside the image matters and a flipped PSF would be noticed.
+    kernel = np.zeros((5, 5))
+    kernel[1:, 1:] = np.arange(1.0, 17.0).reshape(4, 4)
+
+    psf = al.Convolver(
+        kernel=al.Array2D.no_mask(values=kernel, pixel_scales=0.2 / s),
+        normalize=True,
+        convolve_over_sample_size=s,
+    )
+
+    dataset = al.SimulatorImaging(
+        exposure_time=3000.0,
+        psf=psf,
+        background_sky_level=0.1,
+        add_poisson_noise_to_data=noise,
+        noise_seed=1,
+    ).via_tracer_from(tracer=_asymmetric_tracer(), grid=grid)
+
+    noise_map = (
+        dataset.noise_map
+        if noise
+        else al.Array2D.full(
+            fill_value=1.0e-3, shape_native=dataset.shape_native, pixel_scales=0.2
+        )
+    )
+
+    return al.Imaging(
+        data=dataset.data,
+        noise_map=noise_map,
+        psf=psf,
+        over_sample_size_lp=s,
+        over_sample_size_pixelization=s,
+        convolve_over_sample_size_lp=s,
+        convolve_over_sample_size_pixelization=s,
+    ).apply_mask(
+        mask=al.Mask2D.circular(
+            shape_native=dataset.shape_native, pixel_scales=0.2, radius=1.9
+        )
+    )
+
+
+def _chi_squared(dataset, dataset_model):
+    return al.FitImaging(
+        dataset=dataset, tracer=_asymmetric_tracer(), dataset_model=dataset_model
+    ).chi_squared
+
+
+@pytest.mark.parametrize("convolve_over_sample_size", [1, 2])
+@pytest.mark.parametrize("name", SIMULATED_TRANSFORMS)
+def test__simulate_and_fit__transformed_grid__chi_squared_zero(
+    name, convolve_over_sample_size
+):
+    """
+    The simulator and the fit use one `DatasetModel`: simulating on its transformed grid and fitting with it is exact.
+    """
+    dataset_model = SIMULATED_TRANSFORMS[name]
+
+    grid = al.Grid2D.uniform(
+        shape_native=(21, 21),
+        pixel_scales=0.2,
+        over_sample_size=convolve_over_sample_size,
+    )
+
+    dataset = _simulate_and_mask(
+        grid=dataset_model.transformed_grid_from(grid),
+        convolve_over_sample_size=convolve_over_sample_size,
+    )
+
+    assert _chi_squared(dataset, dataset_model) == pytest.approx(0.0, abs=1.0e-10)
+
+    # The test can fail: the chi-squared is large if the data was simulated with any other transform.
+    for other_name, other in SIMULATED_TRANSFORMS.items():
+        if other_name != name:
+            assert _chi_squared(dataset, other) > 1.0e3
+
+
+def test__simulate_and_fit__grid_minus_offset__chi_squared_zero():
+    grid = al.Grid2D.uniform(shape_native=(21, 21), pixel_scales=0.2, over_sample_size=1)
+
+    dataset = _simulate_and_mask(grid=grid - 0.2, convolve_over_sample_size=1)
+
+    assert _chi_squared(
+        dataset, al.DatasetModel(grid_offset=(0.2, 0.2))
+    ) == pytest.approx(0.0, abs=1.0e-10)
+    assert _chi_squared(dataset, al.DatasetModel()) > 1.0e3
+
+
+def test__simulate_and_fit__noise__chi_squared_of_one_per_pixel():
+    """
+    With Poisson noise and a background sky, the simulator's noise map describes the noise it added.
+    """
+    dataset_model = SIMULATED_TRANSFORMS["all"]
+
+    grid = al.Grid2D.uniform(shape_native=(21, 21), pixel_scales=0.2, over_sample_size=1)
+
+    dataset = _simulate_and_mask(
+        grid=dataset_model.transformed_grid_from(grid),
+        convolve_over_sample_size=1,
+        noise=True,
+    )
+
+    total_pixels = dataset.data.shape[0]
+
+    assert _chi_squared(dataset, dataset_model) / total_pixels == pytest.approx(
+        1.0, abs=0.25
+    )
+    assert _chi_squared(dataset, al.DatasetModel()) / total_pixels > 1.5
