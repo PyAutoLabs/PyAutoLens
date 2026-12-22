@@ -246,14 +246,21 @@ def test__positions_likelihood__subhalo_is_the_same_in_every_dataset():
         analysis.modify_before_fit(paths=None, model=model)
 
         instance = model.instance_from_prior_medians()
-        analysis.log_likelihood_function(instance=instance)
+
+        # The penalty makes a tracer of the reference dataset's instance before the fit does.
+        analysis.log_likelihood_penalty_from(instance=instance.datasets[0])
+
+        fit = analysis.fit_from(instance=instance)
 
         centre_list += [
-            dataset_instance.galaxies.subhalo.mass.centre
-            for dataset_instance in instance.datasets
+            galaxy.mass.centre
+            for tracer in fit.tracer_list
+            for galaxy in tracer.galaxies
+            if galaxy.redshift == 0.7
         ]
 
     # Its centre is ray-traced to its redshift, once, with or without the penalty.
+    assert len(centre_list) == 4
     assert centre_list[0] != (0.4, 0.3)
     assert all(centre == centre_list[0] for centre in centre_list)
 
