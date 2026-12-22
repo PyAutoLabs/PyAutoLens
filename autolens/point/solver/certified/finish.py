@@ -65,13 +65,21 @@ def _zero_core_centres(params):
     return jnp.concatenate(zc)
 
 
-def finish(plan, params_live, params, bounds, lammin, beta, ratio, V, valid, dfp):
+def finish(
+    plan, params_live, params, bounds, lammin, beta, ratio, V, valid, dfp, side=None
+):
     """
     The finish for one source on the K_newton cells V (K,3,2) with mask valid (K,). params: stop-gradiented;
-    params_live: the live parameters (implicit-function step only).
+    params_live: the live parameters (implicit-function step only). side: the side of the cells, which may be traced
+    (the local refinement of ``refine``, without the repair); None for the search's final cells.
     """
-    K, s_stop = V.shape[0], float(plan.sides[-1])
-    max_step = 2.0 * max(s_stop, 1e-4)
+    K = V.shape[0]
+    if side is None:
+        s_stop = float(plan.sides[-1])
+        max_step = 2.0 * max(s_stop, 1e-4)
+    else:
+        s_stop = side
+        max_step = 2.0 * jnp.maximum(side, 1e-4)
     cent = V.mean(1)
 
     def F(x, p):
@@ -224,7 +232,7 @@ def finish(plan, params_live, params, bounds, lammin, beta, ratio, V, valid, dfp
     x_out = jnp.where(img[:, None], x_out, jnp.nan)
     cert = img & ball_ok
     xdiag = {}
-    if plan.repair:
+    if plan.repair and side is None:
         ex = repair_polar(
             plan, params_live, params, V, valid, ball_ok, faint, x, root, F, o5, h5
         )
