@@ -892,13 +892,14 @@ def test__visualizer__writes_the_joint_figures(tmp_path, monkeypatch):
 
 def _search_output(tmp_path, monkeypatch, analysis, model):
     """
-    The output folder of a real (three draws) search of a joint model, and its result.
+    The output folder of a real (three draws) search of a joint model, without its figures, and its result.
     """
     from autofit.aggregator.aggregator import Aggregator
     from autonerves import conf
 
     monkeypatch.delenv("PYAUTO_TEST_MODE", raising=False)
     monkeypatch.setattr(conf.instance, "output_path", str(tmp_path))
+    monkeypatch.setattr(al.AnalysisImagingJoint, "Visualizer", af.Visualizer)
 
     search = af.Drawer(name="joint", total_draws=3)
     result = search.fit(model=model, analysis=analysis)
