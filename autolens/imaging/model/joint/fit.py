@@ -38,6 +38,7 @@ class FitImagingJoint(ag.FitImagingJoint):
         xp=np,
         preloads: Optional[aa.PreloadsImaging] = None,
         check_mask_footprint: bool = True,
+        cross_regularization_list: Optional[List] = None,
     ):
         """
         Fits several imaging datasets with a lens model, solving the linear parameters (linear light profile
@@ -76,6 +77,9 @@ class FitImagingJoint(ag.FitImagingJoint):
             dataset's border.
         check_mask_footprint
             Whether to warn when a dataset's mask extends beyond the reference dataset's.
+        cross_regularization_list
+            The cross regularization (e.g. `al.reg.ColourDifference`) of every coupling of the `solve_plan`, which
+            draws the sources of different bands towards the same colour.
         """
         self.tracer_list = list(tracer_list)
 
@@ -104,6 +108,7 @@ class FitImagingJoint(ag.FitImagingJoint):
             xp=xp,
             preloads=preloads,
             check_mask_footprint=check_mask_footprint,
+            cross_regularization_list=cross_regularization_list,
         )
 
         self._check_planes()
@@ -218,6 +223,7 @@ class FitImagingJoint(ag.FitImagingJoint):
             inversion_list=inversion_list,
             plan=self.solve_plan,
             flux_scale_list=self.flux_scale_list,
+            cross_regularization_list=self.cross_regularization_list,
             xp=self._xp,
         )
 

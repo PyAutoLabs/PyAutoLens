@@ -8,6 +8,7 @@ The figures are those of PyAutoGalaxy's `VisualizerImagingJoint`, in the search'
   one source they share drawn once, at the top right.
 - `fit_stack.png`: the stack of every dataset in the reference frame, with the same panels, to judge the overall fit.
 - `footprints.png`: the outline of every dataset's mask, mapped into the reference frame, over the reference data.
+- `source_colour.png`: for a fit of several bands, the source of every band and its ratio to the reference band's.
 - `inversion_joint.png`: the joint reconstruction, its noise map, the reference dataset's regularization weights and
   the mesh.
 """
@@ -24,6 +25,7 @@ from autogalaxy.imaging.model.joint.visualizer import (
     subplot_fit_stack_joint,
     subplot_footprints,
     subplot_inversion_joint,
+    subplot_source_colour,
 )
 from autogalaxy.imaging.model.joint.model_check import (
     DATASET_MODEL_TRANSFORM_NAMES,
@@ -192,6 +194,12 @@ class VisualizerImagingJoint(ag.VisualizerImagingJoint):
                 panels_from=_panels_from,
                 plot_source=plot_source,
                 band_list=analysis.band_list,
+            )
+            subplot_source_colour(
+                fit=fit,
+                output_path=image_path,
+                output_format=output_format,
+                title_prefix=analysis.title_prefix,
             )
             subplot_inversion_joint(
                 fit=fit, output_path=image_path, output_format=output_format

@@ -27,6 +27,7 @@ from autogalaxy.aggregator import agg_util
 from autogalaxy.aggregator.dataset_model import _dataset_model_from
 from autogalaxy.aggregator.imaging.imaging import _imaging_from
 from autogalaxy.analysis.analysis.dataset import check_adapt_images_sky_frame_for
+from autogalaxy.imaging.model.joint.model_check import cross_regularization_dict_from
 
 from autolens import exc
 from autolens.aggregator.tracer import _tracer_from
@@ -157,6 +158,9 @@ def _fit_imaging_joint_from(
                 ),
                 reference_index=reference_index,
                 settings=settings or single_fit.value(name="settings"),
+                cross_regularization_list=list(
+                    cross_regularization_dict_from(single_instance).values()
+                ),
             )
         )
 

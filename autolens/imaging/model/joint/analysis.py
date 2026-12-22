@@ -20,6 +20,7 @@ import autogalaxy as ag
 
 from autogalaxy.analysis.setup_util import SETUP_DEFAULT
 from autogalaxy.galaxy.plot.adapt_plots import fits_adapt_images
+from autogalaxy.imaging.model.joint.model_check import cross_regularization_dict_from
 
 from autolens.analysis.analysis.dataset import AnalysisDataset
 from autolens.analysis.analysis.setup import raise_if_setup_unresolved
@@ -78,6 +79,13 @@ class AnalysisImagingJoint(ag.AnalysisImagingJoint, AnalysisDataset):
             per_dataset[1].dataset_model.grid_offset = ...  # per-dataset freedom
             model = af.Collection(datasets=af.Collection(*per_dataset))
 
+        With several bands, a cross regularization can draw the sources of the bands towards the same colour. It has the
+        name of the source galaxy and one flux scale per band, in the order the bands first appear in `band_list`:
+
+            model.cross_regularization = af.Collection(
+                source=af.Model(al.reg.ColourDifference, flux_scale_list=[1.0, prior])
+            )
+
         Before the fit (`modify_before_fit`) the setup is resolved once for every dataset, the model is checked
         (`joint_model_check`: the reference dataset's grid transform is fixed, the lens model is shared by all
         datasets and the light and source priors by those of a band) and the static solve plan is built
@@ -92,7 +100,8 @@ class AnalysisImagingJoint(ag.AnalysisImagingJoint, AnalysisDataset):
             The imaging datasets fitted together.
         band_list
             The band (e.g. waveband name) of every dataset. Datasets of one band share their linear parameters;
-            different bands are solved independently on the shared mesh. `None` puts every dataset in one band.
+            different bands are solved independently on the shared mesh, unless the model has a
+            `cross_regularization`. `None` puts every dataset in one band.
         reference_index
             The index of the reference dataset, which defines the frame every other dataset is registered to and
             supplies the mesh (from its mask and adapt images).
@@ -302,6 +311,9 @@ class AnalysisImagingJoint(ag.AnalysisImagingJoint, AnalysisDataset):
             xp=self._xp,
             preloads=preloads,
             check_mask_footprint=not self._mask_footprint_checked,
+            cross_regularization_list=list(
+                cross_regularization_dict_from(instance).values()
+            ),
         )
 
         self._mask_footprint_checked = True
@@ -323,6 +335,7 @@ class AnalysisImagingJoint(ag.AnalysisImagingJoint, AnalysisDataset):
         from autogalaxy.analysis.jax_pytrees import register_galaxies_pytree
 
         AnalysisImaging._register_fit_imaging_pytrees()
+        register_instance_pytree(aa.reg.ColourDifference)
         register_galaxies_pytree()
 
         register_instance_pytree(
