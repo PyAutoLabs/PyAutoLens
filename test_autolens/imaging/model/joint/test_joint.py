@@ -9,6 +9,9 @@ The witnesses:
 - a joint analysis leading a factor graph gives its mesh to an interferometer factor.
 """
 
+import os
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -292,6 +295,33 @@ def test__one_dataset__jax__equals_analysis_imaging():
 
 
 def test__jax__three_exposures__equal_numpy_and_do_not_retrace():
+    """
+    Run in a subprocess: `register_model` registers `Galaxy` and the profiles as pytrees, which JAX cannot undo and
+    which breaks the `PointSolver` tests run after it (see `test_analysis_point_gradient_mode.py`).
+    """
+    pytest.importorskip("jax")
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"import sys, pytest; sys.exit(pytest.main(['-q', '-p', 'no:cacheprovider', "
+            f"{__file__ + '::test__jax__three_exposures__in_this_process'!r}]))",
+        ],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PYAUTO_TEST_JOINT_JAX": "1"},
+    )
+
+    assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
+    assert "1 passed" in result.stdout
+
+
+@pytest.mark.skipif(
+    "PYAUTO_TEST_JOINT_JAX" not in os.environ,
+    reason="run in a subprocess by test__jax__three_exposures__equal_numpy_and_do_not_retrace",
+)
+def test__jax__three_exposures__in_this_process():
     jax = pytest.importorskip("jax")
     import jax.numpy as jnp
 
