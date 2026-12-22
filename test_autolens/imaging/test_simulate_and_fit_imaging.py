@@ -659,7 +659,8 @@ def test__simulate_imaging_data_and_fit__linear_light_profiles_and_pixelization_
         ),
         abs=1.0e-1,
     )
-    assert fit_linear.figure_of_merit == pytest.approx(-77.7481420588, abs=1.0e-4)
+    # `log det H` grounds the most regularized pixel, not the first (PyAutoArray#769; was -77.7481420588).
+    assert fit_linear.figure_of_merit == pytest.approx(-77.7482857433, abs=1.0e-4)
 
 
 def test__simulate_imaging_data_and_fit__linear_light_profiles_and_pixelization__delaunay_split():
@@ -747,7 +748,8 @@ def test__simulate_imaging_data_and_fit__linear_light_profiles_and_pixelization_
         1.0e-4,
     )
 
-    assert fit_linear.figure_of_merit == pytest.approx(-181.1378241339, 1.0e-4)
+    # `log det H` grounds the most regularized pixel, not the first (PyAutoArray#769; was -181.1378241339).
+    assert fit_linear.figure_of_merit == pytest.approx(-181.3320938047, 1.0e-4)
 
     lens_galaxy_image = lens_galaxy.blurred_image_2d_from(
         grid=masked_dataset.grids.lp,
