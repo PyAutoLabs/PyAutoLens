@@ -851,3 +851,80 @@ def test__visualizer__writes_the_joint_figures(tmp_path, monkeypatch):
         "footprints",
         "inversion_joint",
     } <= written
+
+
+# ===================================================================
+# 6. Aggregator
+# ===================================================================
+
+
+def _search_output(tmp_path, monkeypatch, analysis, model):
+    """
+    The output folder of a real (three draws) search of a joint model, and its result.
+    """
+    from autofit.aggregator.aggregator import Aggregator
+    from autonerves import conf
+
+    monkeypatch.delenv("PYAUTO_TEST_MODE", raising=False)
+    monkeypatch.setattr(conf.instance, "output_path", str(tmp_path))
+
+    search = af.Drawer(name="joint", total_draws=3)
+    result = search.fit(model=model, analysis=analysis)
+
+    return result, Aggregator.from_directory(str(tmp_path))
+
+
+@pytest.mark.parametrize(
+    "band_list, reference_index", [(None, 0), (["g", "r", "r"], 1)]
+)
+def test__aggregator__rebuilds_the_max_likelihood_joint_fit(
+    band_list, reference_index, tmp_path, monkeypatch
+):
+    model = _joint_model(_base_model(), total=3)
+
+    if reference_index == 1:
+        # The reference dataset's grid is the frame, so the first two datasets swap transforms.
+        first, second = model.datasets[0], model.datasets[1]
+        first.dataset_model, second.dataset_model = (
+            second.dataset_model,
+            first.dataset_model,
+        )
+
+    dataset_list = _dataset_list()
+
+    analysis = al.AnalysisImagingJoint(
+        dataset_list=dataset_list,
+        band_list=band_list,
+        reference_index=reference_index,
+        adapt_images_list=[_adapt_images(dataset) for dataset in dataset_list],
+        settings=SETTINGS,
+        use_jax=False,
+        raise_inversion_positions_likelihood_exception=False,
+    )
+
+    result, aggregator = _search_output(tmp_path, monkeypatch, analysis, model)
+
+    ((fit,),) = al.agg.FitImagingJointAgg(
+        aggregator=aggregator
+    ).max_log_likelihood_gen_from()
+
+    expected = result.max_log_likelihood_fit
+
+    assert isinstance(fit, al.FitImagingJoint)
+    assert fit.reference_index == reference_index
+    assert fit.solve_plan.key_list_list == expected.solve_plan.key_list_list
+
+    assert _rel(fit.log_evidence, expected.log_evidence) <= 1.0e-10
+    assert fit.log_evidence == pytest.approx(result.log_likelihood, rel=1.0e-8)
+
+    for band, reconstruction in expected.source_reconstruction_dict.items():
+        assert _rel(fit.source_reconstruction_dict[band], reconstruction) <= 1.0e-8
+
+
+def test__aggregator__fit_which_is_not_joint_raises():
+    fit = SimpleNamespace(
+        children=[], instance=af.ModelInstance(), value=lambda name: None
+    )
+
+    with pytest.raises(al.exc.AnalysisException, match="FitImagingAgg"):
+        al.agg._fit_imaging_joint_from(fit=fit)

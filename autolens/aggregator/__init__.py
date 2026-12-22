@@ -10,6 +10,9 @@ from autolens.aggregator.tracer import TracerAgg
 from autolens.aggregator.fit_imaging import _fit_imaging_from
 from autolens.aggregator.fit_imaging import FitImagingAgg
 
+from autolens.aggregator.fit_imaging_joint import _fit_imaging_joint_from
+from autolens.aggregator.fit_imaging_joint import FitImagingJointAgg
+
 from autolens.aggregator.fit_interferometer import _fit_interferometer_from
 from autolens.aggregator.fit_interferometer import FitInterferometerAgg
 
