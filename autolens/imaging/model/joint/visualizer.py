@@ -5,7 +5,7 @@ The figures are those of PyAutoGalaxy's `VisualizerImagingJoint`, in the search'
 
 - `dataset_<i>/fit.png`: the lens fit subplot of dataset `i`, with the joint solution.
 - `fit_combined.png`: one row per dataset, so the data, model and residuals of every dataset can be compared, with the
-  one source they share drawn once, at the top right.
+  one source they share drawn once, at the top right. The last row is the stack of every dataset in the reference frame.
 - `footprints.png`: the outline of every dataset's mask, mapped into the reference frame, over the reference data.
 - `inversion_joint.png`: the joint reconstruction, its noise map, the reference dataset's regularization weights and
   the mesh.
@@ -181,6 +181,7 @@ class VisualizerImagingJoint(ag.VisualizerImagingJoint):
                 title_prefix=analysis.title_prefix,
                 panels_from=_panels_from,
                 plot_source=plot_source,
+                band_list=analysis.band_list,
             )
             subplot_inversion_joint(
                 fit=fit, output_path=image_path, output_format=output_format

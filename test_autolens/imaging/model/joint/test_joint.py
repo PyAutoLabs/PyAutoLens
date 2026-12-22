@@ -955,7 +955,8 @@ def _assert_combined(axes, columns, source_title):
 
     assert [ax.get_legend().get_texts()[0].get_text() for ax in axes[:, 0]] == [
         "dataset 0 (reference)",
-        *[f"dataset {row}" for row in range(1, rows)],
+        *[f"dataset {row}" for row in range(1, rows - 1)],
+        f"stack of {rows - 1} datasets",
     ]
 
     def limits(title):
@@ -969,7 +970,7 @@ def _assert_combined(axes, columns, source_title):
 
     if source_title:
         assert axes[0, -1].get_legend().get_texts()[0].get_text() == (
-            f"joint, {rows} datasets"
+            f"joint, {rows - 1} datasets"
         )
         assert axes[0, -1].collections or axes[0, -1].images
 
