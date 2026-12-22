@@ -4,10 +4,11 @@ Visualization of a joint fit of a lens model to several imaging datasets (`Analy
 The figures are those of PyAutoGalaxy's `VisualizerImagingJoint`, in the search's `image` folder:
 
 - `dataset_<i>/fit.png`: the lens fit subplot of dataset `i`, with the joint solution.
-- `joint_source.png`: the joint source reconstruction on the shared mesh (and its noise map), beside every dataset's
-  normalized residual map.
-- `footprints.png`: every dataset's mask border, mapped into the reference frame, over the reference data.
-- `inversion_joint.png`: the joint reconstruction, the reference dataset's regularization weights and the mesh.
+- `fit_combined.png`: one row per dataset, so the data, model and residuals of every dataset can be compared, with the
+  one source they share drawn once, at the top right.
+- `footprints.png`: the outline of every dataset's mask, mapped into the reference frame, over the reference data.
+- `inversion_joint.png`: the joint reconstruction, its noise map, the reference dataset's regularization weights and
+  the mesh.
 """
 
 import logging
@@ -18,9 +19,9 @@ import autogalaxy as ag
 
 from autoarray import exc
 from autogalaxy.imaging.model.joint.visualizer import (
+    subplot_fit_combined_joint,
     subplot_footprints,
     subplot_inversion_joint,
-    subplot_joint_source,
 )
 from autogalaxy.imaging.model.joint.model_check import (
     DATASET_MODEL_TRANSFORM_NAMES,
@@ -44,6 +45,26 @@ def _is_in_reference_frame(dataset_model) -> bool:
     ]
 
     return not any(offset or ()) and not angle and linear_map is None
+
+
+def _panels_from(fit) -> list:
+    """
+    The `(title, array)` of the panels of one dataset's row of `fit_combined.png`, before its normalized residuals. A
+    fit without a separate lens and source plane has `None` for the panels it cannot fill.
+    """
+
+    def _image_from(name, index):
+        try:
+            return getattr(fit, name)[index]
+        except (IndexError, AttributeError):
+            return None
+
+    return [
+        ("Data", fit.data),
+        ("Subtracted Image", _image_from("subtracted_images_of_planes_list", 1)),
+        ("Lens Model Image", _image_from("model_images_of_planes_list", 0)),
+        ("Source Model Image", _image_from("model_images_of_planes_list", -1)),
+    ]
 
 
 class VisualizerImagingJoint(ag.VisualizerImagingJoint):
@@ -136,11 +157,30 @@ class VisualizerImagingJoint(ag.VisualizerImagingJoint):
                     overwrite_file=index == 0,
                 )
 
+        def plot_source(fit, ax, title_prefix_func) -> bool:
+            plane_index = len(fit.reference_fit.tracer.planes) - 1
+
+            fit_imaging_plots._plot_source_plane(
+                fit.reference_fit,
+                ax,
+                plane_index,
+                title=title_prefix_func(f"Source Plane {plane_index}"),
+                lines=sp_lines,
+                line_colors=sp_colors,
+            )
+
+            return True
+
         subplot_footprints(fit=fit, output_path=image_path, output_format=output_format)
 
         try:
-            subplot_joint_source(
-                fit=fit, output_path=image_path, output_format=output_format
+            subplot_fit_combined_joint(
+                fit=fit,
+                output_path=image_path,
+                output_format=output_format,
+                title_prefix=analysis.title_prefix,
+                panels_from=_panels_from,
+                plot_source=plot_source,
             )
             subplot_inversion_joint(
                 fit=fit, output_path=image_path, output_format=output_format

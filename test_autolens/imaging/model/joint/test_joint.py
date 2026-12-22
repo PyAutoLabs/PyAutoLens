@@ -52,8 +52,10 @@ def _imaging(seed=0, sigma=0.15, noise=0.1):
     grid = aa.Grid2D.uniform(shape_native=SHAPE, pixel_scales=PIXEL_SCALE)
     y, x = np.asarray(grid.array).T
 
-    image = 3.0 * np.exp(-0.5 * (np.sqrt(y**2 + x**2) - 0.8) ** 2 / 0.2**2) * (
-        1.0 + 0.5 * np.sign(x)
+    image = (
+        3.0
+        * np.exp(-0.5 * (np.sqrt(y**2 + x**2) - 0.8) ** 2 / 0.2**2)
+        * (1.0 + 0.5 * np.sign(x))
     )
     noise_map = noise * rng.uniform(0.8, 1.2, size=image.size)
 
@@ -123,9 +125,7 @@ def _base_model(kind="pixelized", mesh=None, regularization=al.reg.Constant):
         }
     else:
         source = {
-            "bulge": af.Model(
-                al.lp_linear.Sersic if kind == "linear" else al.lp.Sersic
-            )
+            "bulge": af.Model(al.lp_linear.Sersic if kind == "linear" else al.lp.Sersic)
         }
 
     mass = af.Model(al.mp.Isothermal)
@@ -658,9 +658,7 @@ def test__r5_1__free_reference_offset_raises():
     )
 
     with pytest.raises(al.exc.AnalysisException, match="R5.1"):
-        _joint_analysis(_dataset_list()[:2]).modify_before_fit(
-            paths=None, model=model
-        )
+        _joint_analysis(_dataset_list()[:2]).modify_before_fit(paths=None, model=model)
 
 
 def test__mismatched_meshes_and_planes_raise():
@@ -916,10 +914,97 @@ def test__visualizer__writes_the_joint_figures(tmp_path, monkeypatch):
     assert {
         "dataset_0/fit",
         "dataset_1/fit",
-        "joint_source",
+        "fit_combined",
         "footprints",
         "inversion_joint",
     } <= written
+
+    # The source is drawn once, in `fit_combined`.
+    assert "joint_source" not in written
+
+
+def _panels_of(monkeypatch, plot):
+    """
+    The panels of the figures `plot()` saves with the joint visualizer: `{filename: axes}`, without colour bars.
+    """
+    from autogalaxy.imaging.model.joint import visualizer
+
+    axes_dict = {}
+
+    def save(fig, output_path, filename, output_format=None):
+        axes_dict[filename] = [ax for ax in fig.axes if ax.get_label() != "<colorbar>"]
+
+    monkeypatch.setattr(visualizer, "_save_subplot", save)
+    plot()
+
+    return axes_dict
+
+
+def _assert_combined(axes, columns, source_title):
+    """
+    One row per dataset, named in its legend; one colour scale for every residual map; one source, at the top right.
+    """
+    rows = len(axes) // len(columns)
+    titles = np.array([ax.get_title() for ax in axes]).reshape(rows, len(columns))
+    axes = np.array(axes, dtype=object).reshape(titles.shape)
+
+    assert titles[0].tolist() == columns
+    for row in range(1, rows):
+        assert titles[row].tolist() == columns[:-1] + [""]
+        assert not axes[row, -1].axison
+
+    assert [ax.get_legend().get_texts()[0].get_text() for ax in axes[:, 0]] == [
+        "dataset 0 (reference)",
+        *[f"dataset {row}" for row in range(1, rows)],
+    ]
+
+    def limits(title):
+        return [ax.images[0].get_clim() for ax in axes[:, columns.index(title)]]
+
+    vmin, vmax = limits("Normalized Residual Map")[0]
+
+    assert vmin == -vmax < 0.0
+    assert set(limits("Normalized Residual Map")) == {(vmin, vmax)}
+    assert set(limits("Chi-Squared Map")) == {(0.0, vmax**2)}
+
+    if source_title:
+        assert axes[0, -1].get_legend().get_texts()[0].get_text() == (
+            f"joint, {rows} datasets"
+        )
+        assert axes[0, -1].collections or axes[0, -1].images
+
+
+@pytest.mark.parametrize("kind", ["pixelized", "parametric"])
+def test__fit_combined__row_per_dataset_and_one_source(kind, tmp_path, monkeypatch):
+    pixelized = kind == "pixelized"
+
+    model = _joint_model(_base_model(kind=kind), total=3)
+    analysis = _joint_analysis(_dataset_list(), adapt=pixelized)
+    analysis.modify_before_fit(paths=None, model=model)
+
+    axes = _panels_of(
+        monkeypatch,
+        lambda: al.VisualizerImagingJoint.visualize(
+            analysis=analysis,
+            paths=SimpleNamespace(image_path=tmp_path, output_path=tmp_path),
+            instance=model.instance_from_prior_medians(),
+            during_analysis=False,
+        ),
+    )["fit_combined"]
+
+    _assert_combined(
+        axes,
+        columns=[
+            "Data",
+            "Subtracted Image",
+            "Lens Model Image",
+            "Source Model Image",
+            "Normalized Residual Map",
+            "Chi-Squared Map",
+            "Source Plane 1",
+        ],
+        source_title="Source Plane 1",
+    )
 
 
 # ===================================================================

@@ -367,12 +367,12 @@ def subplot_fit(
     norm_resid = fit.normalized_residual_map
     _abs_max = _symmetric_vmax(norm_resid)
     plot_array(array=norm_resid, ax=axes_flat[8], title=_pf("Normalized Residual Map"),
-               colormap=colormap, vmin=-_abs_max, vmax=_abs_max)
+               colormap=colormap, vmin=-_abs_max, vmax=_abs_max, cb_unit=r"$\sigma$")
 
     # Normalized residual map clipped to [-1, 1]
     plot_array(array=norm_resid, ax=axes_flat[9],
                title=_pf(r"Normalized Residual Map $1\sigma$"),
-               colormap=colormap, vmin=-1.0, vmax=1.0)
+               colormap=colormap, vmin=-1.0, vmax=1.0, cb_unit=r"$\sigma$")
 
     plot_array(array=fit.chi_squared_map, ax=axes_flat[10],
                title=_pf("Chi-Squared Map"), colormap=colormap, cb_unit=r"$\chi^2$")
@@ -894,8 +894,8 @@ def subplot_fit_combined(
     * Lens-light-subtracted image (plane 1)
     * Lens model image (plane 0)
     * Source model image (final plane)
-    * Source plane image (final plane)
     * Normalised residual map
+    * Source plane image (final plane)
 
     This layout is useful for visually comparing fits from multiple
     datasets or epochs side by side.
@@ -950,14 +950,14 @@ def subplot_fit_combined(
         except (IndexError, AttributeError):
             row_axes[3].axis("off")
 
+        plot_array(array=fit.normalized_residual_map, ax=row_axes[4],
+                   title=_pf("Normalized Residual Map"), colormap=colormap, cb_unit=r"$\sigma$")
+
         try:
-            _plot_source_plane(fit, row_axes[4], final_plane_index, colormap=colormap,
+            _plot_source_plane(fit, row_axes[5], final_plane_index, colormap=colormap,
                                title=_pf(f"Source Plane {final_plane_index}"))
         except Exception:
-            row_axes[4].axis("off")
-
-        plot_array(array=fit.normalized_residual_map, ax=row_axes[5],
-                   title=_pf("Normalized Residual Map"), colormap=colormap, cb_unit=r"$\sigma$")
+            row_axes[5].axis("off")
 
     tight_layout()
     save_figure(fig, path=output_path, filename="fit_combined", format=output_format)
@@ -1028,15 +1028,15 @@ def subplot_fit_combined_log10(
         except (IndexError, AttributeError):
             row_axes[3].axis("off")
 
+        plot_array(array=fit.normalized_residual_map, ax=row_axes[4],
+                   title=_pf("Normalized Residual Map"), colormap=colormap, cb_unit=r"$\sigma$")
+
         try:
-            _plot_source_plane(fit, row_axes[4], final_plane_index, colormap=colormap,
+            _plot_source_plane(fit, row_axes[5], final_plane_index, colormap=colormap,
                                use_log10=True,
                                title=_pf(f"Source Plane {final_plane_index}"))
         except Exception:
-            row_axes[4].axis("off")
-
-        plot_array(array=fit.normalized_residual_map, ax=row_axes[5],
-                   title=_pf("Normalized Residual Map"), colormap=colormap, cb_unit=r"$\sigma$")
+            row_axes[5].axis("off")
 
     tight_layout()
     save_figure(fig, path=output_path, filename="fit_combined_log10", format=output_format)

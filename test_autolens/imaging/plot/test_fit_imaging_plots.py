@@ -151,6 +151,32 @@ def test__subplot_fit_combined__list_of_two_fits__output_file_created(
     assert str(plot_path / "fit_combined.png") in plot_patch.paths
 
 
+@pytest.mark.parametrize("plot", [subplot_fit_combined, subplot_fit_combined_log10])
+def test__subplot_fit_combined__source_plane_is_the_last_panel_of_every_row(
+    plot, fit_imaging_x2_plane_7x7, monkeypatch
+):
+    from autolens.imaging.plot import fit_imaging_plots
+
+    titles = []
+
+    def save(fig, **kwargs):
+        titles.extend(
+            ax.get_title() for ax in fig.axes if ax.get_label() != "<colorbar>"
+        )
+
+    monkeypatch.setattr(fit_imaging_plots, "save_figure", save)
+    plot(fit_list=[fit_imaging_x2_plane_7x7] * 2)
+
+    assert titles == 2 * [
+        "Data",
+        "Subtracted Image",
+        "Lens Model Image",
+        "Source Model Image",
+        "Normalized Residual Map",
+        "Source Plane 1",
+    ]
+
+
 def test__subplot_fit_combined_log10__list_of_two_fits__output_file_created(
     fit_imaging_x1_plane_7x7, fit_imaging_x2_plane_7x7, plot_path, plot_patch
 ):
