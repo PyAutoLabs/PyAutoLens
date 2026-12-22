@@ -915,6 +915,7 @@ def test__visualizer__writes_the_joint_figures(tmp_path, monkeypatch):
         "dataset_0/fit",
         "dataset_1/fit",
         "fit_combined",
+        "fit_stack",
         "footprints",
         "inversion_joint",
     } <= written
@@ -955,8 +956,7 @@ def _assert_combined(axes, columns, source_title):
 
     assert [ax.get_legend().get_texts()[0].get_text() for ax in axes[:, 0]] == [
         "dataset 0 (reference)",
-        *[f"dataset {row}" for row in range(1, rows - 1)],
-        f"stack of {rows - 1} datasets",
+        *[f"dataset {row}" for row in range(1, rows)],
     ]
 
     def limits(title):
@@ -970,20 +970,33 @@ def _assert_combined(axes, columns, source_title):
 
     if source_title:
         assert axes[0, -1].get_legend().get_texts()[0].get_text() == (
-            f"joint, {rows - 1} datasets"
+            f"joint, {rows} datasets"
         )
         assert axes[0, -1].collections or axes[0, -1].images
 
 
+def _assert_stack(axes, columns):
+    """
+    One row, named as the stack in its legend, with the panels of `fit_combined` but not its source.
+    """
+    assert [ax.get_title() for ax in axes] == columns
+    assert axes[0].get_legend().get_texts()[0].get_text() == "stack of 3 datasets"
+
+    vmin, vmax = axes[-2].images[0].get_clim()
+
+    assert vmin == -vmax < 0.0
+    assert axes[-1].images[0].get_clim() == (0.0, vmax**2)
+
+
 @pytest.mark.parametrize("kind", ["pixelized", "parametric"])
-def test__fit_combined__row_per_dataset_and_one_source(kind, tmp_path, monkeypatch):
+def test__fit_combined_and_stack__rows_and_one_source(kind, tmp_path, monkeypatch):
     pixelized = kind == "pixelized"
 
     model = _joint_model(_base_model(kind=kind), total=3)
     analysis = _joint_analysis(_dataset_list(), adapt=pixelized)
     analysis.modify_before_fit(paths=None, model=model)
 
-    axes = _panels_of(
+    axes_dict = _panels_of(
         monkeypatch,
         lambda: al.VisualizerImagingJoint.visualize(
             analysis=analysis,
@@ -991,21 +1004,23 @@ def test__fit_combined__row_per_dataset_and_one_source(kind, tmp_path, monkeypat
             instance=model.instance_from_prior_medians(),
             during_analysis=False,
         ),
-    )["fit_combined"]
+    )
+
+    columns = [
+        "Data",
+        "Subtracted Image",
+        "Lens Model Image",
+        "Source Model Image",
+        "Normalized Residual Map",
+        "Chi-Squared Map",
+    ]
 
     _assert_combined(
-        axes,
-        columns=[
-            "Data",
-            "Subtracted Image",
-            "Lens Model Image",
-            "Source Model Image",
-            "Normalized Residual Map",
-            "Chi-Squared Map",
-            "Source Plane 1",
-        ],
+        axes_dict["fit_combined"],
+        columns=columns + ["Source Plane 1"],
         source_title="Source Plane 1",
     )
+    _assert_stack(axes_dict["fit_stack"], columns=columns)
 
 
 # ===================================================================
