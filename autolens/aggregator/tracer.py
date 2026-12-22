@@ -18,7 +18,6 @@ import logging
 from typing import List, Optional
 
 import autofit as af
-import autoarray as aa
 import autogalaxy as ag
 
 from autolens.lens.tracer import Tracer
@@ -79,16 +78,13 @@ def _tracer_from(
             instance.galaxies.subhalo = instance.perturb
 
         if hasattr(instance.galaxies, "subhalo"):
-            subhalo_centre = tracer_util.grid_2d_at_redshift_from(
+            galaxy_list = tracer_util.galaxies_with_traced_subhalo_from(
                 galaxies=instance.galaxies,
-                redshift=instance.galaxies.subhalo.redshift,
-                grid=aa.Grid2DIrregular(values=[instance.galaxies.subhalo.mass.centre]),
+                subhalo=instance.galaxies.subhalo,
                 cosmology=cosmology,
             )
-
-            instance.galaxies.subhalo.mass.centre = tuple(subhalo_centre.in_list[0])
-
-        galaxy_list = list(instance.galaxies)
+        else:
+            galaxy_list = list(instance.galaxies)
 
         if hasattr(instance, "extra_galaxies"):
             if instance.extra_galaxies is not None:
