@@ -796,7 +796,8 @@ def test__simulate_imaging_data_and_fit__linear_light_profiles_and_pixelization_
         ),
         1.0e-4,
     )
-    assert fit_linear.figure_of_merit == pytest.approx(-181.2635462028, 1.0e-4)
+    # `log det H` grounds the most regularized pixel, not the first (PyAutoArray#769; was -181.2635462028).
+    assert fit_linear.figure_of_merit == pytest.approx(-181.4578158736, 1.0e-4)
 
 
 def test__fit_figure_of_merit__mge_mass_model(
