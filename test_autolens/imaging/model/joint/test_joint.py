@@ -223,6 +223,38 @@ def test__one_dataset__equals_analysis_imaging(kind):
     assert _rel(value, expected) <= 1.0e-10
 
 
+def test__positions_likelihood__subhalo_is_the_same_in_every_dataset():
+    base = _base_model(kind="linear")
+    base.galaxies.subhalo = af.Model(
+        al.Galaxy,
+        redshift=0.7,
+        mass=af.Model(al.mp.IsothermalSph, centre=(0.4, 0.3), einstein_radius=0.01),
+    )
+    model = _joint_model(base, total=2)
+
+    centre_list = []
+
+    for positions_likelihood_list in (None, [_positions_likelihood()]):
+        analysis = _joint_analysis(
+            _dataset_list()[:2],
+            adapt=False,
+            positions_likelihood_list=positions_likelihood_list,
+        )
+        analysis.modify_before_fit(paths=None, model=model)
+
+        instance = model.instance_from_prior_medians()
+        analysis.log_likelihood_function(instance=instance)
+
+        centre_list += [
+            dataset_instance.galaxies.subhalo.mass.centre
+            for dataset_instance in instance.datasets
+        ]
+
+    # Its centre is ray-traced to its redshift, once, with or without the penalty.
+    assert centre_list[0] != (0.4, 0.3)
+    assert all(centre == centre_list[0] for centre in centre_list)
+
+
 def test__one_dataset__jax__equals_analysis_imaging():
     jax = pytest.importorskip("jax")
     import jax.numpy as jnp

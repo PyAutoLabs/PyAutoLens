@@ -204,6 +204,30 @@ class AnalysisImagingJoint(ag.AnalysisImagingJoint, AnalysisDataset):
         except Exception as e:
             raise_fit_exception(e)
 
+    def log_likelihood_penalty_from(self, instance: af.ModelInstance) -> float:
+        """
+        The positions likelihood penalty (see `AnalysisLens.log_likelihood_penalty_from`) of one dataset's instance,
+        which is left as it was.
+
+        `tracer_via_instance_from` ray-traces the centre of a model's subhalo to its redshift in place. The penalty
+        is computed for the reference dataset only, so without this its subhalo would be ray-traced twice before the
+        fit, and those of the other datasets once.
+        """
+        subhalo = getattr(
+            instance, "perturb", getattr(instance.galaxies, "subhalo", None)
+        )
+
+        if subhalo is None:
+            return super().log_likelihood_penalty_from(instance=instance)
+
+        centre = subhalo.mass.centre
+
+        log_likelihood_penalty = super().log_likelihood_penalty_from(instance=instance)
+
+        subhalo.mass.centre = centre
+
+        return log_likelihood_penalty
+
     def tracer_list_via_instance_from(self, instance: af.ModelInstance) -> List[Tracer]:
         """
         The tracer of every dataset, from `instance.datasets[i]`.
