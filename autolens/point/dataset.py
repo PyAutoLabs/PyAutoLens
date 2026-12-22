@@ -23,7 +23,9 @@ Two I/O surfaces are supported:
   can be edited in a single spreadsheet.
 """
 from autonerves import csvable
-from typing import List, Tuple, Optional, Union
+from autonerves.dictable import instance_as_dict
+from autonerves.fitsable import stamp_small_datasets_regime
+from typing import Dict, List, Tuple, Optional, Union
 
 import autoarray as aa
 
@@ -157,6 +159,26 @@ class PointDataset:
         info += f"time_delays_noise_map : {self.time_delays_noise_map}\n"
         info += f"redshift : {self.redshift}\n"
         return info
+
+    def dict(self) -> Dict:
+        """
+        The dictionary written to JSON, which ``output_to_json`` calls.
+
+        This is the default dictionary of the instance plus the small-datasets
+        markers every library-written FITS header carries (``SMALLDAT``, and
+        ``SMALLSHP`` when capped). A directory of point datasets may hold no FITS
+        file, and ``autoarray.util.dataset_util.should_simulate`` then has only
+        these markers to tell a ``PYAUTO_SMALL_DATASETS=1`` dataset from a full one.
+
+        The markers sit beside ``arguments``, where ``from_json`` ignores them. Inside
+        ``arguments`` they would be passed to the constructor and raise.
+        """
+        cards = stamp_small_datasets_regime({})
+
+        return {
+            **instance_as_dict(self),
+            **{key: value for key, (value, _) in cards.items()},
+        }
 
     def extent_from(self, buffer: float = 0.1):
         y_max = max(self.positions[:, 0]) + buffer
