@@ -88,7 +88,8 @@ def _lensing_path_value_dict_from(dataset_instance) -> Dict[Tuple, Any]:
             continue
 
         for name, value in vars(profile).items():
-            if not name.startswith("_"):
+            # A `MassField` is an `af.ModelObject`, whose `id` is unique to the object and not a parameter.
+            if name != "id" and not name.startswith("_"):
                 value_dict[(*path, name)] = value
 
     return value_dict
