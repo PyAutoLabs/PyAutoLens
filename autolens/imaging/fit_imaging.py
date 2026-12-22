@@ -49,6 +49,7 @@ class FitImaging(aa.FitImaging, AbstractFitInversion):
         settings: aa.Settings = None,
         xp=np,
         preloads=None,
+        inversion: Optional[aa.AbstractInversion] = None,
     ):
         """
         Fits an imaging dataset using a `Tracer` object.
@@ -92,6 +93,11 @@ class FitImaging(aa.FitImaging, AbstractFitInversion):
             source-plane mesh geometry) computed once and reused by the fit instead of being
             rebuilt. Supplied by the multi-exposure shared-state path (see
             `AnalysisImaging.shared_state_from`); `None` (the default) fits as normal.
+        inversion
+            An inversion used in place of the one this fit would compute. `FitImagingJoint` gives each dataset's fit
+            the view of the joint inversion for that dataset (`aa.InversionJointView`), so the model data, residuals
+            and galaxy images use the joint solution. The `log_evidence` of such a fit raises, because its
+            regularization and log determinant terms belong to the joint fit (`FitImagingJoint.log_evidence`).
         """
 
         super().__init__(dataset=dataset, dataset_model=dataset_model, xp=xp)
@@ -104,6 +110,7 @@ class FitImaging(aa.FitImaging, AbstractFitInversion):
         self.adapt_images = adapt_images
         self.settings = settings or aa.Settings()
         self.preloads = preloads
+        self._inversion = inversion
 
     @functools.cached_property
     def blurred_image(self) -> aa.Array2D:
@@ -150,6 +157,7 @@ class FitImaging(aa.FitImaging, AbstractFitInversion):
         return aa.PreloadsImaging(
             source_plane_mesh_grid=self.preloads.source_plane_mesh_grid,
             image_plane_mesh_grid=self.preloads.image_plane_mesh_grid,
+            source_plane_mesh_grid_relocated=self.preloads.source_plane_mesh_grid_relocated,
         )
 
     @property
@@ -181,7 +189,12 @@ class FitImaging(aa.FitImaging, AbstractFitInversion):
 
         The data passed to this function is the dataset's image with all light profile images of the tracer subtracted,
         ensuring that the inversion only fits the data with ordinary light profiles subtracted.
+
+        If an `inversion` was passed to the fit (e.g. the view of a joint inversion), it is returned instead.
         """
+        if self._inversion is not None:
+            return self._inversion
+
         if self.perform_inversion:
 
             return self.tracer_to_inversion.inversion

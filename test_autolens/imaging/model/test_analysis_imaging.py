@@ -231,6 +231,103 @@ def test__shared_state_from__mesh_reused__figure_of_merit_unchanged(
     ) == pytest.approx(analysis.log_likelihood_function(instance=instance))
 
 
+def _mapper_of(fit):
+    import autoarray as aa
+
+    return fit.inversion.cls_list_from(cls=aa.Mapper)[0]
+
+
+def _relocated_mesh_fits(masked_imaging_7x7, mesh):
+    """
+    The fits of a lead exposure and of one offset from it which uses the lead's shared mesh, two points of whose
+    image-plane mesh trace beyond the border, and the fit of the lead alone.
+    """
+    source_path = str(("galaxies", "source"))
+
+    mesh_grid = al.image_mesh.Overlay(shape=(3, 3)).image_plane_mesh_grid_from(
+        mask=masked_imaging_7x7.mask
+    )
+    mesh_grid = al.Grid2DIrregular([*mesh_grid.in_list, (2.9, 0.3), (-0.4, -3.1)])
+
+    lens = al.Galaxy(
+        redshift=0.5, mass=al.mp.Isothermal(centre=(0.1, 0.1), einstein_radius=1.0)
+    )
+    source = al.Galaxy(
+        redshift=1.0,
+        pixelization=al.Pixelization(
+            mesh=mesh, regularization=al.reg.Constant(coefficient=0.01)
+        ),
+    )
+
+    instance_list = [
+        af.Collection(
+            galaxies=af.Collection(lens=lens, source=source),
+            dataset_model=al.DatasetModel(grid_offset=grid_offset),
+        ).instance_from_unit_vector([])
+        for grid_offset in [(0.0, 0.0), (0.3, -0.2)]
+    ]
+
+    analysis = al.AnalysisImaging(
+        dataset=masked_imaging_7x7,
+        adapt_images=al.AdaptImages(
+            galaxy_name_image_dict={source_path: masked_imaging_7x7.data},
+            galaxy_name_image_plane_mesh_grid_dict={source_path: mesh_grid},
+        ),
+        settings=al.Settings(use_border_relocator=True),
+        use_jax=False,
+        shared_preloads=True,
+        raise_inversion_positions_likelihood_exception=False,
+    )
+
+    shared = analysis.shared_state_from(instance=instance_list[0])
+
+    fit_list = [
+        analysis.fit_from(instance=instance, preloads=shared)
+        for instance in instance_list
+    ]
+
+    return shared, fit_list, analysis.fit_from(instance=instance_list[0])
+
+
+def test__shared_state_from__mesh_relocated_once__non_lead_vertices_equal_the_leads(
+    masked_imaging_7x7,
+):
+    shared, (fit_lead, fit_non_lead), fit_alone = _relocated_mesh_fits(
+        masked_imaging_7x7, mesh=al.mesh.Delaunay(pixels=11, zeroed_pixels=0)
+    )
+
+    assert shared.source_plane_mesh_grid_relocated
+
+    vertices = _mapper_of(fit_lead).source_plane_mesh_grid.array
+
+    # The non-lead exposure has another traced border, against which it no longer relocates the mesh.
+    assert (_mapper_of(fit_non_lead).source_plane_mesh_grid.array == vertices).all()
+
+    # The lead is unchanged: the mesh is relocated exactly as it relocates its own, which moves (at
+    # least) the two vertices beyond its border.
+    assert (_mapper_of(fit_alone).source_plane_mesh_grid.array == vertices).all()
+    assert fit_lead.figure_of_merit == pytest.approx(
+        fit_alone.figure_of_merit, rel=1.0e-12
+    )
+
+    traced = fit_alone.tracer_to_inversion.traced_mesh_grid_pg_list[1][0].array
+    assert (abs(traced - vertices).max(axis=1)[-2:] > 1.0).all()
+
+
+def test__shared_state_from__rectangular_mesh_is_still_relocated_per_exposure(
+    masked_imaging_7x7,
+):
+    # A rectangular mesh is overlaid on each exposure's own relocated grid and refuses a relocated mesh grid.
+    _, (fit_lead, fit_non_lead), fit_alone = _relocated_mesh_fits(
+        masked_imaging_7x7, mesh=al.mesh.RectangularUniform(shape=(3, 3))
+    )
+
+    assert fit_lead.figure_of_merit == pytest.approx(
+        fit_alone.figure_of_merit, rel=1.0e-12
+    )
+    assert fit_non_lead.figure_of_merit < 0.0
+
+
 def test__shared_state_from__returns_none_when_not_opted_in(masked_imaging_7x7):
     model, analysis = _shared_mesh_analysis(masked_imaging_7x7, shared_preloads=False)
     instance = model.instance_from_unit_vector([])
