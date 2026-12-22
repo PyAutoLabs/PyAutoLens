@@ -434,8 +434,8 @@ class TracerToInversion(ag.AbstractToInversion):
         The traced mesh grids (`traced_mesh_grid_pg_list`) after relocation against the border of this dataset's
         traced grid, exactly as each mapper relocates them, in the same plane-grouped structure.
 
-        Shared with other datasets as `aa.PreloadsImaging(source_plane_mesh_grid=..., ` and
-        `source_plane_mesh_grid_relocated=True)`, it makes them all map onto identical vertices.
+        Given to other datasets' fits as preloads with `source_plane_mesh_grid_relocated=True`, it makes them all map
+        onto identical vertices.
 
         Only meshes of the Delaunay family are built on these grids; the entries of other meshes, which ignore them,
         are returned as they are, as is everything if the mesh was relocated before it was preloaded.
