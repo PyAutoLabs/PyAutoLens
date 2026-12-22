@@ -71,6 +71,8 @@ Access these classes through ``al.reg``. Regularization controls how strongly th
 
 ``AdaptPower`` and ``AdaptSplitPower`` expose a coefficient-power convention that differs from the legacy adaptive classes. Coefficients and their priors are therefore not interchangeable across these families; check the definitions when changing scheme.
 
+``ColourDifference`` is not the regularization of a pixelization. In a joint fit of several wavelength bands (``al.AnalysisImagingJoint``) it draws the reconstructions of one galaxy in the different bands towards the same colour, and is set with ``model.cross_regularization``.
+
 .. currentmodule:: autoarray.inversion.regularization
 
 .. autosummary::
@@ -84,6 +86,7 @@ Access these classes through ``al.reg``. Regularization controls how strongly th
    AdaptSplit
    AdaptPower
    AdaptSplitPower
+   ColourDifference
 
 .. _image-mesh-ag-image-mesh:
 

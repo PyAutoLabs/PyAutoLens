@@ -287,6 +287,9 @@ def joint_solve_plan_via_instance_from(
         key_list_list=key_list_list,
         band_list=band_list,
         reference_index=reference_index,
+        coupling_list=ag_model_check.coupling_list_from(
+            instance=instance, band_list=band_list, key_list_list=key_list_list
+        ),
     )
 
 

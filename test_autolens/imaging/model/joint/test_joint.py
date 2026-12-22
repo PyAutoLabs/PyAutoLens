@@ -161,6 +161,18 @@ def _joint_model(base, total):
     return af.Collection(datasets=af.Collection(*per_dataset))
 
 
+def _colour_model():
+    """
+    A free colour regularization between two bands.
+    """
+    return af.Collection(
+        source=af.Model(
+            al.reg.ColourDifference,
+            flux_scale_list=[1.0, af.UniformPrior(lower_limit=0.5, upper_limit=2.0)],
+        )
+    )
+
+
 def _joint_analysis(dataset_list, adapt=True, use_jax=False, **kwargs):
     return al.AnalysisImagingJoint(
         dataset_list=dataset_list,
@@ -301,7 +313,8 @@ def test__one_dataset__jax__equals_analysis_imaging():
     assert _rel(value, expected) <= 1.0e-8
 
 
-def test__jax__three_exposures__equal_numpy_and_do_not_retrace():
+@pytest.mark.parametrize("kind", ["one_band", "colour"])
+def test__jax__three_exposures__equal_numpy_and_do_not_retrace(kind):
     """
     Run in a subprocess: `register_model` registers `Galaxy` and the profiles as pytrees, which JAX cannot undo and
     which breaks the `PointSolver` tests run after it (see `test_analysis_point_gradient_mode.py`).
@@ -317,7 +330,7 @@ def test__jax__three_exposures__equal_numpy_and_do_not_retrace():
         ],
         capture_output=True,
         text=True,
-        env={**os.environ, "PYAUTO_TEST_JOINT_JAX": "1"},
+        env={**os.environ, "PYAUTO_TEST_JOINT_JAX": kind},
     )
 
     assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
@@ -335,14 +348,19 @@ def test__jax__three_exposures__in_this_process():
     from autofit.jax.pytrees import enable_pytrees, register_model
 
     model = _joint_model(_base_model(regularization=al.reg.ConstantSplit), total=3)
+    band_list = None
+
+    if os.environ["PYAUTO_TEST_JOINT_JAX"] == "colour":
+        band_list = ["g", "r", "r"]
+        model.cross_regularization = _colour_model()
 
     enable_pytrees()
     register_model(model)
 
-    analysis_np = _joint_analysis(_dataset_list())
+    analysis_np = _joint_analysis(_dataset_list(), band_list=band_list)
     analysis_np.modify_before_fit(paths=None, model=model)
 
-    analysis = _joint_analysis(_dataset_list(), use_jax=True)
+    analysis = _joint_analysis(_dataset_list(), use_jax=True, band_list=band_list)
     analysis.modify_before_fit(paths=None, model=model)
 
     traces = []
@@ -373,6 +391,35 @@ def test__jax__three_exposures__in_this_process():
 
     assert _rel(value, expected) <= 1.0e-6
     assert _rel(fit.log_evidence, expected) <= 1.0e-6
+
+
+def test__colour__couples_the_source_of_every_band():
+    model = _joint_model(
+        _base_model(regularization=al.reg.ConstantZeroth(1.0, 0.5)), total=3
+    )
+
+    def fit_from(coefficient):
+        if coefficient is not None:
+            model.cross_regularization = af.Collection(
+                source=al.reg.ColourDifference(coefficient, [1.0, 1.5])
+            )
+
+        analysis = _joint_analysis(_dataset_list(), band_list=["g", "r", "r"])
+        analysis.modify_before_fit(paths=None, model=model)
+
+        return analysis.fit_from(model.instance_from_prior_medians())
+
+    independent = fit_from(None)
+    zero = fit_from(0.0)
+    large = fit_from(1.0e10)
+
+    assert [route.name for route in zero.solve_plan.route_list] == ["coupled_dense"]
+    assert _rel(zero.log_evidence, independent.log_evidence) <= 1.0e-8
+
+    source_dict = large.source_reconstruction_dict
+
+    assert np.max(source_dict["g"]) > 0.1
+    assert _rel(source_dict["r"], 1.5 * source_dict["g"]) <= 1.0e-6
 
 
 # ===================================================================
@@ -1108,12 +1155,16 @@ def _search_output(tmp_path, monkeypatch, analysis, model):
 
 
 @pytest.mark.parametrize(
-    "band_list, reference_index", [(None, 0), (["g", "r", "r"], 1)]
+    "band_list, reference_index, colour",
+    [(None, 0, False), (["g", "r", "r"], 1, False), (["g", "r", "r"], 0, True)],
 )
 def test__aggregator__rebuilds_the_max_likelihood_joint_fit(
-    band_list, reference_index, tmp_path, monkeypatch
+    band_list, reference_index, colour, tmp_path, monkeypatch
 ):
     model = _joint_model(_base_model(), total=3)
+
+    if colour:
+        model.cross_regularization = _colour_model()
 
     if reference_index == 1:
         # The reference dataset's grid is the frame, so the first two datasets swap transforms.
@@ -1146,6 +1197,7 @@ def test__aggregator__rebuilds_the_max_likelihood_joint_fit(
     assert isinstance(fit, al.FitImagingJoint)
     assert fit.reference_index == reference_index
     assert fit.solve_plan.key_list_list == expected.solve_plan.key_list_list
+    assert len(fit.cross_regularization_list) == (1 if colour else 0)
 
     assert _rel(fit.log_evidence, expected.log_evidence) <= 1.0e-10
     assert fit.log_evidence == pytest.approx(result.log_likelihood, rel=1.0e-8)
