@@ -634,6 +634,59 @@ def test__r5_2__fixed_lens_values_which_differ_raise():
         joint_model_check(model=model)
 
 
+@pytest.mark.parametrize("in_collection", [False, True])
+def test__r5_2__shared_mass_field(in_collection):
+    """
+    A shear held in a `MassField` gives the same fit as one held in the lens galaxy, and must also be shared.
+    """
+
+    def field_from(gamma_1):
+        return al.MassField(
+            redshift=0.5, shear=al.mp.ExternalShear(gamma_1=gamma_1, gamma_2=-0.02)
+        )
+
+    def fields_from(field):
+        return af.Collection(field=field) if in_collection else field
+
+    dataset_list = _dataset_list()[:2]
+
+    base = _base_model()
+    base.galaxies.lens.shear = al.mp.ExternalShear(gamma_1=0.03, gamma_2=-0.02)
+
+    model = _joint_model(base, total=2)
+    analysis = _joint_analysis(dataset_list).modify_before_fit(paths=None, model=model)
+    expected = analysis.log_likelihood_function(model.instance_from_prior_medians())
+
+    base = _base_model()
+    del base.galaxies.lens.shear
+    base.fields = fields_from(
+        af.Model(al.MassField, redshift=0.5, shear=af.Model(al.mp.ExternalShear))
+    )
+
+    model = _joint_model(base, total=2)
+    joint_model_check(model=model)
+
+    model.datasets[1].fields = fields_from(
+        af.Model(al.MassField, redshift=0.5, shear=af.Model(al.mp.ExternalShear))
+    )
+
+    with pytest.raises(al.exc.AnalysisException, match="shear.gamma_1"):
+        joint_model_check(model=model)
+
+    base.fields = fields_from(field_from(gamma_1=0.03))
+    model = _joint_model(base, total=2)
+    analysis = _joint_analysis(dataset_list).modify_before_fit(paths=None, model=model)
+
+    assert analysis.log_likelihood_function(
+        model.instance_from_prior_medians()
+    ) == pytest.approx(expected, rel=1.0e-10)
+
+    model.datasets[1].fields = fields_from(field_from(gamma_1=0.04))
+
+    with pytest.raises(al.exc.AnalysisException, match="shear.gamma_1"):
+        joint_model_check(model=model)
+
+
 def test__r5_2__light_may_differ_between_bands_but_not_within_one():
     base = _base_model()
     base.galaxies.lens.bulge = af.Model(
