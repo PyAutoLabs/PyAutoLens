@@ -40,14 +40,6 @@ def _galaxy_image_dict_with_linear_reconstruction(
     return galaxy_image_dict
 
 
-def _mesh_is_built_on_mesh_grid(mesh: aa.AbstractMesh) -> bool:
-    """
-    Whether a mesh's pixels are the vertices of the source-plane mesh grid it is given (the Delaunay family), so
-    that datasets can share them. A rectangular mesh is overlaid on each dataset's own grid and ignores the mesh grid.
-    """
-    return isinstance(mesh, aa.mesh.Delaunay)
-
-
 class TracerToInversion(ag.AbstractToInversion):
     def __init__(
         self,
@@ -443,18 +435,25 @@ class TracerToInversion(ag.AbstractToInversion):
         Given to other datasets' fits as preloads with `source_plane_mesh_grid_relocated=True`, it makes them all map
         onto identical vertices.
 
-        Only meshes of the Delaunay family are built on these grids; the entries of other meshes, which ignore them,
-        are returned as they are, as is everything if the mesh was relocated before it was preloaded.
+        A rectangular mesh is not built on a traced mesh grid but overlaid on this dataset's traced and relocated grid,
+        weighted by its adapt image if it adapts to one. Its entry is the `aa.RectangularSharedMesh` holding this mesh.
+
+        If the mesh was relocated before it was preloaded, it is returned as it is.
         """
         if not self.relocate_mesh_grid:
             return self.traced_mesh_grid_pg_list
 
         relocated_mesh_grid_pg_list = []
 
-        for plane_index, (pixelization_list, mesh_grid_list) in enumerate(
+        for plane_index, (
+            pixelization_list,
+            mesh_grid_list,
+            adapt_galaxy_image_list,
+        ) in enumerate(
             zip(
                 self.cls_pg_list_from(cls=aa.Pixelization),
                 self.traced_mesh_grid_pg_list,
+                self.adapt_galaxy_image_pg_list,
             )
         ):
             if mesh_grid_list is None:
@@ -463,22 +462,20 @@ class TracerToInversion(ag.AbstractToInversion):
 
             relocated_mesh_grid_list = []
 
-            for pixelization, mesh_grid in zip(pixelization_list, mesh_grid_list):
-                if _mesh_is_built_on_mesh_grid(pixelization.mesh):
-                    pixelization.mesh._validate_source_plane_mesh_grid(
-                        source_plane_mesh_grid=mesh_grid
-                    )
-
-                    mesh_grid = pixelization.mesh.relocated_mesh_grid_from(
+            for pixelization, mesh_grid, adapt_galaxy_image in zip(
+                pixelization_list, mesh_grid_list, adapt_galaxy_image_list
+            ):
+                relocated_mesh_grid_list.append(
+                    pixelization.mesh.shared_mesh_grid_from(
                         border_relocator=self.border_relocator,
                         source_plane_data_grid=self.traced_grid_2d_list_of_inversion[
                             plane_index
                         ],
                         source_plane_mesh_grid=mesh_grid,
+                        adapt_data=adapt_galaxy_image,
                         xp=self._xp,
                     )
-
-                relocated_mesh_grid_list.append(mesh_grid)
+                )
 
             relocated_mesh_grid_pg_list.append(relocated_mesh_grid_list)
 
@@ -563,8 +560,7 @@ class TracerToInversion(ag.AbstractToInversion):
                             mapper_index
                         ],
                         adapt_galaxy_image=adapt_galaxy_image,
-                        relocate_mesh_grid=self.relocate_mesh_grid
-                        or not _mesh_is_built_on_mesh_grid(mesh),
+                        relocate_mesh_grid=self.relocate_mesh_grid,
                     )
 
                     galaxy = galaxies_with_pixelization_list[mapper_index]

@@ -1,4 +1,6 @@
 from pathlib import Path
+
+import numpy as np
 import pytest
 
 import autofit as af
@@ -314,18 +316,40 @@ def test__shared_state_from__mesh_relocated_once__non_lead_vertices_equal_the_le
     assert (abs(traced - vertices).max(axis=1)[-2:] > 1.0).all()
 
 
-def test__shared_state_from__rectangular_mesh_is_still_relocated_per_exposure(
-    masked_imaging_7x7,
+@pytest.mark.parametrize(
+    "name",
+    [
+        "RectangularUniform",
+        "RectangularBilinearAdaptDensity",
+        "RectangularBilinearAdaptImage",
+        "RectangularRTUAdaptDensity",
+        "RectangularRTUAdaptImage",
+    ],
+)
+def test__shared_state_from__rectangular_mesh__non_lead_pixels_equal_the_leads(
+    masked_imaging_7x7, name
 ):
-    # A rectangular mesh is overlaid on each exposure's own relocated grid and refuses a relocated mesh grid.
     _, (fit_lead, fit_non_lead), fit_alone = _relocated_mesh_fits(
-        masked_imaging_7x7, mesh=al.mesh.RectangularUniform(shape=(3, 3))
+        masked_imaging_7x7, mesh=getattr(al.mesh, name)(shape=(5, 5))
     )
 
+    edges = _mapper_of(fit_alone).mesh_geometry.edges_transformed
+
+    assert np.array_equal(_mapper_of(fit_lead).mesh_geometry.edges_transformed, edges)
+    assert np.array_equal(
+        _mapper_of(fit_non_lead).mesh_geometry.edges_transformed, edges
+    )
+
+    # The two exposures trace to different positions, which the non-lead maps onto the lead's pixels.
+    assert not np.allclose(
+        _mapper_of(fit_non_lead).mapping_matrix, _mapper_of(fit_lead).mapping_matrix
+    )
+
+    # The lead is unchanged.
     assert fit_lead.figure_of_merit == pytest.approx(
         fit_alone.figure_of_merit, rel=1.0e-12
     )
-    assert fit_non_lead.figure_of_merit < 0.0
+    assert np.isfinite(fit_non_lead.figure_of_merit)
 
 
 def test__shared_state_from__returns_none_when_not_opted_in(masked_imaging_7x7):
@@ -455,9 +479,10 @@ def test__save_attributes__registers_dataset_fits_in_database(masked_imaging_7x7
         assert session.query(Fits).count() == 1
         database_fit = session.get(Fit, fit_id)
 
-        with database_fit.value("dataset") as database_hdus, directory_fit.value(
-            "dataset"
-        ) as directory_hdus:
+        with (
+            database_fit.value("dataset") as database_hdus,
+            directory_fit.value("dataset") as directory_hdus,
+        ):
             assert [hdu.name for hdu in database_hdus] == [
                 hdu.name for hdu in directory_hdus
             ]
