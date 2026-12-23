@@ -40,6 +40,12 @@ BOXES = [
     ((0.1, 0.2), (2.0, 1.5), 0.17),
 ]
 
+# The solver fields of the Pandora and MACS J0416 cluster likelihoods, at the solver's cluster start scale.
+CLUSTER_BOXES = [
+    ((0.0, 0.0), (60.0, 60.0), 2.0),
+    ((-19.5, 5.5), (68.0, 68.0), 2.0),
+]
+
 
 @pytest.fixture(autouse=True)
 def clear_lattice_cache():
@@ -82,7 +88,7 @@ def test__in_any_triangle__irregular_triangles_and_empty_inputs():
     assert L.in_any_triangle(V, np.zeros((0, 2))).shape == (0,)
 
 
-@pytest.mark.parametrize("centre, half, scale", BOXES)
+@pytest.mark.parametrize("centre, half, scale", BOXES + CLUSTER_BOXES)
 def test__lattice__identical_arrays(centre, half, scale, monkeypatch):
     pruned = L.lattice(centre, half, scale)
 
