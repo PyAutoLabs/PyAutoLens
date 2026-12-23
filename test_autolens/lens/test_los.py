@@ -325,7 +325,7 @@ def test__mass_function_ab_from__mismatched_cosmology_astropy_raises():
     assert B == pytest.approx(8.108, abs=0.002)
 
 
-def test__los_sampler__mismatched_cosmology_raises():
+def test__los_sampler__mismatched_cosmology_raises(monkeypatch):
     """
     ``LOSSampler`` checks both ``cosmology`` and ``cosmology_astropy`` against
     ``cosmology_name_colossus`` when it computes the halo statistics with colossus, and raises a
@@ -352,6 +352,8 @@ def test__los_sampler__mismatched_cosmology_raises():
         sampler.galaxies_from()
     assert "planck15" in str(exc.value)
 
+    # only that this does not raise is checked, so the convergence sheets need no full-accuracy integral
+    monkeypatch.setenv("PYAUTO_TEST_MODE", "2")
     mf, mc = _approx_coefficients(n_planes=9)
     los.LOSSampler(
         z_lens=0.5,
