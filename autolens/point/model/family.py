@@ -219,6 +219,8 @@ class PointFamilySharedState:
         """
         import jax.numpy as jnp
 
+        from autogalaxy.profiles.mass.abstract import profile_stack
+
         from autolens.point.fit.abstract import _contains_tracer
         from autolens.point.fit.positions.image.abstract import (
             AbstractFitPositionsImagePair,
@@ -246,15 +248,36 @@ class PointFamilySharedState:
         theta = xp.asarray(context.positions)
         grid = aa.Grid2DIrregular(values=theta, xp=xp)
 
-        # The lens plane's deflections and Hessian, once, at every family's positions, summed over its galaxies in
-        # the order the tracer sums them. A multi-plane tracer evaluates them on the irregular grid it builds
-        # (`tracer_util.traced_grid_2d_list_from`), a two-plane tracer on the grid it is given.
+        # A galaxy whose deflections are the sum of its mass profiles' contributes its profiles to one sum over the
+        # lens plane, which evaluates dPIEs of the same class in one batched call. A galaxy with no mass profile,
+        # or of a class which computes its deflections in its own way, is called as it is.
+        profile_list = []
+        other_galaxies = []
+
+        for galaxy in lens_galaxies:
+            galaxy_profile_list = galaxy.cls_list_from(cls=ag.mp.MassProfile)
+            if (
+                galaxy_profile_list
+                and type(galaxy).deflections_yx_2d_from
+                is ag.Galaxy.deflections_yx_2d_from
+                and type(galaxy).cls_list_from is ag.Galaxy.cls_list_from
+            ):
+                profile_list += galaxy_profile_list
+            else:
+                other_galaxies.append(galaxy)
+
+        # The lens plane's deflections and Hessian, once, at every family's positions, summed over every galaxy (to
+        # round-off the tracer's sum, which adds them in another order). A multi-plane tracer evaluates them on the
+        # irregular grid it builds (`tracer_util.traced_grid_2d_list_from`), a two-plane tracer on the grid it is
+        # given.
         def lens_deflections_from(grid, xp=np):
             if multi_plane:
                 grid = aa.Grid2DIrregular(values=xp.asarray(grid.array), xp=xp)
-            return sum(
+            return profile_stack.deflections_yx_2d_stacked_sum_from(
+                profile_list=profile_list, grid=grid
+            ) + sum(
                 galaxy.deflections_yx_2d_from(grid=grid, xp=xp)
-                for galaxy in lens_galaxies
+                for galaxy in other_galaxies
             )
 
         alpha = lens_deflections_from(grid=grid, xp=xp)

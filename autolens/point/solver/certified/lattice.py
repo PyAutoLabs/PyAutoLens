@@ -18,9 +18,17 @@ import numpy as np
 
 
 def in_any_triangle(V, P):
-    """(len(P),) bool: point in some closed triangle of V (N,3,2) (exact orientation tests, no tolerance)."""
+    """
+    (len(P),) bool: point in some closed triangle of V (N,3,2) (exact orientation tests, no tolerance).
+
+    Each point is tested only against the triangles whose closed y range ``[min y, max y]`` contains it, because a
+    closed triangle holds no point outside that range. The orientation tests are those of a test against every
+    triangle, so skipping triangles can only ever report "not covered" where the full test reports "covered"
+    (when its rounding accepts a point just above or below a triangle), never the reverse. ``assert_covers`` can
+    therefore become stricter, but cannot miss a gap the full test finds.
+    """
     V = np.asarray(V, float)
-    a, b, c = V[:, 0], V[:, 1], V[:, 2]
+    P = np.asarray(P, float)
     out = np.zeros(len(P), bool)
 
     def cr(u, v, p):
@@ -28,12 +36,30 @@ def in_any_triangle(V, P):
             v[None, :, 1] - u[None, :, 1]
         ) * (p[:, None, 0] - u[None, :, 0])
 
-    for i in range(0, len(P), 1000):
-        p = P[i : i + 1000]
-        s1, s2, s3 = cr(a, b, p), cr(b, c, p), cr(c, a, p)
-        out[i : i + 1000] = (
-            ((s1 >= 0) & (s2 >= 0) & (s3 >= 0)) | ((s1 <= 0) & (s2 <= 0) & (s3 <= 0))
-        ).any(1)
+    # Sorted by y, the points in a triangle's y range are the slice start:stop. The triangles of one lattice row
+    # share a slice, so they are tested together.
+    order = np.argsort(P[:, 0], kind="stable")
+    y_sorted = P[order, 0]
+    start = np.searchsorted(y_sorted, V[:, :, 0].min(axis=1), side="left")
+    stop = np.searchsorted(y_sorted, V[:, :, 0].max(axis=1), side="right")
+
+    by_slice = np.lexsort((stop, start))
+    changes = np.flatnonzero(
+        (np.diff(start[by_slice]) != 0) | (np.diff(stop[by_slice]) != 0)
+    )
+
+    for row in np.split(by_slice, changes + 1):
+        if len(row) == 0:
+            continue
+        a, b, c = V[row, 0], V[row, 1], V[row, 2]
+        for i in range(start[row[0]], stop[row[0]], 1000):
+            index = order[i : min(i + 1000, stop[row[0]])]
+            p = P[index]
+            s1, s2, s3 = cr(a, b, p), cr(b, c, p), cr(c, a, p)
+            out[index] |= (
+                ((s1 >= 0) & (s2 >= 0) & (s3 >= 0))
+                | ((s1 <= 0) & (s2 <= 0) & (s3 <= 0))
+            ).any(1)
     return out
 
 
