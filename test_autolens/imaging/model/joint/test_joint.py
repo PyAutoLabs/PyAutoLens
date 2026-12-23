@@ -38,6 +38,15 @@ TRANSFORMS = [((0.0, 0.0), 0.0), ((0.03, -0.05), 20.0), ((-0.07, 0.02), -7.0)]
 SOURCE_PATH = str(("galaxies", "source"))
 
 
+RECTANGULAR_FAMILY = [
+    "RectangularUniform",
+    "RectangularBilinearAdaptDensity",
+    "RectangularBilinearAdaptImage",
+    "RectangularRTUAdaptDensity",
+    "RectangularRTUAdaptImage",
+]
+
+
 # ===================================================================
 # Datasets and models
 # ===================================================================
@@ -148,6 +157,13 @@ def _base_model(kind="pixelized", mesh=None, regularization=al.reg.Constant):
         ),
         dataset_model=af.Model(al.DatasetModel),
     )
+
+
+def _mesh(name):
+    if name == "Delaunay":
+        return al.mesh.Delaunay(pixels=PIXELS)
+
+    return getattr(al.mesh, name)(shape=(5, 5))
 
 
 def _joint_model(base, total):
@@ -313,7 +329,9 @@ def test__one_dataset__jax__equals_analysis_imaging():
     assert _rel(value, expected) <= 1.0e-8
 
 
-@pytest.mark.parametrize("kind", ["one_band", "colour"])
+@pytest.mark.parametrize(
+    "kind", ["one_band", "colour", "rectangular", "rectangular_colour"]
+)
 def test__jax__three_exposures__equal_numpy_and_do_not_retrace(kind):
     """
     Run in a subprocess: `register_model` registers `Galaxy` and the profiles as pytrees, which JAX cannot undo and
@@ -347,10 +365,20 @@ def test__jax__three_exposures__in_this_process():
 
     from autofit.jax.pytrees import enable_pytrees, register_model
 
-    model = _joint_model(_base_model(regularization=al.reg.ConstantSplit), total=3)
+    kind = os.environ["PYAUTO_TEST_JOINT_JAX"]
+
+    if "rectangular" in kind:
+        base = _base_model(
+            mesh=al.mesh.RectangularRTUAdaptImage(shape=(5, 5)),
+            regularization=al.reg.ConstantZeroth,
+        )
+    else:
+        base = _base_model(regularization=al.reg.ConstantSplit)
+
+    model = _joint_model(base, total=3)
     band_list = None
 
-    if os.environ["PYAUTO_TEST_JOINT_JAX"] == "colour":
+    if "colour" in kind:
         band_list = ["g", "r", "r"]
         model.cross_regularization = _colour_model()
 
@@ -393,9 +421,11 @@ def test__jax__three_exposures__in_this_process():
     assert _rel(fit.log_evidence, expected) <= 1.0e-6
 
 
-def test__colour__couples_the_source_of_every_band():
+@pytest.mark.parametrize("name", ["Delaunay", "RectangularBilinearAdaptDensity"])
+def test__colour__couples_the_source_of_every_band(name):
     model = _joint_model(
-        _base_model(regularization=al.reg.ConstantZeroth(1.0, 0.5)), total=3
+        _base_model(mesh=_mesh(name), regularization=al.reg.ConstantZeroth(1.0, 0.5)),
+        total=3,
     )
 
     def fit_from(coefficient):
@@ -461,8 +491,9 @@ class _Stacked(InversionImagingMapping):
         return self._operated_mapping_matrix_list
 
 
-def test__three_exposures__offsets_and_roll__equal_stacked_mapping_matrix():
-    model = _joint_model(_base_model(), total=3)
+@pytest.mark.parametrize("name", ["Delaunay", *RECTANGULAR_FAMILY])
+def test__three_exposures__offsets_and_roll__equal_stacked_mapping_matrix(name):
+    model = _joint_model(_base_model(mesh=_mesh(name)), total=3)
 
     analysis = _joint_analysis(_dataset_list())
     analysis.modify_before_fit(paths=None, model=model)
@@ -495,9 +526,12 @@ def test__three_exposures__offsets_and_roll__equal_stacked_mapping_matrix():
     assert np.array_equal(
         mesh_list[0].array, _mapper(single).source_plane_mesh_grid.array
     )
-    assert not np.allclose(
-        mesh_list[0].array, single.tracer_to_inversion.traced_mesh_grid_pg_list[1][0]
-    )
+
+    if name == "Delaunay":
+        assert not np.allclose(
+            mesh_list[0].array,
+            single.tracer_to_inversion.traced_mesh_grid_pg_list[1][0],
+        )
 
     stacked = _Stacked(inversion_list=inversion_list, settings=SETTINGS)
 
@@ -800,17 +834,6 @@ def test__mismatched_meshes_and_planes_raise():
         )
 
 
-def test__rectangular_mesh_raises():
-    model = _joint_model(
-        _base_model(mesh=al.mesh.RectangularUniform(shape=(3, 3))), total=2
-    )
-
-    with pytest.raises(aa.exc.MeshException, match="Delaunay family"):
-        _joint_analysis(_dataset_list()[:2], adapt=False).modify_before_fit(
-            paths=None, model=model
-        )
-
-
 def test__pixelized_source_without_positions_raises(monkeypatch):
     from autonerves import conf
 
@@ -849,11 +872,14 @@ def _interferometer():
     )
 
 
-@pytest.mark.parametrize("joint_leads", [True, False])
+@pytest.mark.parametrize(
+    "name, joint_leads",
+    [("Delaunay", True), ("Delaunay", False), ("RectangularUniform", True)],
+)
 def test__factor_graph__interferometer_and_joint_share_one_mesh(
-    joint_leads, monkeypatch
+    name, joint_leads, monkeypatch
 ):
-    base = _base_model()
+    base = _base_model(mesh=_mesh(name))
     base.galaxies.lens.bulge = None
     model = _joint_model(base, total=2)
 
