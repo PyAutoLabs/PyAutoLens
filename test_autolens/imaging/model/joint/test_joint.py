@@ -1239,3 +1239,189 @@ def test__aggregator__fit_which_is_not_joint_raises():
 
     with pytest.raises(al.exc.AnalysisException, match="FitImagingAgg"):
         al.agg._fit_imaging_joint_from(fit=fit)
+
+
+# ===================================================================
+# Adapt images of the next fit
+# ===================================================================
+
+
+# In the source plane, away from the centre of the source every band sees.
+CLUMP = (0.25, 0.2)
+
+IMAGE_MESH = al.image_mesh.HilbertSNR(pixels=60, edge_pixels=10)
+
+
+def _result_with_clump(kind="pixelized"):
+    """
+    The result of a joint fit of the exposures of `TRANSFORMS`, in two bands. The datasets are images of a lensed
+    source, which in the second band (the shifted and rolled datasets) also has a clump at `CLUMP`.
+    """
+    model = _joint_model(_base_model(kind), total=3)
+    instance = model.instance_from_prior_medians()
+
+    dataset_list = []
+
+    for index, dataset in enumerate(_dataset_list()):
+        light = {"bulge": al.lp.Gaussian(centre=(0.0, 0.0), intensity=3.0, sigma=0.1)}
+
+        if index > 0:
+            light["clump"] = al.lp.Gaussian(centre=CLUMP, intensity=6.0, sigma=0.08)
+
+        lens = instance.datasets[index].galaxies.lens
+        tracer = al.Tracer(
+            galaxies=[
+                al.Galaxy(redshift=0.5, mass=lens.mass, shear=lens.shear),
+                al.Galaxy(redshift=1.0, **light),
+            ]
+        )
+        grid = instance.datasets[index].dataset_model.transformed_grid_from(
+            aa.Grid2D.from_mask(dataset.mask)
+        )
+        noise = np.random.default_rng(index).normal(0.0, dataset.noise_map.array)
+
+        dataset_list.append(
+            al.Imaging(
+                data=al.Array2D(
+                    values=np.asarray(tracer.image_2d_from(grid=grid).array) + noise,
+                    mask=dataset.mask,
+                ),
+                noise_map=dataset.noise_map,
+                psf=dataset.psf,
+                over_sample_size_lp=1,
+                over_sample_size_pixelization=1,
+            )
+        )
+
+    analysis = _joint_analysis(dataset_list, band_list=["g", "r", "r"])
+    analysis.modify_before_fit(paths=None, model=model)
+
+    return al.ResultImagingJoint(
+        samples_summary=SimpleNamespace(instance=instance),
+        paths=None,
+        analysis=analysis,
+    )
+
+
+@pytest.mark.parametrize("kind", ["pixelized", "linear", "parametric"])
+def test__fit_on_dataset_from__shifted_and_rolled_band_on_the_reference_grid(kind):
+    fit = _result_with_clump(kind).max_log_likelihood_fit
+
+    for index in range(3):
+        own = fit.fit_list[index].galaxy_model_image_dict
+        images = fit.fit_on_dataset_from(index, index).galaxy_model_image_dict
+
+        for galaxy, image in images.items():
+            assert _rel(image.array, own[galaxy].array) <= 1.0e-10
+
+    images = fit.fit_on_dataset_from(index=1, dataset_index=0).galaxy_model_image_dict
+    source = [g for g in fit.tracer_list[1].galaxies if g.redshift == 1.0][0]
+
+    if kind == "pixelized":
+        mapper = _mapper(fit.fit_list[0])
+        matrix = fit.dataset_list[0].psf.convolved_mapping_matrix_from(
+            mapping_matrix=mapper.mapping_matrix, mask=fit.dataset_list[0].mask
+        )
+        expected = np.asarray(matrix) @ np.asarray(
+            fit.source_reconstruction_dict["r"]
+        )
+    else:
+        # The band's solved light profiles as ordinary ones, ray-traced from the reference dataset's grid.
+        expected_fit = al.FitImaging(
+            dataset=fit.dataset_list[0],
+            tracer=fit.model_obj_linear_light_profiles_to_light_profiles_list[1],
+        )
+        expected = [
+            image.array
+            for galaxy, image in expected_fit.galaxy_model_image_dict.items()
+            if galaxy.redshift == 1.0
+        ][0]
+
+    assert _rel(images[source].array, expected) <= 1.0e-8
+
+
+def test__adapt_images_list_from__combine_bands__mesh_covers_light_of_another_band():
+    result = _result_with_clump()
+
+    default, combined = [
+        result.adapt_images_list_from({"source": IMAGE_MESH}, combine_bands=combine)
+        for combine in (False, True)
+    ]
+
+    def points_near_clump(adapt_images):
+        mesh_grid = adapt_images.galaxy_name_image_plane_mesh_grid_dict[SOURCE_PATH]
+        traced = result.max_log_likelihood_fit.tracer_list[0].traced_grid_2d_list_from(
+            grid=al.Grid2DIrregular(mesh_grid.array[: IMAGE_MESH.pixels])
+        )[-1]
+        distance = np.sqrt(np.sum((np.asarray(traced.array) - CLUMP) ** 2, axis=1))
+        return int(np.sum(distance < 0.15))
+
+    assert points_near_clump(combined[0]) >= 1.5 * points_near_clump(default[0])
+
+    for index, (images, expected) in enumerate(zip(combined, default)):
+        assert (images.galaxy_name_image_plane_mesh_grid_dict is None) == (index > 0)
+        assert np.array_equal(
+            images.galaxy_name_image_dict[SOURCE_PATH].array,
+            expected.galaxy_name_image_dict[SOURCE_PATH].array,
+        )
+
+
+def test__adapt_images_list_from__default_equals_the_recipe_of_the_examples():
+    """
+    The mesh and images which `multi_dataset/features/slam/joint.py` of the workspace makes from a result.
+    """
+    result = _result_with_clump()
+
+    for index, (fit, adapt_images) in enumerate(
+        zip(result.fit_list, result.adapt_images_list_from({"source": IMAGE_MESH}))
+    ):
+        snr_map = fit.subtracted_signal_to_noise_maps_of_galaxies_dict[
+            result.instance.datasets[index].galaxies.source
+        ]
+
+        assert np.array_equal(
+            adapt_images.galaxy_name_image_dict[SOURCE_PATH].array,
+            al.soft_snr_maps_from({SOURCE_PATH: snr_map})[SOURCE_PATH].array,
+        )
+
+        if index == 0:
+            assert np.array_equal(
+                adapt_images.galaxy_name_image_plane_mesh_grid_dict[SOURCE_PATH].array,
+                IMAGE_MESH.image_plane_mesh_grid_from(
+                    mask=fit.dataset.mask, adapt_data=snr_map
+                ).array,
+            )
+
+
+def test__aggregator__rebuilds_a_fit_on_the_combined_mesh(tmp_path, monkeypatch):
+    previous = _result_with_clump()
+
+    mesh = al.mesh.Delaunay(
+        pixels=IMAGE_MESH.pixels, zeroed_pixels=IMAGE_MESH.edge_pixels
+    )
+
+    analysis = al.AnalysisImagingJoint(
+        dataset_list=previous.analysis.dataset_list,
+        band_list=["g", "r", "r"],
+        adapt_images_list=previous.adapt_images_list_from(
+            {"source": IMAGE_MESH}, combine_bands=True
+        ),
+        settings=SETTINGS,
+        use_jax=False,
+        raise_inversion_positions_likelihood_exception=False,
+    )
+
+    result, aggregator = _search_output(
+        tmp_path,
+        monkeypatch,
+        analysis,
+        _joint_model(
+            _base_model(mesh=mesh, regularization=al.reg.AdaptSplit), total=3
+        ),
+    )
+
+    ((fit,),) = al.agg.FitImagingJointAgg(
+        aggregator=aggregator
+    ).max_log_likelihood_gen_from()
+
+    assert _rel(fit.log_evidence, result.max_log_likelihood_fit.log_evidence) <= 1.0e-8
