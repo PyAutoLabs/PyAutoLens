@@ -5,8 +5,9 @@ The figures are those of PyAutoGalaxy's `VisualizerImagingJoint`, in the search'
 
 - `dataset_<i>/fit.png`: the lens fit subplot of dataset `i`, with the joint solution.
 - `fit_combined.png`: one row per dataset, so the data, model and residuals of every dataset can be compared, with the
-  one source they share drawn once, at the top right.
-- `fit_stack.png`: the stack of every dataset in the reference frame, with the same panels, to judge the overall fit.
+  source of every band drawn once, at the right of the band's first row.
+- `fit_stack.png`: the stack of every band's datasets, with their offsets and rotations undone and the same panels, to
+  judge the overall fit.
 - `footprints.png`: the outline of every dataset's mask, mapped into the reference frame, over the reference data.
 - `source_colour.png`: for a fit of several bands, the source of every band and its ratio to the reference band's.
 - `inversion_joint.png`: the joint reconstruction, its noise map, the reference dataset's regularization weights and
@@ -161,11 +162,11 @@ class VisualizerImagingJoint(ag.VisualizerImagingJoint):
                     overwrite_file=index == 0,
                 )
 
-        def plot_source(fit, ax, title_prefix_func) -> bool:
-            plane_index = len(fit.reference_fit.tracer.planes) - 1
+        def plot_source(fit, index, ax, title_prefix_func) -> bool:
+            plane_index = len(fit.fit_list[index].tracer.planes) - 1
 
             fit_imaging_plots._plot_source_plane(
-                fit.reference_fit,
+                fit.fit_list[index],
                 ax,
                 plane_index,
                 title=title_prefix_func(f"Source Plane {plane_index}"),
@@ -175,7 +176,12 @@ class VisualizerImagingJoint(ag.VisualizerImagingJoint):
 
             return True
 
-        subplot_footprints(fit=fit, output_path=image_path, output_format=output_format)
+        subplot_footprints(
+            fit=fit,
+            output_path=image_path,
+            output_format=output_format,
+            band_list=analysis.band_list,
+        )
 
         try:
             subplot_fit_combined_joint(
@@ -185,6 +191,7 @@ class VisualizerImagingJoint(ag.VisualizerImagingJoint):
                 title_prefix=analysis.title_prefix,
                 panels_from=_panels_from,
                 plot_source=plot_source,
+                band_list=analysis.band_list,
             )
             subplot_fit_stack_joint(
                 fit=fit,
@@ -202,7 +209,10 @@ class VisualizerImagingJoint(ag.VisualizerImagingJoint):
                 title_prefix=analysis.title_prefix,
             )
             subplot_inversion_joint(
-                fit=fit, output_path=image_path, output_format=output_format
+                fit=fit,
+                output_path=image_path,
+                output_format=output_format,
+                band_list=analysis.band_list,
             )
         except exc.InversionException:
             logger.info(ag.exc.invalid_linear_algebra_for_visualization_message())
