@@ -7,8 +7,8 @@ dataset's grid transform is fixed at the identity, R5.2 the light, mesh and regu
 shared) apply unchanged. A lens model adds to R5.2:
 
 - every prior under a mass profile (including an external shear), a galaxy redshift, a `MassField` or the cosmology is
-  the same prior object in *every* dataset, of every band. All datasets look through one lens and map onto one
-  source-plane mesh, traced once, so their ray-tracing must be identical.
+  the same prior object in *every* dataset, of every band, and every fixed one the same value. All datasets look
+  through one lens and map onto one source-plane mesh, traced once, so their ray-tracing must be identical.
 
 The solve plan differs from PyAutoGalaxy's only in the order of each dataset's keys: the inversion of a tracer lists
 its linear objects plane by plane, in ascending redshift, whereas galaxies are listed in model order.
@@ -29,6 +29,10 @@ from autolens import exc
 
 # The parts of a dataset's model, beside its galaxies, whose every parameter changes the ray-tracing.
 LENSING_COLLECTION_NAMES = ("fields", "cosmology")
+
+# The attributes PyAutoFit gives an object to tell it from others, which are not parameters: the `id` of an
+# `af.ModelObject` and the `label` of an instance, or of a class, which was put in a model.
+BOOKKEEPING_NAMES = ("id", "label")
 
 
 def _is_mass_cls(cls) -> bool:
@@ -71,10 +75,30 @@ def _lensing_path_prior_dict_from(dataset_model) -> Dict[Tuple, af.Prior]:
     }
 
 
-def _lensing_path_value_dict_from(dataset_instance) -> Dict[Tuple, Any]:
+def _path_value_dict_via_object_from(path: Tuple, obj) -> Dict[Tuple, Any]:
     """
-    The redshift of every galaxy of one dataset's instance and every parameter of its mass profiles and fields, by
-    path.
+    The class of a mass profile, `MassField` or cosmology and every parameter it holds, by path. Its class is part
+    of its ray-tracing, because two classes may hold the same parameters (e.g. `NFW` and `gNFW`).
+    """
+    return {
+        (*path, "__class__"): type(obj),
+        **{
+            (*path, name): value
+            for name, value in vars(obj).items()
+            if name not in BOOKKEEPING_NAMES and not name.startswith("_")
+        },
+    }
+
+
+def _lensing_path_value_dict_from(
+    dataset_instance, cosmology: Optional[ag.cosmo.LensingCosmology] = None
+) -> Dict[Tuple, Any]:
+    """
+    The redshift of every galaxy of one dataset's instance and the class and every parameter of its mass profiles,
+    fields and cosmology, by path.
+
+    An instance without a cosmology is ray-traced with the `cosmology` of the analysis, as in
+    `AnalysisLens.tracer_via_instance_from`, so that is the one compared.
     """
     value_dict = {}
 
@@ -87,19 +111,71 @@ def _lensing_path_value_dict_from(dataset_instance) -> Dict[Tuple, Any]:
         if isinstance(profile, ag.lp_basis.Basis):
             continue
 
-        for name, value in vars(profile).items():
-            # A `MassField` is an `af.ModelObject`, whose `id` is unique to the object and not a parameter.
-            if name != "id" and not name.startswith("_"):
-                value_dict[(*path, name)] = value
+        value_dict.update(_path_value_dict_via_object_from(path=path, obj=profile))
+
+    # A `Tracer` given no cosmology uses `Planck15`.
+    cosmology = (
+        getattr(dataset_instance, "cosmology", cosmology) or ag.cosmo.Planck15()
+    )
+    value_dict.update(
+        _path_value_dict_via_object_from(path=("cosmology",), obj=cosmology)
+    )
 
     return value_dict
 
 
+def _lensing_definition_dict_from(cls) -> Dict[str, Any]:
+    """
+    The methods and class attributes of a mass profile, `MassField` or cosmology class which may change its
+    ray-tracing. Those of a light profile it also inherits from (e.g. `lmp.Sersic`) do not, and its constructor only
+    sets the parameters, which are compared themselves.
+    """
+    definition_dict = {}
+
+    for base in reversed(cls.__mro__):
+        if issubclass(base, ag.LightProfile) and not issubclass(
+            base, ag.mp.MassProfile
+        ):
+            continue
+
+        definition_dict.update(
+            {
+                name: value
+                for name, value in vars(base).items()
+                if name not in BOOKKEEPING_NAMES
+                and not name.startswith("__")
+                and name != "_abc_impl"
+            }
+        )
+
+    return definition_dict
+
+
+def _classes_differ(cls_0, cls_1) -> bool:
+    """
+    Whether two classes ray-trace the same parameters differently, because one overrides a method or class attribute
+    of the other. `Planck15` and `FlatLambdaCDM`, or `lmp.Sersic` and `mp.Sersic`, do not differ.
+    """
+    if cls_0 is cls_1:
+        return False
+
+    definition_dict_0 = _lensing_definition_dict_from(cls_0)
+    definition_dict_1 = _lensing_definition_dict_from(cls_1)
+
+    return any(
+        definition_dict_0[name] is not definition_dict_1[name]
+        for name in definition_dict_0.keys() & definition_dict_1.keys()
+    )
+
+
 def _values_differ(value_0, value_1) -> bool:
     """
-    Whether two fixed parameter values differ. Values which are not numbers (e.g. a nested profile, whose own
-    parameters are compared) are not compared.
+    Whether two fixed parameter values, or two classes, differ. Values which are not numbers (e.g. a nested profile,
+    whose own parameters are compared) are not compared.
     """
+    if isinstance(value_0, type) and isinstance(value_1, type):
+        return _classes_differ(value_0, value_1)
+
     try:
         value_0 = np.asarray(value_0, dtype=float)
         value_1 = np.asarray(value_1, dtype=float)
@@ -116,19 +192,25 @@ def _raise_lensing_differs(path, index_0, index_1, value_0, value_1):
         f"The lens model parameter {path_text} differs between datasets {index_0} and {index_1}: "
         f"datasets.{index_0}.{path_text} is {value_0} and datasets.{index_1}.{path_text} is {value_1}. Every dataset "
         f"of a joint fit is lensed by the same mass and maps onto one source-plane mesh, so every prior under a mass "
-        f"profile, shear, field or galaxy redshift must be the same prior object in every dataset, whatever its band "
-        f"(rule R5.2). Build the per-dataset models with base.copy() and override only per-dataset parameters such "
-        f"as dataset_model priors."
+        f"profile, shear, field, galaxy redshift or cosmology must be the same prior object in every dataset, "
+        f"whatever its band, and every fixed value the same value (rule R5.2). A dataset whose model has no cosmology "
+        f"uses that of the analysis. Build the per-dataset models with base.copy() and override only per-dataset "
+        f"parameters such as dataset_model priors."
     )
 
 
-def lensing_model_check(model, reference_index: int = 0):
+def lensing_model_check(
+    model,
+    reference_index: int = 0,
+    cosmology: Optional[ag.cosmo.LensingCosmology] = None,
+):
     """
     Raise an `AnalysisException` if the datasets of a joint model do not share one lens model (rule R5.2 for lensing,
     see the module docstring), naming the parameter's path and the datasets which differ.
 
     Priors are compared by identity (their `id`, which `base.copy()` keeps). Fixed values are compared by value, so
-    e.g. a redshift fixed at different values in two datasets raises too.
+    e.g. a redshift fixed at different values in two datasets raises too, as do mass profiles or cosmologies of
+    different classes. The `cosmology` is that of the analysis, which a dataset whose model has none is fitted with.
     """
     dataset_model_list = list(model.datasets)
 
@@ -149,7 +231,7 @@ def lensing_model_check(model, reference_index: int = 0):
     instance = model.instance_from_prior_medians(ignore_assertions=True)
 
     value_dict_list = [
-        _lensing_path_value_dict_from(dataset_instance)
+        _lensing_path_value_dict_from(dataset_instance, cosmology=cosmology)
         for dataset_instance in instance.datasets
     ]
 
@@ -175,7 +257,10 @@ def lensing_model_check(model, reference_index: int = 0):
 
 
 def joint_model_check(
-    model, band_list: Optional[Sequence[Hashable]] = None, reference_index: int = 0
+    model,
+    band_list: Optional[Sequence[Hashable]] = None,
+    reference_index: int = 0,
+    cosmology: Optional[ag.cosmo.LensingCosmology] = None,
 ):
     """
     Raise an `AnalysisException` if a joint lens model breaks the rules of a joint fit: R5.1 and R5.2 as checked by
@@ -190,11 +275,16 @@ def joint_model_check(
         The band of every dataset (e.g. its waveband). `None` puts every dataset in one band.
     reference_index
         The index of the reference dataset, whose frame the others are registered to.
+    cosmology
+        The cosmology of the analysis, which a dataset whose model has none is fitted with. `None` is `Planck15`, the
+        default of the analysis.
     """
     if getattr(model, "datasets", None) is not None and 0 <= reference_index < len(
         list(model.datasets)
     ):
-        lensing_model_check(model=model, reference_index=reference_index)
+        lensing_model_check(
+            model=model, reference_index=reference_index, cosmology=cosmology
+        )
 
     ag_model_check.joint_model_check(
         model=model, band_list=band_list, reference_index=reference_index

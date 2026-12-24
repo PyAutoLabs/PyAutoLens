@@ -154,7 +154,10 @@ class AnalysisImagingJoint(ag.AnalysisImagingJoint, AnalysisDataset):
             The joint model, `af.Collection(datasets=af.Collection(*per_dataset_models))`.
         """
         joint_model_check(
-            model=model, band_list=self.band_list, reference_index=self.reference_index
+            model=model,
+            band_list=self.band_list,
+            reference_index=self.reference_index,
+            cosmology=self.cosmology,
         )
 
         super().modify_before_fit(paths=paths, model=model)
