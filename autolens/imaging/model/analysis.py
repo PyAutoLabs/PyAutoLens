@@ -174,9 +174,10 @@ class AnalysisImaging(AnalysisDataset):
         instead of computing its own image-mesh and mesh ray-trace, so every exposure reconstructs on an
         identical source-pixel grid.
 
-        A Delaunay-family mesh is also relocated once here, against the border of this lead exposure's traced
-        grid, and marked as such (`source_plane_mesh_grid_relocated`). No exposure relocates it again, which would
-        give each its own vertices because their traced borders differ.
+        The mesh is also relocated once here, against the border of this lead exposure's traced grid, and marked as
+        such (`source_plane_mesh_grid_relocated`). No exposure relocates it again, which would give each its own
+        vertices because their traced borders differ. A rectangular mesh is overlaid once, on this lead exposure's
+        relocated grid, and coordinates of other exposures outside it are moved to its edge.
 
         Unlike the interferometer datacube case, the mapper, mapping matrix, curvature matrix and
         regularization matrix are NOT shared — per-exposure PSFs and pixel offsets make the first three

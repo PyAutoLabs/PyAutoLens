@@ -21,6 +21,7 @@ from autogalaxy.analysis.analysis.dataset import AnalysisDataset
 from autogalaxy.galaxy.plot.adapt_plots import fits_adapt_images
 
 from autolens.aggregator.fit_imaging import _fit_imaging_from
+from autolens.aggregator.fit_interferometer import _fit_interferometer_from
 
 SOURCE = "('galaxies', 'source')"
 
@@ -203,6 +204,72 @@ def test__interferometer__mesh_moved_with_the_data__galaxies_are_new_objects(
     assert _mesh_grid(fit) == pytest.approx(expected, abs=1.0e-12)
     assert _mesh_grid(fit_new_galaxies) == pytest.approx(expected, abs=1.0e-12)
     assert fit_new_galaxies.log_evidence == pytest.approx(fit.log_evidence, rel=1.0e-8)
+
+
+@pytest.mark.parametrize("name", DATASET_MODELS)
+def test__interferometer__live_fit_equals_direct_and_reloaded(
+    name, interferometer_7, monkeypatch, tmp_path
+):
+    dataset_model = DATASET_MODELS[name]
+
+    image = al.Array2D.ones(
+        shape_native=interferometer_7.real_space_mask.shape_native,
+        pixel_scales=interferometer_7.real_space_mask.pixel_scales,
+    ).apply_mask(mask=interferometer_7.real_space_mask)
+
+    adapt_images = _adapt_images(image=image)
+    model = _model(adapt_images=adapt_images, dataset_model=dataset_model)
+    analysis = al.AnalysisInterferometer(
+        dataset=interferometer_7, adapt_images=adapt_images, use_jax=False
+    )
+
+    fit = analysis.fit_from(instance=model.instance_from_prior_medians())
+
+    expected = np.asarray(
+        dataset_model.transformed_grid_from(
+            adapt_images.galaxy_name_image_plane_mesh_grid_dict[SOURCE]
+        ).array
+    )
+
+    assert _mesh_grid(fit) == pytest.approx(expected, abs=1.0e-12)
+
+    new_instance = model.instance_from_prior_medians()
+    galaxies = list(new_instance.galaxies)
+
+    fit_direct = al.FitInterferometer(
+        dataset=interferometer_7,
+        tracer=al.Tracer(galaxies=galaxies),
+        dataset_model=dataset_model,
+        adapt_images=adapt_images.updated_via_instance_from(
+            instance=new_instance, dataset_model=dataset_model, galaxies=galaxies
+        ),
+    )
+
+    assert fit.log_evidence == pytest.approx(fit_direct.log_evidence, rel=1.0e-8)
+
+    hdu_lists = []
+
+    monkeypatch.setattr(
+        AnalysisDataset,
+        "_save_dataset_fits",
+        staticmethod(lambda paths, hdu_list: hdu_lists.append(hdu_list)),
+    )
+    ag.AnalysisInterferometer(dataset=interferometer_7, use_jax=False).save_attributes(
+        paths=SimpleNamespace(save_json=lambda *args, **kwargs: None)
+    )
+
+    fit_reloaded = _fit_interferometer_from(
+        fit=_saved_fit_from(
+            model,
+            adapt_images,
+            tmp_path,
+            dataset=hdu_lists[0],
+            transformer_class=al.TransformerDFT,
+        )
+    )[0]
+
+    assert _mesh_grid(fit_reloaded) == pytest.approx(expected, abs=1.0e-12)
+    assert fit_reloaded.log_evidence == pytest.approx(fit.log_evidence, rel=1.0e-8)
 
 
 def test__jax__jitted_fits_equal_numpy():

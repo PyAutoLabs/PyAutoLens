@@ -1,5 +1,4 @@
 import os
-from pathlib import Path
 import numpy as np
 import pytest
 
@@ -61,8 +60,9 @@ def test__fewer_than_two_finite_positions_raises():
         )
 
 
-def test__output_positions_info():
-    output_path = Path(__file__).resolve().parent / "files"
+def test__output_positions_info(tmp_path):
+    # not this folder's `files`, which `test_plotter.py` deletes and may do so from another pytest-xdist worker
+    output_path = tmp_path / "files"
 
     positions_likelihood = al.PositionsLH(
         positions=al.Grid2DIrregular([(1.0, 2.0), (3.0, 4.0)]), threshold=0.1
@@ -81,8 +81,6 @@ def test__output_positions_info():
 
     assert "Plane Index: -1" in output[0]
     assert "Positions" in output[1]
-
-    os.remove(positions_file)
 
 
 @pytest.fixture(name="settings_dict")

@@ -38,6 +38,15 @@ TRANSFORMS = [((0.0, 0.0), 0.0), ((0.03, -0.05), 20.0), ((-0.07, 0.02), -7.0)]
 SOURCE_PATH = str(("galaxies", "source"))
 
 
+RECTANGULAR_FAMILY = [
+    "RectangularUniform",
+    "RectangularBilinearAdaptDensity",
+    "RectangularBilinearAdaptImage",
+    "RectangularRTUAdaptDensity",
+    "RectangularRTUAdaptImage",
+]
+
+
 # ===================================================================
 # Datasets and models
 # ===================================================================
@@ -148,6 +157,13 @@ def _base_model(kind="pixelized", mesh=None, regularization=al.reg.Constant):
         ),
         dataset_model=af.Model(al.DatasetModel),
     )
+
+
+def _mesh(name):
+    if name == "Delaunay":
+        return al.mesh.Delaunay(pixels=PIXELS)
+
+    return getattr(al.mesh, name)(shape=(5, 5))
 
 
 def _joint_model(base, total):
@@ -313,7 +329,9 @@ def test__one_dataset__jax__equals_analysis_imaging():
     assert _rel(value, expected) <= 1.0e-8
 
 
-@pytest.mark.parametrize("kind", ["one_band", "colour"])
+@pytest.mark.parametrize(
+    "kind", ["one_band", "colour", "rectangular", "rectangular_colour"]
+)
 def test__jax__three_exposures__equal_numpy_and_do_not_retrace(kind):
     """
     Run in a subprocess: `register_model` registers `Galaxy` and the profiles as pytrees, which JAX cannot undo and
@@ -347,10 +365,20 @@ def test__jax__three_exposures__in_this_process():
 
     from autofit.jax.pytrees import enable_pytrees, register_model
 
-    model = _joint_model(_base_model(regularization=al.reg.ConstantSplit), total=3)
+    kind = os.environ["PYAUTO_TEST_JOINT_JAX"]
+
+    if "rectangular" in kind:
+        base = _base_model(
+            mesh=al.mesh.RectangularRTUAdaptImage(shape=(5, 5)),
+            regularization=al.reg.ConstantZeroth,
+        )
+    else:
+        base = _base_model(regularization=al.reg.ConstantSplit)
+
+    model = _joint_model(base, total=3)
     band_list = None
 
-    if os.environ["PYAUTO_TEST_JOINT_JAX"] == "colour":
+    if "colour" in kind:
         band_list = ["g", "r", "r"]
         model.cross_regularization = _colour_model()
 
@@ -393,9 +421,11 @@ def test__jax__three_exposures__in_this_process():
     assert _rel(fit.log_evidence, expected) <= 1.0e-6
 
 
-def test__colour__couples_the_source_of_every_band():
+@pytest.mark.parametrize("name", ["Delaunay", "RectangularBilinearAdaptDensity"])
+def test__colour__couples_the_source_of_every_band(name):
     model = _joint_model(
-        _base_model(regularization=al.reg.ConstantZeroth(1.0, 0.5)), total=3
+        _base_model(mesh=_mesh(name), regularization=al.reg.ConstantZeroth(1.0, 0.5)),
+        total=3,
     )
 
     def fit_from(coefficient):
@@ -461,8 +491,9 @@ class _Stacked(InversionImagingMapping):
         return self._operated_mapping_matrix_list
 
 
-def test__three_exposures__offsets_and_roll__equal_stacked_mapping_matrix():
-    model = _joint_model(_base_model(), total=3)
+@pytest.mark.parametrize("name", ["Delaunay", *RECTANGULAR_FAMILY])
+def test__three_exposures__offsets_and_roll__equal_stacked_mapping_matrix(name):
+    model = _joint_model(_base_model(mesh=_mesh(name)), total=3)
 
     analysis = _joint_analysis(_dataset_list())
     analysis.modify_before_fit(paths=None, model=model)
@@ -495,9 +526,12 @@ def test__three_exposures__offsets_and_roll__equal_stacked_mapping_matrix():
     assert np.array_equal(
         mesh_list[0].array, _mapper(single).source_plane_mesh_grid.array
     )
-    assert not np.allclose(
-        mesh_list[0].array, single.tracer_to_inversion.traced_mesh_grid_pg_list[1][0]
-    )
+
+    if name == "Delaunay":
+        assert not np.allclose(
+            mesh_list[0].array,
+            single.tracer_to_inversion.traced_mesh_grid_pg_list[1][0],
+        )
 
     stacked = _Stacked(inversion_list=inversion_list, settings=SETTINGS)
 
@@ -734,6 +768,172 @@ def test__r5_2__shared_mass_field(in_collection):
         joint_model_check(model=model)
 
 
+def _cosmology_model(cosmology_0, cosmology_1):
+    """
+    A joint model of two datasets, each with its own cosmology (`None` for a model without one).
+    """
+    model = _joint_model(_base_model(), total=2)
+
+    for dataset_model, cosmology in zip(model.datasets, (cosmology_0, cosmology_1)):
+        if cosmology is not None:
+            dataset_model.cosmology = cosmology
+
+    return model
+
+
+class _ScaledCosmology(al.cosmo.FlatLambdaCDM):
+    """
+    A cosmology with the parameters of `FlatLambdaCDM` but other distances.
+    """
+
+    def angular_diameter_distance_kpc_z1z2(self, z1, z2, n_steps=8193, xp=np):
+        return 2.0 * super().angular_diameter_distance_kpc_z1z2(z1, z2, n_steps, xp)
+
+
+@pytest.mark.parametrize(
+    "cosmology_0, cosmology_1, name, value_0, value_1",
+    [
+        (
+            al.cosmo.FlatLambdaCDM(Om0=0.3),
+            al.cosmo.FlatLambdaCDM(Om0=0.5),
+            "Om0",
+            "0.3",
+            "0.5",
+        ),
+        # A model without a cosmology is fitted with that of the analysis, by default `Planck15`.
+        (None, al.cosmo.FlatLambdaCDM(H0=70.0), "H0", "67.74", "70.0"),
+        (al.cosmo.FlatLambdaCDM(H0=70.0), None, "H0", "70.0", "67.74"),
+        (
+            al.cosmo.FlatLambdaCDM(),
+            _ScaledCosmology(),
+            "__class__",
+            "FlatLambdaCDM",
+            "_ScaledCosmology",
+        ),
+    ],
+)
+@pytest.mark.parametrize("band_list", [None, [0, 1]])
+def test__r5_2__fixed_cosmologies_which_differ_raise(
+    cosmology_0, cosmology_1, name, value_0, value_1, band_list
+):
+    model = _cosmology_model(cosmology_0, cosmology_1)
+
+    with pytest.raises(al.exc.AnalysisException) as error:
+        joint_model_check(model=model, band_list=band_list)
+
+    message = str(error.value)
+
+    assert f"cosmology.{name} differs between datasets 0 and 1" in message
+    assert value_0 in message.split(f"datasets.0.cosmology.{name} is ")[1]
+    assert value_1 in message.split(f"datasets.1.cosmology.{name} is ")[1]
+    assert "R5.2" in message
+
+
+def test__r5_2__fixed_cosmologies_which_are_the_same_pass():
+    planck = al.cosmo.Planck15()
+    planck_parameters = al.cosmo.FlatLambdaCDM(
+        H0=67.74,
+        Om0=np.float64(0.3075),
+        Tcmb0=np.array(2.7255),
+        Neff=3.046,
+        m_nu=np.array([0.0, 0.0, 0.06]),
+        Ob0=0.0486,
+    )
+
+    # Distances already computed are cached on the cosmology, and are not one of its parameters.
+    used = al.cosmo.Planck15()
+    used.kpc_per_arcsec_from(redshift=0.5)
+
+    for cosmology_0, cosmology_1 in [
+        (planck, planck),
+        (planck, al.cosmo.Planck15()),
+        (planck, used),
+        (planck, None),
+        (None, al.cosmo.Planck15),
+        (al.cosmo.Planck15, planck),
+        (planck, planck_parameters),
+        (al.cosmo.FlatLambdaCDM(Om0=0.5), al.cosmo.FlatLambdaCDM(Om0=0.5)),
+        (_ScaledCosmology(), _ScaledCosmology()),
+    ]:
+        joint_model_check(model=_cosmology_model(cosmology_0, cosmology_1))
+
+
+def test__r5_2__model_without_cosmology_has_that_of_the_analysis():
+    """
+    The analysis passes its cosmology to the check, so a dataset whose model has none is compared with that.
+    """
+    cosmology = al.cosmo.FlatLambdaCDM(Om0=0.5)
+
+    model = _cosmology_model(None, al.cosmo.FlatLambdaCDM(Om0=0.5))
+    joint_model_check(model=model, cosmology=cosmology)
+
+    analysis = _joint_analysis(_dataset_list()[:2], cosmology=cosmology)
+    analysis.modify_before_fit(paths=None, model=model)
+
+    with pytest.raises(al.exc.AnalysisException, match="cosmology.H0"):
+        analysis.modify_before_fit(
+            paths=None, model=_cosmology_model(None, al.cosmo.Planck15())
+        )
+
+
+@pytest.mark.parametrize(
+    "mass_0, mass_1",
+    [
+        (al.mp.NFW, al.mp.gNFW),
+        (
+            lambda: al.lp_basis.Basis([al.mp.NFW()]),
+            lambda: al.lp_basis.Basis([al.mp.gNFW()]),
+        ),
+    ],
+)
+def test__r5_2__fixed_mass_profiles_of_different_classes_raise(mass_0, mass_1):
+    """
+    An `NFW` and a `gNFW` hold the same parameters.
+    """
+    base = _base_model()
+    base.galaxies.lens.mass = mass_0()
+    model = _joint_model(base, total=2)
+
+    joint_model_check(model=model)
+
+    model.datasets[1].galaxies.lens.mass = mass_1()
+
+    with pytest.raises(al.exc.AnalysisException) as error:
+        joint_model_check(model=model, band_list=[0, 1])
+
+    assert "galaxies.lens.mass" in str(error.value)
+    assert "__class__ differs between datasets 0 and 1" in str(error.value)
+    assert "nfw.NFW'" in str(error.value)
+    assert "gnfw.gNFW'" in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "mass_0, mass_1",
+    [
+        (al.mp.Isothermal(einstein_radius=0.8), al.mp.Isothermal(einstein_radius=0.8)),
+        (al.mp.NFWMCRLudlowSph(), al.mp.NFWMCRLudlowSph()),
+        # A subclass which fixes a parameter, and a profile whose light may differ between bands.
+        (al.mp.Exponential(), al.mp.Sersic(sersic_index=1.0)),
+        (al.lmp.Sersic(), al.mp.Sersic()),
+        (
+            af.Model(
+                al.mp.Isothermal,
+                centre=(0.0, 0.0),
+                ell_comps=(0.0, 0.0),
+                einstein_radius=np.float64(0.8),
+            ),
+            al.mp.Isothermal(einstein_radius=0.8),
+        ),
+    ],
+)
+def test__r5_2__fixed_mass_profiles_which_are_the_same_pass(mass_0, mass_1):
+    model = _joint_model(_base_model(), total=2)
+    model.datasets[0].galaxies.lens.mass = mass_0
+    model.datasets[1].galaxies.lens.mass = mass_1
+
+    joint_model_check(model=model, band_list=[0, 1])
+
+
 def test__r5_2__light_may_differ_between_bands_but_not_within_one():
     base = _base_model()
     base.galaxies.lens.bulge = af.Model(
@@ -800,17 +1000,6 @@ def test__mismatched_meshes_and_planes_raise():
         )
 
 
-def test__rectangular_mesh_raises():
-    model = _joint_model(
-        _base_model(mesh=al.mesh.RectangularUniform(shape=(3, 3))), total=2
-    )
-
-    with pytest.raises(aa.exc.MeshException, match="Delaunay family"):
-        _joint_analysis(_dataset_list()[:2], adapt=False).modify_before_fit(
-            paths=None, model=model
-        )
-
-
 def test__pixelized_source_without_positions_raises(monkeypatch):
     from autonerves import conf
 
@@ -849,11 +1038,14 @@ def _interferometer():
     )
 
 
-@pytest.mark.parametrize("joint_leads", [True, False])
+@pytest.mark.parametrize(
+    "name, joint_leads",
+    [("Delaunay", True), ("Delaunay", False), ("RectangularUniform", True)],
+)
 def test__factor_graph__interferometer_and_joint_share_one_mesh(
-    joint_leads, monkeypatch
+    name, joint_leads, monkeypatch
 ):
-    base = _base_model()
+    base = _base_model(mesh=_mesh(name))
     base.galaxies.lens.bulge = None
     model = _joint_model(base, total=2)
 
@@ -1213,3 +1405,189 @@ def test__aggregator__fit_which_is_not_joint_raises():
 
     with pytest.raises(al.exc.AnalysisException, match="FitImagingAgg"):
         al.agg._fit_imaging_joint_from(fit=fit)
+
+
+# ===================================================================
+# Adapt images of the next fit
+# ===================================================================
+
+
+# In the source plane, away from the centre of the source every band sees.
+CLUMP = (0.25, 0.2)
+
+IMAGE_MESH = al.image_mesh.HilbertSNR(pixels=60, edge_pixels=10)
+
+
+def _result_with_clump(kind="pixelized"):
+    """
+    The result of a joint fit of the exposures of `TRANSFORMS`, in two bands. The datasets are images of a lensed
+    source, which in the second band (the shifted and rolled datasets) also has a clump at `CLUMP`.
+    """
+    model = _joint_model(_base_model(kind), total=3)
+    instance = model.instance_from_prior_medians()
+
+    dataset_list = []
+
+    for index, dataset in enumerate(_dataset_list()):
+        light = {"bulge": al.lp.Gaussian(centre=(0.0, 0.0), intensity=3.0, sigma=0.1)}
+
+        if index > 0:
+            light["clump"] = al.lp.Gaussian(centre=CLUMP, intensity=6.0, sigma=0.08)
+
+        lens = instance.datasets[index].galaxies.lens
+        tracer = al.Tracer(
+            galaxies=[
+                al.Galaxy(redshift=0.5, mass=lens.mass, shear=lens.shear),
+                al.Galaxy(redshift=1.0, **light),
+            ]
+        )
+        grid = instance.datasets[index].dataset_model.transformed_grid_from(
+            aa.Grid2D.from_mask(dataset.mask)
+        )
+        noise = np.random.default_rng(index).normal(0.0, dataset.noise_map.array)
+
+        dataset_list.append(
+            al.Imaging(
+                data=al.Array2D(
+                    values=np.asarray(tracer.image_2d_from(grid=grid).array) + noise,
+                    mask=dataset.mask,
+                ),
+                noise_map=dataset.noise_map,
+                psf=dataset.psf,
+                over_sample_size_lp=1,
+                over_sample_size_pixelization=1,
+            )
+        )
+
+    analysis = _joint_analysis(dataset_list, band_list=["g", "r", "r"])
+    analysis.modify_before_fit(paths=None, model=model)
+
+    return al.ResultImagingJoint(
+        samples_summary=SimpleNamespace(instance=instance),
+        paths=None,
+        analysis=analysis,
+    )
+
+
+@pytest.mark.parametrize("kind", ["pixelized", "linear", "parametric"])
+def test__fit_on_dataset_from__shifted_and_rolled_band_on_the_reference_grid(kind):
+    fit = _result_with_clump(kind).max_log_likelihood_fit
+
+    for index in range(3):
+        own = fit.fit_list[index].galaxy_model_image_dict
+        images = fit.fit_on_dataset_from(index, index).galaxy_model_image_dict
+
+        for galaxy, image in images.items():
+            assert _rel(image.array, own[galaxy].array) <= 1.0e-10
+
+    images = fit.fit_on_dataset_from(index=1, dataset_index=0).galaxy_model_image_dict
+    source = [g for g in fit.tracer_list[1].galaxies if g.redshift == 1.0][0]
+
+    if kind == "pixelized":
+        mapper = _mapper(fit.fit_list[0])
+        matrix = fit.dataset_list[0].psf.convolved_mapping_matrix_from(
+            mapping_matrix=mapper.mapping_matrix, mask=fit.dataset_list[0].mask
+        )
+        expected = np.asarray(matrix) @ np.asarray(
+            fit.source_reconstruction_dict["r"]
+        )
+    else:
+        # The band's solved light profiles as ordinary ones, ray-traced from the reference dataset's grid.
+        expected_fit = al.FitImaging(
+            dataset=fit.dataset_list[0],
+            tracer=fit.model_obj_linear_light_profiles_to_light_profiles_list[1],
+        )
+        expected = [
+            image.array
+            for galaxy, image in expected_fit.galaxy_model_image_dict.items()
+            if galaxy.redshift == 1.0
+        ][0]
+
+    assert _rel(images[source].array, expected) <= 1.0e-8
+
+
+def test__adapt_images_list_from__combine_bands__mesh_covers_light_of_another_band():
+    result = _result_with_clump()
+
+    default, combined = [
+        result.adapt_images_list_from({"source": IMAGE_MESH}, combine_bands=combine)
+        for combine in (False, True)
+    ]
+
+    def points_near_clump(adapt_images):
+        mesh_grid = adapt_images.galaxy_name_image_plane_mesh_grid_dict[SOURCE_PATH]
+        traced = result.max_log_likelihood_fit.tracer_list[0].traced_grid_2d_list_from(
+            grid=al.Grid2DIrregular(mesh_grid.array[: IMAGE_MESH.pixels])
+        )[-1]
+        distance = np.sqrt(np.sum((np.asarray(traced.array) - CLUMP) ** 2, axis=1))
+        return int(np.sum(distance < 0.15))
+
+    assert points_near_clump(combined[0]) >= 1.5 * points_near_clump(default[0])
+
+    for index, (images, expected) in enumerate(zip(combined, default)):
+        assert (images.galaxy_name_image_plane_mesh_grid_dict is None) == (index > 0)
+        assert np.array_equal(
+            images.galaxy_name_image_dict[SOURCE_PATH].array,
+            expected.galaxy_name_image_dict[SOURCE_PATH].array,
+        )
+
+
+def test__adapt_images_list_from__default_equals_the_recipe_of_the_examples():
+    """
+    The mesh and images which `multi_dataset/features/slam/joint.py` of the workspace makes from a result.
+    """
+    result = _result_with_clump()
+
+    for index, (fit, adapt_images) in enumerate(
+        zip(result.fit_list, result.adapt_images_list_from({"source": IMAGE_MESH}))
+    ):
+        snr_map = fit.subtracted_signal_to_noise_maps_of_galaxies_dict[
+            result.instance.datasets[index].galaxies.source
+        ]
+
+        assert np.array_equal(
+            adapt_images.galaxy_name_image_dict[SOURCE_PATH].array,
+            al.soft_snr_maps_from({SOURCE_PATH: snr_map})[SOURCE_PATH].array,
+        )
+
+        if index == 0:
+            assert np.array_equal(
+                adapt_images.galaxy_name_image_plane_mesh_grid_dict[SOURCE_PATH].array,
+                IMAGE_MESH.image_plane_mesh_grid_from(
+                    mask=fit.dataset.mask, adapt_data=snr_map
+                ).array,
+            )
+
+
+def test__aggregator__rebuilds_a_fit_on_the_combined_mesh(tmp_path, monkeypatch):
+    previous = _result_with_clump()
+
+    mesh = al.mesh.Delaunay(
+        pixels=IMAGE_MESH.pixels, zeroed_pixels=IMAGE_MESH.edge_pixels
+    )
+
+    analysis = al.AnalysisImagingJoint(
+        dataset_list=previous.analysis.dataset_list,
+        band_list=["g", "r", "r"],
+        adapt_images_list=previous.adapt_images_list_from(
+            {"source": IMAGE_MESH}, combine_bands=True
+        ),
+        settings=SETTINGS,
+        use_jax=False,
+        raise_inversion_positions_likelihood_exception=False,
+    )
+
+    result, aggregator = _search_output(
+        tmp_path,
+        monkeypatch,
+        analysis,
+        _joint_model(
+            _base_model(mesh=mesh, regularization=al.reg.AdaptSplit), total=3
+        ),
+    )
+
+    ((fit,),) = al.agg.FitImagingJointAgg(
+        aggregator=aggregator
+    ).max_log_likelihood_gen_from()
+
+    assert _rel(fit.log_evidence, result.max_log_likelihood_fit.log_evidence) <= 1.0e-8

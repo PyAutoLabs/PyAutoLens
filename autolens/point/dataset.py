@@ -34,6 +34,7 @@ _BASE_HEADERS = ["name", "y", "x", "positions_noise"]
 _FLUX_HEADERS = ["flux", "flux_noise"]
 _TIME_DELAY_HEADERS = ["time_delay", "time_delay_noise"]
 _REDSHIFT_HEADERS = ["redshift"]
+_SKY_FRAME_HEADERS = ["sky_frame"]
 
 
 class PointDataset:
@@ -50,6 +51,7 @@ class PointDataset:
         ] = None,
         redshift: Optional[float] = None,
         image_ids: Optional[List[str]] = None,
+        sky_frame: str = "unknown",
     ):
         """
         A collection of the data component that can be used for point-source model-fitting, for example fitting the
@@ -91,6 +93,10 @@ class PointDataset:
         image_ids
             Catalogue identifiers in observed position order, unique within this family. Family fit
             figures use these labels when supplied. The optional CSV column is ``image_id``.
+        sky_frame
+            The sky frame of the positions (see the ``sky_frame`` property): ``"unknown"`` (the default) or
+            ``"north_up"``, which declares that +y is north and +x is west. It is used only to draw a north arrow
+            on plots of the positions and does not change the fit.
         """
 
         self.name = name
@@ -142,6 +148,41 @@ class PointDataset:
         self.time_delays_noise_map = convert_to_array_irregular(time_delays_noise_map)
 
         self.redshift = float(redshift) if redshift is not None else None
+        self.sky_frame = sky_frame
+
+    # The class-level default keeps a dataset pickled before ``sky_frame`` existed at ``"unknown"``.
+    _sky_frame = "unknown"
+
+    @property
+    def __exclude_fields__(self):
+        """
+        Constructor arguments left out of ``to_dict``: ``sky_frame`` when it is ``"unknown"``, so the JSON of a
+        default dataset is exactly what it was before frames existed. A known frame is written.
+        """
+        return ("sky_frame",) if self._sky_frame == "unknown" else ()
+
+    @property
+    def sky_frame(self) -> str:
+        """
+        The sky frame of the positions: ``"north_up"`` (+y north, +x west, so east is left) when the user declares
+        it, otherwise ``"unknown"``.
+
+        Positions are plain (y,x) coordinates with no header to read a frame from, so it is never inferred. For
+        positions measured on a loaded image, pass the frame of that image or its dataset, e.g.
+        ``sky_frame=imaging.sky_frame``. Positions with +x east (e.g. offsets of increasing right ascension) are
+        not ``"north_up"`` until the sign of x is flipped.
+        """
+        return self._sky_frame
+
+    @sky_frame.setter
+    def sky_frame(self, value: str):
+        from autoarray.structures.arrays.orientation import SKY_FRAMES
+
+        if value not in SKY_FRAMES:
+            raise ValueError(
+                f"sky_frame={value!r} is not recognised; use one of {SKY_FRAMES}."
+            )
+        self._sky_frame = value
 
     @property
     def info(self) -> str:
@@ -255,12 +296,13 @@ def output_to_csv(datasets: List[PointDataset], file_path: str):
     image.
 
     The base columns (``name, y, x, positions_noise``) are always written.  The
-    optional ``image_id``, ``flux``/``flux_noise``, ``time_delay``/``time_delay_noise`` and
-    ``redshift`` columns are included when *any* dataset in ``datasets`` carries
-    those values; datasets that do not carry them leave those cells blank.
+    optional ``image_id``, ``flux``/``flux_noise``, ``time_delay``/``time_delay_noise``,
+    ``redshift`` and ``sky_frame`` columns are included when *any* dataset in ``datasets``
+    carries those values (for ``sky_frame``, a known frame); datasets that do not carry
+    them leave those cells blank.
 
-    When written, every row in a given ``name`` group repeats the same ``redshift``
-    value — the source redshift is a per-source property, not per-image.
+    When written, every row in a given ``name`` group repeats the same ``redshift`` and
+    ``sky_frame`` — they are per-source properties, not per-image.
 
     This is the hand-editable / spreadsheet form preferred for strong-lens cluster
     workflows with tens or hundreds of multiply-imaged sources.  For exact
@@ -269,6 +311,7 @@ def output_to_csv(datasets: List[PointDataset], file_path: str):
     include_flux = any(d.fluxes is not None for d in datasets)
     include_time_delay = any(d.time_delays is not None for d in datasets)
     include_redshift = any(d.redshift is not None for d in datasets)
+    include_sky_frame = any(d.sky_frame != "unknown" for d in datasets)
 
     headers = list(_BASE_HEADERS)
     include_ids = any(d.image_ids is not None for d in datasets)
@@ -280,6 +323,8 @@ def output_to_csv(datasets: List[PointDataset], file_path: str):
         headers += _TIME_DELAY_HEADERS
     if include_redshift:
         headers += _REDSHIFT_HEADERS
+    if include_sky_frame:
+        headers += _SKY_FRAME_HEADERS
 
     rows = []
     for dataset in datasets:
@@ -314,6 +359,10 @@ def output_to_csv(datasets: List[PointDataset], file_path: str):
             if include_redshift:
                 row["redshift"] = (
                     "" if dataset.redshift is None else dataset.redshift
+                )
+            if include_sky_frame:
+                row["sky_frame"] = (
+                    "" if dataset.sky_frame == "unknown" else dataset.sky_frame
                 )
             rows.append(row)
 
@@ -364,6 +413,19 @@ def _group_redshift(
     return values[0]
 
 
+def _group_sky_frame(group_rows: List[dict], group_name: str) -> str:
+    frames = {row.get("sky_frame") or "unknown" for row in group_rows}
+
+    if len(frames) > 1:
+        raise ValueError(
+            f"CSV group {group_name!r} has inconsistent 'sky_frame' values "
+            f"{sorted(frames)!r}; the sky frame must be identical across all of its "
+            f"image rows."
+        )
+
+    return frames.pop()
+
+
 def list_from_csv(file_path: str) -> List[PointDataset]:
     """
     Load a list of ``PointDataset`` objects from a CSV written by
@@ -378,7 +440,8 @@ def list_from_csv(file_path: str) -> List[PointDataset]:
 
     The optional ``redshift`` column is per-source (not per-image): every row within
     a group must share the same value.  A group with mixed or differing redshifts is
-    rejected with a ``ValueError``.
+    rejected with a ``ValueError``.  The optional ``sky_frame`` column follows the same
+    rule; when it is absent or blank the frame is ``"unknown"``.
     """
     rows = csvable.list_from_csv(file_path)
 
@@ -449,6 +512,7 @@ def list_from_csv(file_path: str) -> List[PointDataset]:
                 time_delays_noise_map=time_delays_noise_map,
                 redshift=redshift,
                 image_ids=ids if any(ids) else None,
+                sky_frame=_group_sky_frame(group_rows, name),
             )
         )
 

@@ -134,6 +134,34 @@ def finish_panel(ax, title: str, extent, scale: float = 1.0):
     scale_fonts(ax, scale)
 
 
+def draw_north_arrow_from(ax, records, image=None) -> bool:
+    """
+    Draws the shared north arrow (``autoarray.plot.utils.draw_north_arrow``) on a positions panel whose limits are
+    set, and returns whether it was drawn.
+
+    It is drawn only when the panel's sky frame is known to be north-up: the frame of the ``image`` under the
+    positions when there is one, otherwise the frame every one of the ``records`` declares
+    (``PointDataset.sky_frame``). The config switch ``general.north_arrow`` turns it off.
+    """
+    from autoarray.plot.utils import _conf_north_arrow, draw_north_arrow
+    from autoarray.structures.arrays.orientation import (
+        SKY_FRAME_NORTH_UP,
+        sky_frame_from,
+    )
+
+    if image is not None:
+        north_up = sky_frame_from(image) == SKY_FRAME_NORTH_UP
+    else:
+        north_up = all(record.sky_frame == SKY_FRAME_NORTH_UP for record in records)
+
+    if not north_up or not _conf_north_arrow():
+        return False
+
+    # These panels are always drawn with +y up, whatever `imshow_origin` is.
+    draw_north_arrow(ax, [*ax.get_xlim(), *ax.get_ylim()], origin_imshow="upper")
+    return True
+
+
 def _prefix(title_prefix: Optional[str]) -> str:
     return f"{title_prefix.rstrip()} " if title_prefix else ""
 
@@ -276,16 +304,22 @@ def label_records(ax, extent, records, extra_points=(), extra_labels=(), obstacl
     )
 
 
-def legend_location_from(extent, points) -> str:
+def legend_location_from(extent, points, north_arrow: bool = False) -> str:
     """
     The emptiest corner of a panel for its legend (the source-plane panel's corner ranking), so a legend never lands
-    over the images, the model or the mass centres.
+    over the images, the model or the mass centres. With a ``north_arrow`` the lower right corner, which holds it, is
+    never used.
     """
     from autolens.point.plot import source_plane_panel as spp
 
     points = np.asarray(points, dtype=float).reshape(-1, 2)
-    (corner, _), *_ = spp.ranked_corners_from(extent, points, size=0.4)
-    return spp.CORNER_LOCATIONS[corner]
+    locations = [
+        spp.CORNER_LOCATIONS[corner]
+        for corner, _ in spp.ranked_corners_from(extent, points, size=0.4)
+    ]
+    if north_arrow:
+        locations.remove("lower right")
+    return locations[0]
 
 
 # ---------------------------------------------------------------------------
@@ -658,6 +692,7 @@ def draw_dataset_positions(
         handles = [_cluster_family_handle(record, record.color, False)]
     draw_noise_circles(ax, records)
     finish_panel(ax, title, extent, scale)
+    north_arrow = draw_north_arrow_from(ax, records)
     if family_index is None:
         label_records(ax, extent, records)
     else:
@@ -672,7 +707,11 @@ def draw_dataset_positions(
     observed = np.vstack([r.observed for r in records])
     ax.legend(
         handles=handles,
-        loc=legend_location_from(extent, observed) if len(records) == 1 else "best",
+        loc=(
+            legend_location_from(extent, observed, north_arrow=north_arrow)
+            if len(records) == 1
+            else "best"
+        ),
         fontsize=LEGEND_KWARGS["fontsize"] * scale,
         framealpha=LEGEND_KWARGS["framealpha"],
         markerscale=LEGEND_KWARGS["markerscale"],
@@ -778,6 +817,7 @@ def draw_fit_positions(
     draw_noise_circles(ax, records)
     draw_model_and_residuals(ax, records, model_size)
     finish_panel(ax, title, extent, scale)
+    north_arrow = draw_north_arrow_from(ax, records)
 
     extra_points, extra_labels = [], []
     for record in records:
@@ -831,7 +871,11 @@ def draw_fit_positions(
             + models
             + [mass_centres, _curve_points(records, curves)]
         )
-        ax.legend(handles=handles, loc=legend_location_from(extent, drawn), **kwargs)
+        ax.legend(
+            handles=handles,
+            loc=legend_location_from(extent, drawn, north_arrow=north_arrow),
+            **kwargs,
+        )
 
 
 def _cluster_curves(ax, records, curves, on_image, fallback_lines):
@@ -965,6 +1009,7 @@ def _cluster_overview(
     if on_image:
         draw_cluster_image(ax, image)
     angular_axes(ax, centre, half)
+    draw_north_arrow_from(ax, records, image=image)
     extent = [*ax.get_xlim(), *ax.get_ylim()]
     title = "Cluster fit on the observed image" if on_image else "Cluster fit overview"
     if not is_fit:
@@ -1526,7 +1571,8 @@ def plot_image_with_points(
 
     fig, ax = subplots(1, 1, figsize=figsize_from(records))
     plot_array(
-        array=image, ax=ax, colormap="gray", use_log10=use_log10_from(image, multi), title=title
+        array=image, ax=ax, colormap="gray", use_log10=use_log10_from(image, multi), title=title,
+        north_arrow=True,
     )
     scale_fonts(ax, scale)
     for other in fig.axes[1:]:

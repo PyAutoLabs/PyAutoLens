@@ -138,12 +138,21 @@ class FitImagingJoint(ag.FitImagingJoint):
                 )
 
     def _fit_imaging_from(
-        self, index: int, preloads: Optional[aa.PreloadsImaging] = None
+        self,
+        index: int,
+        preloads: Optional[aa.PreloadsImaging] = None,
+        dataset_index: Optional[int] = None,
     ) -> FitImaging:
+        """
+        The fit of the tracer of dataset `index` to that dataset, or to dataset `dataset_index` if it is given.
+        """
+        if dataset_index is None:
+            dataset_index = index
+
         return FitImaging(
-            dataset=self.dataset_list[index],
+            dataset=self.dataset_list[dataset_index],
             tracer=self.tracer_list[index],
-            dataset_model=self.dataset_model_list[index],
+            dataset_model=self.dataset_model_list[dataset_index],
             adapt_images=self.adapt_images_list[index],
             settings=self.settings,
             xp=self._xp,
@@ -199,35 +208,10 @@ class FitImagingJoint(ag.FitImagingJoint):
             source_plane_mesh_grid_relocated=True,
         )
 
-    @functools.cached_property
-    def _fit_list_and_inversion(self):
+    @staticmethod
+    def _dataset_inversion_from(fit: FitImaging) -> aa.AbstractInversion:
         """
-        Every dataset's `FitImaging`, on the shared mesh, and the joint inversion of their inversions, whose view
-        for each dataset is then given to its fit.
+        The dataset's own inversion of a fit, built through `tracer_to_inversion` for the reason PyAutoGalaxy's builds
+        it through `galaxies_to_inversion`.
         """
-        preloads = self.reference_preloads
-
-        fit_list = [
-            self._fit_imaging_from(index=index, preloads=preloads)
-            for index in range(self.total_datasets)
-        ]
-
-        if self.solve_plan is None:
-            return fit_list, None
-
-        # The dataset's own inversion is built through `tracer_to_inversion`, not `fit.inversion`, so the fit's
-        # cached `inversion` is the joint view set below, never the dataset's own solution.
-        inversion_list = [fit.tracer_to_inversion.inversion for fit in fit_list]
-
-        inversion = aa.JointInversion(
-            inversion_list=inversion_list,
-            plan=self.solve_plan,
-            flux_scale_list=self.flux_scale_list,
-            cross_regularization_list=self.cross_regularization_list,
-            xp=self._xp,
-        )
-
-        for fit, view in zip(fit_list, inversion.inversion_view_list):
-            fit._inversion = view
-
-        return fit_list, inversion
+        return fit.tracer_to_inversion.inversion

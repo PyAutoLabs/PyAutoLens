@@ -51,7 +51,9 @@ def clear_hessian_cache():
 def set_config_path(request):
     conf.instance.push(
         new_path=directory / "config",
-        output_path=directory / "output",
+        # Tests in different files write the same paths (an unnamed `DirectoryPaths()`), so each pytest-xdist
+        # worker has its own folder. The variable is unset in a serial run, which uses `output` itself.
+        output_path=directory / "output" / os.environ.get("PYTEST_XDIST_WORKER", ""),
     )
 
 
@@ -61,7 +63,8 @@ def remove_logs():
     for d, _, files in os.walk(directory):
         for file in files:
             if file.endswith(".log"):
-                os.remove(Path(d) / file)
+                # another pytest-xdist worker may have removed it first
+                (Path(d) / file).unlink(missing_ok=True)
 
 
 ############

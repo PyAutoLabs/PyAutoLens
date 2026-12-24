@@ -50,6 +50,74 @@ def test__figure_of_merit__matches_correct_fit_given_galaxy_profiles(interferome
     assert fit.log_likelihood == analysis_log_likelihood
 
 
+@pytest.mark.parametrize(
+    "dataset_model",
+    [
+        al.DatasetModel(grid_offset=(0.5, -0.3)),
+        al.DatasetModel(grid_offset=(0.5, -0.3), grid_rotation_angle=30.0),
+        al.DatasetModel(grid_linear_map=((1.0, 0.1), (-0.05, -0.9))),
+    ],
+)
+def test__dataset_model__fit_equals_direct_fit(interferometer_7, dataset_model):
+    galaxy = al.Galaxy(
+        redshift=0.5, light=al.lp.Sersic(centre=(0.2, 0.1), intensity=0.1)
+    )
+
+    def instance_from(**kwargs):
+        model = af.Collection(galaxies=af.Collection(galaxy=galaxy), **kwargs)
+        return model.instance_from_unit_vector([])
+
+    analysis = al.AnalysisInterferometer(dataset=interferometer_7, use_jax=False)
+
+    instance = instance_from(dataset_model=dataset_model)
+
+    fit = al.FitInterferometer(
+        dataset=interferometer_7,
+        tracer=al.Tracer(galaxies=list(instance.galaxies)),
+        dataset_model=dataset_model,
+    )
+
+    log_likelihood = analysis.log_likelihood_function(instance=instance)
+
+    assert log_likelihood == fit.log_likelihood
+
+    # A model with no `dataset_model` and one with the default give the same likelihood, which the transform changes.
+    log_likelihood_none = analysis.log_likelihood_function(instance=instance_from())
+    log_likelihood_default = analysis.log_likelihood_function(
+        instance=instance_from(dataset_model=al.DatasetModel())
+    )
+
+    assert log_likelihood_none == log_likelihood_default
+    assert abs(log_likelihood - log_likelihood_none) > 1.0e-3
+
+
+def test__dataset_model__free_grid_offset_changes_likelihood(interferometer_7):
+    dataset_model = af.Model(al.DatasetModel)
+    dataset_model.grid_offset.grid_offset_0 = af.UniformPrior(
+        lower_limit=-1.0, upper_limit=1.0
+    )
+
+    galaxy = al.Galaxy(
+        redshift=0.5, light=al.lp.Sersic(centre=(0.2, 0.1), intensity=0.1)
+    )
+    model = af.Collection(
+        galaxies=af.Collection(galaxy=galaxy), dataset_model=dataset_model
+    )
+
+    assert model.prior_count == 1
+
+    analysis = al.AnalysisInterferometer(dataset=interferometer_7, use_jax=False)
+
+    log_likelihood_list = [
+        analysis.log_likelihood_function(
+            instance=model.instance_from_vector(vector=[grid_offset])
+        )
+        for grid_offset in (0.0, 0.5)
+    ]
+
+    assert abs(log_likelihood_list[0] - log_likelihood_list[1]) > 1.0e-3
+
+
 def test__positions__likelihood_overwrite__changes_likelihood(
     interferometer_7, mask_2d_7x7
 ):
@@ -187,6 +255,105 @@ def test__shared_state_from__populates_mesh_geometry_fields(interferometer_7):
     shared = analysis.shared_state_from(instance=instance)
     assert shared.source_plane_mesh_grid is not None
     assert shared.image_plane_mesh_grid is not None
+
+
+OFFSET = {"grid_offset": (0.5, -0.3), "grid_rotation_angle": 30.0}
+
+
+def _shared_analysis_and_instances(dataset, dataset_model, other_dataset_model):
+    """
+    A datacube channel, and the instances of the lead channel and another one with these `dataset_model`s.
+    """
+    analysis = al.AnalysisInterferometer(
+        dataset=dataset, use_jax=False, shared_preloads=True
+    )
+
+    instances = []
+
+    for values in (dataset_model, other_dataset_model):
+        model = _pixelization_model()
+        if values is not None:
+            model.dataset_model = al.DatasetModel(**values)
+        instances.append(model.instance_from_unit_vector([]))
+
+    return analysis, *instances
+
+
+@requires_jax
+@pytest.mark.parametrize(
+    "dataset_model, other_dataset_model",
+    [
+        (None, {}),
+        (OFFSET, OFFSET),
+        (OFFSET, {**OFFSET, "grid_linear_map": ((1.0, 0.0), (0.0, 1.0))}),
+    ],
+)
+def test__shared_state_from__same_grid_transform__log_likelihood_unchanged(
+    interferometer_7, dataset_model, other_dataset_model
+):
+    analysis, lead_instance, instance = _shared_analysis_and_instances(
+        dataset=interferometer_7.apply_sparse_operator(use_jax=False),
+        dataset_model=dataset_model,
+        other_dataset_model=other_dataset_model,
+    )
+
+    shared = analysis.shared_state_from(instance=lead_instance)
+
+    assert analysis.log_likelihood_function(
+        instance=instance, shared=shared
+    ) == pytest.approx(analysis.log_likelihood_function(instance=instance), rel=1.0e-8)
+
+
+@requires_jax
+@pytest.mark.parametrize(
+    "dataset_model, other_dataset_model",
+    [
+        (None, OFFSET),
+        (OFFSET, None),
+        ({}, {"grid_linear_map": ((1.0, 0.1), (0.0, 1.0))}),
+    ],
+)
+def test__shared_state_from__other_grid_transform__raises(
+    interferometer_7, dataset_model, other_dataset_model
+):
+    analysis, lead_instance, instance = _shared_analysis_and_instances(
+        dataset=interferometer_7.apply_sparse_operator(use_jax=False),
+        dataset_model=dataset_model,
+        other_dataset_model=other_dataset_model,
+    )
+
+    shared = analysis.shared_state_from(instance=lead_instance)
+
+    # Not a `FitException`, which the search would resample.
+    with pytest.raises(exc.AnalysisException, match="shared_preloads"):
+        analysis.log_likelihood_function(instance=instance, shared=shared)
+
+
+@requires_jax
+def test__shared_state_from__free_grid_transform__jax_tracers(interferometer_7):
+    import jax
+
+    analysis = al.AnalysisInterferometer(dataset=interferometer_7, use_jax=False)
+
+    def check(lead_offset, offset):
+        shared = aa.PreloadsInterferometer()
+        shared.dataset_model = al.DatasetModel(grid_offset=(lead_offset, 0.0))
+
+        instance = af.ModelInstance()
+        instance.dataset_model = al.DatasetModel(grid_offset=(offset, 0.0))
+
+        analysis._raise_if_shared_grid_transform_differs(
+            instance=instance, shared=shared
+        )
+
+        return offset
+
+    # The factors share a prior, so the traced offsets are one object.
+    jax.make_jaxpr(lambda offset: check(offset, offset))(0.1)
+
+    # Each factor has its own prior, so the traced offsets cannot be known to be equal.
+    with pytest.raises(exc.AnalysisException, match="shared_preloads"):
+        jax.make_jaxpr(check)(0.1, 0.1)
 
 
 class _FitStub:
