@@ -53,6 +53,63 @@ def test__negative_kappa_from__loose_quad_matches_reference_and_is_negative():
     assert coarse == pytest.approx(reference, rel=0.05)
 
 
+@pytest.mark.parametrize("truncation_factor", [50.0, 100.0, 200.0, 1000.0])
+def test__tau_from_concentration__is_the_root_of_the_overdensity_equation(truncation_factor):
+    from scipy.optimize import brentq
+
+    def f(x):
+        return x**3 / (np.log(1.0 + x) - x / (1.0 + x))
+
+    concentrations = np.logspace(-0.5, 3.0, 15)
+    expected = [
+        brentq(
+            lambda tau: truncation_factor * f(tau) / (200.0 * f(c)) - 1.0,
+            1.0e-2 * c,
+            1.0e2 * c,
+            xtol=1.0e-13,
+        )
+        for c in concentrations
+    ]
+
+    tau = los._tau_from_concentration(concentrations, truncation_factor)
+
+    assert tau == pytest.approx(expected, rel=1.0e-10)
+
+
+@pytest.mark.parametrize(
+    "truncation_factor, c_scatter, expected",
+    [
+        (100.0, 0.15, -2.0474959644247845e-06),
+        (200.0, 0.15, -1.8099282379214436e-06),
+        (50.0, 0.3, -2.3340170802167288e-06),
+    ],
+)
+def test__negative_kappa_from__matches_the_nested_adaptive_integral(
+    truncation_factor, c_scatter, expected
+):
+    """
+    ``expected`` was computed by the previous implementation: an adaptive ``quad`` over concentration
+    nested in the one over mass, with an ``fsolve`` for the truncation radius at every point.
+    """
+    kappa = los.negative_kappa_from(
+        z_centre=0.45,
+        comoving_volume_per_arcsec2=1.0,
+        A_mf=-1.9,
+        B_mf=8.0,
+        A_mc=-3.0,
+        B_mc=40.0,
+        m_min=1e7,
+        m_max=1e10,
+        z_source=1.0,
+        truncation_factor=truncation_factor,
+        c_scatter=c_scatter,
+        cosmology=Planck15(),
+    )
+
+    # approx's default abs=1e-12 would allow 5e-7 relative on values this small
+    assert kappa == pytest.approx(expected, rel=1.0e-8, abs=0.0)
+
+
 def test__galaxies_from__test_mode_caps_halos_per_plane(monkeypatch):
     """
     Under ``PYAUTO_TEST_MODE`` ``galaxies_from`` must cap the halo population to
@@ -325,7 +382,7 @@ def test__mass_function_ab_from__mismatched_cosmology_astropy_raises():
     assert B == pytest.approx(8.108, abs=0.002)
 
 
-def test__los_sampler__mismatched_cosmology_raises(monkeypatch):
+def test__los_sampler__mismatched_cosmology_raises():
     """
     ``LOSSampler`` checks both ``cosmology`` and ``cosmology_astropy`` against
     ``cosmology_name_colossus`` when it computes the halo statistics with colossus, and raises a
@@ -352,8 +409,6 @@ def test__los_sampler__mismatched_cosmology_raises(monkeypatch):
         sampler.galaxies_from()
     assert "planck15" in str(exc.value)
 
-    # only that this does not raise is checked, so the convergence sheets need no full-accuracy integral
-    monkeypatch.setenv("PYAUTO_TEST_MODE", "2")
     mf, mc = _approx_coefficients(n_planes=9)
     los.LOSSampler(
         z_lens=0.5,

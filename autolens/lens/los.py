@@ -336,6 +336,44 @@ def _mass_ratio_from_concentration_and_tau(concentration, tau):
     return tau_factor / c_factor
 
 
+def _tau_from_concentration(concentration, truncation_factor):
+    """
+    The truncation scale tau = r_t / r_s of NFW halos with these concentrations, where ``r_t`` encloses a mean
+    density of ``truncation_factor`` times the critical density and ``r_200`` one of 200 times it.
+
+    With ``f(x) = x**3 / (ln(1 + x) - x / (1 + x))`` it is the root of
+    ``truncation_factor * f(tau) = 200 * f(concentration)``. ``ln f`` rises with ``ln x`` with a slope between 1 and 3
+    which itself only rises, so Newton's method in the logs converges from any start; it is vectorised over
+    ``concentration``.
+    """
+    concentration = np.asarray(concentration, dtype=float)
+
+    def ln_f_and_slope(x):
+        mass = np.log1p(x) - x / (1.0 + x)
+        return 3.0 * np.log(x) - np.log(mass), 3.0 - (x / (1.0 + x)) ** 2 / mass
+
+    target = ln_f_and_slope(concentration)[0] + np.log(200.0 / truncation_factor)
+    ln_tau = np.log(concentration)
+
+    for _ in range(50):
+        value, slope = ln_f_and_slope(np.exp(ln_tau))
+        step = (target - value) / slope
+        ln_tau = ln_tau + step
+        if not np.any(np.abs(step) > 1.0e-12):
+            break
+
+    return np.exp(ln_tau)
+
+
+# Nodes of the integral over the scatter in concentration, in units of the scatter. The integrand is a Gaussian times a
+# smooth function, for which this many Gauss-Legendre nodes over +-4 sigma reach rounding error.
+_SCATTER_NODES, _SCATTER_WEIGHTS = np.polynomial.legendre.leggauss(40)
+_SCATTER_NODES = 4.0 * _SCATTER_NODES
+_SCATTER_WEIGHTS = (
+    4.0 * _SCATTER_WEIGHTS * np.exp(-0.5 * _SCATTER_NODES**2) / np.sqrt(2.0 * np.pi)
+)
+
+
 def negative_kappa_from(
     z_centre,
     comoving_volume_per_arcsec2,
@@ -389,60 +427,33 @@ def negative_kappa_from(
     cosmology
         A ``LensingCosmology`` instance.
     quad_limit
-        Maximum number of adaptive subintervals for both the inner
-        (concentration) and outer (mass) ``scipy.integrate.quad`` calls.
-        Defaults to scipy's own default of ``50``. ``LOSSampler.galaxies_from``
-        lowers this under ``PYAUTO_TEST_MODE`` to make the double integral cheap
-        while still exercising the full integrand (the inner ``fsolve`` is the
-        dominant cost, so fewer subintervals is a ~50x speed-up).
+        Maximum number of adaptive subintervals of the ``scipy.integrate.quad``
+        over mass. Defaults to scipy's own default of ``50``;
+        ``LOSSampler.galaxies_from`` lowers it under ``PYAUTO_TEST_MODE``. The
+        integral over concentration has fixed nodes and does not use it.
     quad_epsrel
-        Relative error tolerance passed to both ``quad`` calls. Defaults to
-        scipy's own default of ``1.49e-8``; loosened under test mode.
+        Relative error tolerance of the same ``quad``. Defaults to scipy's own
+        default of ``1.49e-8``; loosened under test mode.
 
     Returns
     -------
     kappa_neg : float
         Negative convergence value (a negative number).
     """
-    from scipy.optimize import fsolve
-
     sigma_cr = cosmology.critical_surface_density_between_redshifts_solar_mass_per_kpc2_from(
         redshift_0=z_centre,
         redshift_1=z_source,
     )
     sigma_cr_mpc2 = sigma_cr * 1.0e6
 
-    def _solve_tau(c, delta_c, cti):
-        return cti / 3.0 * (c ** 3 / (np.log(1 + c) - c / (1 + c))) - delta_c
-
-    def _integrand_concentration(lgc, m, lgc_centre):
-        c_val = 10 ** lgc
-        delta_c = 200.0 / 3.0 * (
-            c_val ** 3 / (np.log(1.0 + c_val) - c_val / (1.0 + c_val))
-        )
-        tau = fsolve(_solve_tau, 10.0, args=(delta_c, truncation_factor))[0]
-        mass_ratio = _mass_ratio_from_concentration_and_tau(c_val, tau)
-
-        prob = (
-            1.0
-            / (np.sqrt(2.0 * np.pi) * c_scatter)
-            * np.exp(-((lgc - lgc_centre) ** 2) / (2.0 * c_scatter ** 2))
-        )
-        return mass_ratio * prob
-
     def _integrand_mass(m):
         lgc_centre = np.log10(A_mc * np.log10(m) + B_mc)
-        lgc_lo = lgc_centre - 4.0 * c_scatter
-        lgc_hi = lgc_centre + 4.0 * c_scatter
-
-        c_integral = quad(
-            _integrand_concentration,
-            lgc_lo,
-            lgc_hi,
-            args=(m, lgc_centre),
-            limit=quad_limit,
-            epsrel=quad_epsrel,
-        )[0]
+        concentrations = 10 ** (lgc_centre + c_scatter * _SCATTER_NODES)
+        mass_ratios = _mass_ratio_from_concentration_and_tau(
+            concentrations,
+            _tau_from_concentration(concentrations, truncation_factor),
+        )
+        c_integral = np.sum(_SCATTER_WEIGHTS * mass_ratios)
 
         dndm = 10 ** B_mf * m ** A_mf
         return dndm * m * c_integral
@@ -828,8 +839,7 @@ class LOSSampler:
 
         # ``PYAUTO_TEST_MODE`` (integration tests / workspace smoke runs) makes
         # the full LOS population prohibitively slow: a science run samples
-        # ~1100 halos (driving multi-plane ray tracing to ~90s) and the
-        # per-plane negative-kappa double integral costs ~3.8s/plane. Under test
+        # ~1100 halos (driving multi-plane ray tracing to ~90s). Under test
         # mode we cap the halos per plane and loosen the kappa integral, which
         # keeps both code paths exercised while collapsing the runtime so the
         # los_halos simulators finish well under the per-script timeout cap.
