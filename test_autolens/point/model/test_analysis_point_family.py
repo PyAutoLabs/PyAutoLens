@@ -15,7 +15,7 @@ call), and each factor reads its slice. These tests pin that:
   with different models, a NumPy likelihood);
 - the fallback-settings graph (`FactorGraphModel.fallback_analysis`) shares too, with the fallback solver.
 
-The JAX checks run in a subprocess, as in `test_analysis_point_gradient_mode.py` (JAX cannot unregister the pytree
+The JAX checks run in subprocesses, as in `test_analysis_point_gradient_mode.py` (JAX cannot unregister the pytree
 nodes a JAX `Fitness` registers).
 """
 
@@ -23,6 +23,7 @@ import logging
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -255,23 +256,30 @@ def _compare(fit_positions_cls, solver, n=2, solved=True, gradient=False, expect
         )
 
 
-def _check_jax():
-    import jax
-    import jax.numpy as jnp
-
-    jax.config.update("jax_enable_x64", True)
-
+def _check_source_plane():
     # source plane: two families (multi-plane), solved and free centre; one family (two planes)
     _compare(al.FitPositionsSourceSolved, None, gradient=True)
     _compare(al.FitPositionsSource, None, solved=False)
     _compare(al.FitPositionsSourceSolved, None, n=1)
     print("JAX_OK source_plane")
 
-    # image plane, certified solver: one batched solve; the fallback-settings graph shares too
+
+def _check_image_plane_gradient():
+    # image plane, certified solver: one batched solve
     _compare(al.FitPositionsImagePairRepeatSolved, _certified(), gradient=True)
+    print("JAX_OK image_plane_gradient")
+
+
+def _check_image_plane():
+    # the fallback-settings graph shares too
     _compare(al.FitPositionsImagePairAll, _certified(), solved=False)
     _compare(al.FitPositionsImagePairRepeatSolved, _certified(), fallback=True)
     print("JAX_OK image_plane")
+
+
+def _check_seeded():
+    import jax
+    import jax.numpy as jnp
 
     # the shared state seeds the fits: no fit evaluates its own precision tensor or back-trace
     from autolens.point.fit import solved as solved_module
@@ -301,6 +309,11 @@ def _check_jax():
         solved_module._precision_tensor_components_from = original
     assert calls["n"] == 0, calls
     print("JAX_OK seeded")
+
+
+def _check_fallback():
+    import jax
+    import jax.numpy as jnp
 
     # mass in two planes: every family on its own, logged once, same values
     records = []
@@ -333,6 +346,22 @@ def _check_jax():
     print("JAX_OK fallback")
 
 
+# Nearly all of a check's time is JAX tracing in Python, which no compile cache saves, and the checks are independent,
+# so they are spread over three subprocesses that run at the same time.
+JAX_CHECKS = {
+    "source_plane": _check_source_plane,
+    "image_plane_gradient": _check_image_plane_gradient,
+    "image_plane": _check_image_plane,
+    "seeded": _check_seeded,
+    "fallback": _check_fallback,
+}
+JAX_PROCESSES = [
+    ("image_plane_gradient",),
+    ("image_plane",),
+    ("source_plane", "seeded", "fallback"),
+]
+
+
 def test__jax_shared_matches_per_family(tmp_path):
     pytest.importorskip("jax")
 
@@ -341,24 +370,34 @@ def test__jax_shared_matches_per_family(tmp_path):
     env["PYAUTO_SKIP_WORKSPACE_VERSION_CHECK"] = "1"
     env.setdefault("JAX_PLATFORMS", "cpu")
 
-    result = subprocess.run(
-        [sys.executable, __file__, "jax", str(tmp_path)],
-        capture_output=True,
-        text=True,
-        cwd=tmp_path,
-        env=env,
-    )
-    assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
-    for check in ("source_plane", "image_plane", "seeded", "fallback"):
-        assert f"JAX_OK {check}" in result.stdout, result.stdout[-4000:]
+    def run(checks):
+        output_path = tmp_path / checks[0]
+        output_path.mkdir()
+        return subprocess.run(
+            [sys.executable, __file__, str(output_path), *checks],
+            capture_output=True,
+            text=True,
+            cwd=output_path,
+            env=env,
+        )
+
+    assert sorted(sum(JAX_PROCESSES, ())) == sorted(JAX_CHECKS)
+    with ThreadPoolExecutor(len(JAX_PROCESSES)) as pool:
+        results = list(pool.map(run, JAX_PROCESSES))
+
+    for checks, result in zip(JAX_PROCESSES, results):
+        assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
+        for check in checks:
+            assert f"JAX_OK {check}\n" in result.stdout, result.stdout[-4000:]
 
 
 if __name__ == "__main__":
+    import jax
+
     from autonerves import conf
 
-    conf.instance.push(new_path=TEST_DIR / "config", output_path=Path(sys.argv[2]))
+    conf.instance.push(new_path=TEST_DIR / "config", output_path=Path(sys.argv[1]))
+    jax.config.update("jax_enable_x64", True)
 
-    if sys.argv[1] == "jax":
-        _check_jax()
-    else:
-        raise ValueError(sys.argv[1])
+    for check in sys.argv[2:]:
+        JAX_CHECKS[check]()
