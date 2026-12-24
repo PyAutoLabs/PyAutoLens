@@ -92,8 +92,9 @@ def test__compute_critical_curve_lines__one_hessian__equals_uncached_separate_he
 
     expected = critical_curves._compute_critical_curve_lines(tracer, grid)
 
-    # The uncached path: 2 eigen values in the curves, 3 more in the area check and the caustics.
-    assert len(calls) == 5
+    # The uncached path: 2 eigen values in the curves, 3 more in the area check and the caustics. Each of the two
+    # `LensCalc` objects also gets the Hessian once, to find where the eigen values are complex.
+    assert len(calls) == 7
 
     expected_ip_lines, expected_ip_colors, expected_sp_lines, expected_sp_colors = expected
 
