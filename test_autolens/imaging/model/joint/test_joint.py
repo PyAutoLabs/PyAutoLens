@@ -768,6 +768,172 @@ def test__r5_2__shared_mass_field(in_collection):
         joint_model_check(model=model)
 
 
+def _cosmology_model(cosmology_0, cosmology_1):
+    """
+    A joint model of two datasets, each with its own cosmology (`None` for a model without one).
+    """
+    model = _joint_model(_base_model(), total=2)
+
+    for dataset_model, cosmology in zip(model.datasets, (cosmology_0, cosmology_1)):
+        if cosmology is not None:
+            dataset_model.cosmology = cosmology
+
+    return model
+
+
+class _ScaledCosmology(al.cosmo.FlatLambdaCDM):
+    """
+    A cosmology with the parameters of `FlatLambdaCDM` but other distances.
+    """
+
+    def angular_diameter_distance_kpc_z1z2(self, z1, z2, n_steps=8193, xp=np):
+        return 2.0 * super().angular_diameter_distance_kpc_z1z2(z1, z2, n_steps, xp)
+
+
+@pytest.mark.parametrize(
+    "cosmology_0, cosmology_1, name, value_0, value_1",
+    [
+        (
+            al.cosmo.FlatLambdaCDM(Om0=0.3),
+            al.cosmo.FlatLambdaCDM(Om0=0.5),
+            "Om0",
+            "0.3",
+            "0.5",
+        ),
+        # A model without a cosmology is fitted with that of the analysis, by default `Planck15`.
+        (None, al.cosmo.FlatLambdaCDM(H0=70.0), "H0", "67.74", "70.0"),
+        (al.cosmo.FlatLambdaCDM(H0=70.0), None, "H0", "70.0", "67.74"),
+        (
+            al.cosmo.FlatLambdaCDM(),
+            _ScaledCosmology(),
+            "__class__",
+            "FlatLambdaCDM",
+            "_ScaledCosmology",
+        ),
+    ],
+)
+@pytest.mark.parametrize("band_list", [None, [0, 1]])
+def test__r5_2__fixed_cosmologies_which_differ_raise(
+    cosmology_0, cosmology_1, name, value_0, value_1, band_list
+):
+    model = _cosmology_model(cosmology_0, cosmology_1)
+
+    with pytest.raises(al.exc.AnalysisException) as error:
+        joint_model_check(model=model, band_list=band_list)
+
+    message = str(error.value)
+
+    assert f"cosmology.{name} differs between datasets 0 and 1" in message
+    assert value_0 in message.split(f"datasets.0.cosmology.{name} is ")[1]
+    assert value_1 in message.split(f"datasets.1.cosmology.{name} is ")[1]
+    assert "R5.2" in message
+
+
+def test__r5_2__fixed_cosmologies_which_are_the_same_pass():
+    planck = al.cosmo.Planck15()
+    planck_parameters = al.cosmo.FlatLambdaCDM(
+        H0=67.74,
+        Om0=np.float64(0.3075),
+        Tcmb0=np.array(2.7255),
+        Neff=3.046,
+        m_nu=np.array([0.0, 0.0, 0.06]),
+        Ob0=0.0486,
+    )
+
+    # Distances already computed are cached on the cosmology, and are not one of its parameters.
+    used = al.cosmo.Planck15()
+    used.kpc_per_arcsec_from(redshift=0.5)
+
+    for cosmology_0, cosmology_1 in [
+        (planck, planck),
+        (planck, al.cosmo.Planck15()),
+        (planck, used),
+        (planck, None),
+        (None, al.cosmo.Planck15),
+        (al.cosmo.Planck15, planck),
+        (planck, planck_parameters),
+        (al.cosmo.FlatLambdaCDM(Om0=0.5), al.cosmo.FlatLambdaCDM(Om0=0.5)),
+        (_ScaledCosmology(), _ScaledCosmology()),
+    ]:
+        joint_model_check(model=_cosmology_model(cosmology_0, cosmology_1))
+
+
+def test__r5_2__model_without_cosmology_has_that_of_the_analysis():
+    """
+    The analysis passes its cosmology to the check, so a dataset whose model has none is compared with that.
+    """
+    cosmology = al.cosmo.FlatLambdaCDM(Om0=0.5)
+
+    model = _cosmology_model(None, al.cosmo.FlatLambdaCDM(Om0=0.5))
+    joint_model_check(model=model, cosmology=cosmology)
+
+    analysis = _joint_analysis(_dataset_list()[:2], cosmology=cosmology)
+    analysis.modify_before_fit(paths=None, model=model)
+
+    with pytest.raises(al.exc.AnalysisException, match="cosmology.H0"):
+        analysis.modify_before_fit(
+            paths=None, model=_cosmology_model(None, al.cosmo.Planck15())
+        )
+
+
+@pytest.mark.parametrize(
+    "mass_0, mass_1",
+    [
+        (al.mp.NFW, al.mp.gNFW),
+        (
+            lambda: al.lp_basis.Basis([al.mp.NFW()]),
+            lambda: al.lp_basis.Basis([al.mp.gNFW()]),
+        ),
+    ],
+)
+def test__r5_2__fixed_mass_profiles_of_different_classes_raise(mass_0, mass_1):
+    """
+    An `NFW` and a `gNFW` hold the same parameters.
+    """
+    base = _base_model()
+    base.galaxies.lens.mass = mass_0()
+    model = _joint_model(base, total=2)
+
+    joint_model_check(model=model)
+
+    model.datasets[1].galaxies.lens.mass = mass_1()
+
+    with pytest.raises(al.exc.AnalysisException) as error:
+        joint_model_check(model=model, band_list=[0, 1])
+
+    assert "galaxies.lens.mass" in str(error.value)
+    assert "__class__ differs between datasets 0 and 1" in str(error.value)
+    assert "nfw.NFW'" in str(error.value)
+    assert "gnfw.gNFW'" in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "mass_0, mass_1",
+    [
+        (al.mp.Isothermal(einstein_radius=0.8), al.mp.Isothermal(einstein_radius=0.8)),
+        (al.mp.NFWMCRLudlowSph(), al.mp.NFWMCRLudlowSph()),
+        # A subclass which fixes a parameter, and a profile whose light may differ between bands.
+        (al.mp.Exponential(), al.mp.Sersic(sersic_index=1.0)),
+        (al.lmp.Sersic(), al.mp.Sersic()),
+        (
+            af.Model(
+                al.mp.Isothermal,
+                centre=(0.0, 0.0),
+                ell_comps=(0.0, 0.0),
+                einstein_radius=np.float64(0.8),
+            ),
+            al.mp.Isothermal(einstein_radius=0.8),
+        ),
+    ],
+)
+def test__r5_2__fixed_mass_profiles_which_are_the_same_pass(mass_0, mass_1):
+    model = _joint_model(_base_model(), total=2)
+    model.datasets[0].galaxies.lens.mass = mass_0
+    model.datasets[1].galaxies.lens.mass = mass_1
+
+    joint_model_check(model=model, band_list=[0, 1])
+
+
 def test__r5_2__light_may_differ_between_bands_but_not_within_one():
     base = _base_model()
     base.galaxies.lens.bulge = af.Model(
