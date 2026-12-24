@@ -25,6 +25,7 @@ from autogalaxy.interferometer.model.analysis import interferometer_hdu_list_fro
 
 from autogalaxy.analysis.setup_util import SETUP_DEFAULT
 
+from autolens import exc
 from autolens.analysis.analysis.dataset import AnalysisDataset
 from autolens.analysis.analysis.setup import raise_if_setup_unresolved
 from autolens.analysis.exceptions import raise_fit_exception
@@ -39,6 +40,40 @@ logger.setLevel(level="INFO")
 
 
 _FIT_INTERFEROMETER_PYTREES_REGISTERED = False
+
+
+def _grid_transform_values_from(dataset_model: Optional[aa.DatasetModel]) -> list:
+    """
+    The numbers of a `dataset_model` which transform a dataset's grids (its offset, rotation angle and linear map), as
+    one flat list. The entries of a free parameter evaluated by JAX are tracers.
+    """
+    dataset_model = dataset_model or aa.DatasetModel()
+
+    grid_linear_map = dataset_model.grid_linear_map
+
+    if grid_linear_map is None:
+        grid_linear_map = ((1.0, 0.0), (0.0, 1.0))
+
+    return [
+        *dataset_model.grid_offset,
+        dataset_model.grid_rotation_angle,
+        *(value for row in grid_linear_map for value in row),
+    ]
+
+
+def _is_same_value(value, other) -> bool:
+    """
+    Whether two values are known to be equal. Two JAX tracers are only known to be equal if they are the same object,
+    which they are when two factors of a graph share the prior they come from.
+    """
+    if value is other:
+        return True
+
+    try:
+        return bool(value == other)
+    except Exception:
+        # A JAX tracer has no concrete value to compare.
+        return False
 
 
 class AnalysisInterferometer(AnalysisDataset):
@@ -178,6 +213,8 @@ class AnalysisInterferometer(AnalysisDataset):
 
         raise_if_setup_unresolved(analysis=self)
 
+        self._raise_if_shared_grid_transform_differs(instance=instance, shared=shared)
+
         log_likelihood_penalty = self.log_likelihood_penalty_from(
             instance=instance,
         )
@@ -214,6 +251,10 @@ class AnalysisInterferometer(AnalysisDataset):
         quantities really are channel-invariant (e.g. the narrow-emission-line regime where `uv_wavelengths` and
         `noise_map` are ~channel-invariant). Outside it, leave `shared_preloads=False` so each channel computes
         its own inversion.
+
+        The mapper and curvature matrix are computed on the lead factor's grids, transformed by its `dataset_model`.
+        They are only valid for channels with the same grid transform, so a factor whose `dataset_model` has another
+        offset, rotation or linear map raises an exception (`_raise_if_shared_grid_transform_differs`).
         """
         if not self.shared_preloads:
             return None
@@ -233,11 +274,56 @@ class AnalysisInterferometer(AnalysisDataset):
         # joint graph (e.g. an imaging factor when this interferometer analysis leads) can share
         # the source-plane mesh; they consume ONLY these fields (see `_preloads_scoped` on the
         # fits) because the mapper and curvature matrix embed this dataset's grids.
-        return aa.PreloadsInterferometer(
+        preloads = aa.PreloadsInterferometer(
             curvature_matrix=inversion.curvature_matrix,
             mapper_galaxy_dict=tracer_to_inversion.mapper_galaxy_dict,
             source_plane_mesh_grid=tracer_to_inversion.traced_mesh_grid_pg_list,
             image_plane_mesh_grid=tracer_to_inversion.image_plane_mesh_grid_pg_list,
+        )
+        # Set here because `PreloadsInterferometer` does not take it as an input. The other factors compare their own
+        # to it (`_raise_if_shared_grid_transform_differs`).
+        preloads.dataset_model = fit.dataset_model
+
+        return preloads
+
+    def _raise_if_shared_grid_transform_differs(self, instance: af.ModelInstance, shared):
+        """
+        Raise an `AnalysisException` if this factor would reuse a mapper and curvature matrix which the lead factor of
+        a datacube graph computed on grids with another transform (`dataset_model`).
+
+        They map the lead factor's grids to the source-plane, so reusing them would silently ignore this factor's own
+        offset, rotation or linear map. Shared state of another dataset type is not checked: only its source-plane
+        mesh is reused, onto which this factor maps its own transformed grids.
+
+        This is called outside the `try` of `log_likelihood_function` because it follows from the composition of the
+        model. Resampling cannot help, so the model-fit must stop.
+        """
+        if not isinstance(shared, aa.PreloadsInterferometer) or not hasattr(
+            shared, "dataset_model"
+        ):
+            return
+
+        transform_values, shared_transform_values = (
+            _grid_transform_values_from(dataset_model=dataset_model)
+            for dataset_model in (
+                self.dataset_model_via_instance_from(instance=instance),
+                shared.dataset_model,
+            )
+        )
+
+        if all(
+            _is_same_value(value, other)
+            for value, other in zip(transform_values, shared_transform_values)
+        ):
+            return
+
+        raise exc.AnalysisException(
+            "An AnalysisInterferometer reuses the inversion of the lead factor of its FactorGraphModel "
+            "(shared_preloads=True), but the two models do not have the same dataset_model grid transform "
+            "(grid_offset, grid_rotation_angle, grid_linear_map). The shared mapper and curvature matrix are computed "
+            "on the lead factor's grids, so they are not valid for this factor. Give every factor the same "
+            "dataset_model (the same fixed values or the same priors), or use shared_preloads=False so every factor "
+            "computes its own inversion."
         )
 
     def fit_from(
@@ -248,6 +334,10 @@ class AnalysisInterferometer(AnalysisDataset):
 
         This function is used in the `log_likelihood_function` to fit the model to the interferometer data and compute
         the log likelihood.
+
+        If the model has a `dataset_model`, its `grid_offset`, `grid_rotation_angle` and `grid_linear_map` are applied
+        to the real-space grids and to any image-plane mesh of the `adapt_images`, exactly as for imaging data. Its
+        `background_sky_level` has no effect, because an interferometer does not measure a uniform sky.
 
         Parameters
         ----------
@@ -272,13 +362,19 @@ class AnalysisInterferometer(AnalysisDataset):
             instance=instance,
         )
 
+        dataset_model = self.dataset_model_via_instance_from(instance=instance)
+
         adapt_images = self.adapt_images_via_instance_from(
-            instance=instance, galaxies=tracer.galaxies
+            instance=instance,
+            dataset_model=dataset_model,
+            galaxies=tracer.galaxies,
+            xp=self._xp,
         )
 
         return FitInterferometer(
             dataset=self.dataset,
             tracer=tracer,
+            dataset_model=dataset_model,
             adapt_images=adapt_images,
             settings=self.settings,
             xp=self._xp,
@@ -292,8 +388,8 @@ class AnalysisInterferometer(AnalysisDataset):
 
         ``dataset``, ``adapt_images`` and ``settings`` are constants per
         analysis — ride as aux so JAX does not recurse into them. Everything
-        else (``tracer`` and the autoarray wrappers it carries) is dynamic
-        per fit.
+        else (``tracer``, ``dataset_model`` and the autoarray wrappers they
+        carry) is dynamic per fit.
 
         Idempotent — guarded by the module-level
         ``_FIT_INTERFEROMETER_PYTREES_REGISTERED`` flag. See
