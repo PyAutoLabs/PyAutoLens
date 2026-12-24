@@ -108,10 +108,10 @@ class SimulatedTwin(Frozen):
     def twin_json(self) -> dict:
         """
         The provenance written to ``twin.json``: the reference provenance (lens id,
-        fit path, hashes, ingest time, labels, roles, library versions at ingest),
-        the library versions now, the transformation records (dictable
-        dictionaries), the setup fields that differ from the reference setup, and
-        the seed, noise route and simulator settings.
+        fit path, hashes, ingest time, labels, roles, library versions and sources
+        at ingest), the library versions and sources (commits) now, the
+        transformation records (dictable dictionaries), the setup fields that differ
+        from the reference setup, and the seed, noise route and simulator settings.
 
         ``"truth"`` lists, flat and in chain order, the ground-truth parameters each
         transformation reports (``TransformationRecord.truth``), each with its
@@ -120,6 +120,7 @@ class SimulatedTwin(Frozen):
         return {
             "reference": self.twin.reference.provenance,
             "versions": _util.library_versions(),
+            "library_sources": _util.library_sources(),
             "records": [to_dict(record) for record in self.twin.records],
             "truth": [
                 {"transformation": record.name, "record_index": index, **record.truth}

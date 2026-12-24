@@ -101,6 +101,8 @@ def test__from_fit_directory__ingests_reference(
     for name in ("autofit", "autoarray", "autogalaxy", "autolens", "numpy", "python"):
         assert name in provenance["versions"]
     assert provenance["versions"]["numpy"] == np.__version__
+    # The version of the imported code, not the development stamp a source checkout has as metadata.
+    assert provenance["versions"]["autolens"] == al.__version__
 
 
 def test__reference__is_immutable(reference):
@@ -402,7 +404,7 @@ def test__simulated_twin__output_from_directory_resimulate(twin, tmp_path):
         twin_json["reference"]["dataset_sha256"]
         == twin.reference.provenance["dataset_sha256"]
     )
-    assert "autolens" in twin_json["versions"]
+    assert twin_json["versions"]["autolens"] == al.__version__
     assert isinstance(al.from_json(output / "truth_tracer.json"), al.Tracer)
 
     stored = al.twins._util.ndarray_from_fits(output / "data.fits")

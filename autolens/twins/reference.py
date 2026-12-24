@@ -26,6 +26,7 @@ PROVENANCE_DEFAULTS = {
     "tracer_sha256": None,
     "ingested_at": None,
     "versions": {},
+    "library_sources": {},
 }
 
 
@@ -47,6 +48,7 @@ def provenance_from(
         "tracer_sha256": tracer_sha256,
         "ingested_at": _util.utc_now_iso(),
         "versions": _util.library_versions(),
+        "library_sources": _util.library_sources(),
     }
 
 
@@ -68,8 +70,11 @@ class ReferenceModel(Frozen):
             How the lens was observed.
         provenance
             ``lens_id``, ``labels``, ``roles`` (galaxy name -> role), ``fit_path``,
-            ``dataset_sha256``, ``tracer_sha256``, ``ingested_at`` (ISO-8601 UTC) and
-            ``versions`` (library and Python versions); see ``provenance_from``.
+            ``dataset_sha256``, ``tracer_sha256``, ``ingested_at`` (ISO-8601 UTC),
+            ``versions`` (library and Python versions) and ``library_sources`` (the
+            package-metadata version, git commit and dirty flag of each PyAuto library;
+            empty for a reference written before these were recorded); see
+            ``provenance_from``.
         """
         self._freeze_set("tracer", tracer)
         self._freeze_set("setup", setup)
@@ -81,6 +86,10 @@ class ReferenceModel(Frozen):
         if isinstance(provenance["versions"], dict):
             for name in _util.VERSIONED_DISTRIBUTIONS + ("python",):
                 provenance["versions"].setdefault(name, None)
+        if isinstance(provenance["library_sources"], dict):
+            for source in provenance["library_sources"].values():
+                for key in _util.SOURCE_KEYS:
+                    source.setdefault(key, None)
         provenance["labels"] = list(provenance["labels"])
         self._freeze_set("_provenance", provenance)
 

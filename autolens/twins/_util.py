@@ -1,16 +1,20 @@
 """
 Small helpers shared by the ``al.twins`` modules: an immutability guard, library
-versions for provenance, SHA-256 hashing and the FITS read/write recipe used for
-masks and arrays.
+versions and commits for provenance, SHA-256 hashing and the FITS read/write recipe
+used for masks and arrays.
 """
 
+import functools
 import hashlib
+import importlib
 import importlib.metadata
 import json
+import os
 import platform
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Optional, Union
+from typing import Dict, Optional, Tuple, Union
 
 import numpy as np
 
@@ -26,6 +30,26 @@ VERSIONED_DISTRIBUTIONS = (
     "autogalaxy",
     "autolens",
     "numpy",
+)
+
+# The libraries whose source ``library_sources`` records, and what it records of each.
+SOURCED_DISTRIBUTIONS = tuple(
+    name for name in VERSIONED_DISTRIBUTIONS if name != "numpy"
+)
+SOURCE_KEYS = ("distribution", "commit", "dirty")
+
+# Seconds allowed for each git command.
+GIT_TIMEOUT = 5.0
+
+GIT_REPO_VARS = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
 )
 
 
@@ -51,20 +75,126 @@ class Frozen:
         )
 
 
+def _module_from(name: str):
+    """The imported library ``name``, or ``None`` if it cannot be imported."""
+    try:
+        return importlib.import_module(name)
+    except Exception:
+        return None
+
+
 def library_versions() -> Dict[str, Optional[str]]:
     """
-    The installed versions of the PyAuto stack and NumPy, plus the Python version.
-    A distribution that is not installed (e.g. a source checkout on ``sys.path``
-    without metadata) is recorded as ``None`` rather than raising.
+    The ``__version__`` of each library of the PyAuto stack and of NumPy, as imported by
+    this process, plus the Python version. A library that cannot be imported (or has no
+    ``__version__``) is recorded as ``None`` rather than raising.
+
+    This is never the version of the package metadata, which for a source checkout is a
+    development stamp (``9999.0.0.dev0``) and not the version of the code. The metadata
+    version is in ``library_sources``, with the commit that identifies a checkout.
     """
     versions = {}
     for name in VERSIONED_DISTRIBUTIONS:
-        try:
-            versions[name] = importlib.metadata.version(name)
-        except importlib.metadata.PackageNotFoundError:
-            versions[name] = None
+        version = getattr(_module_from(name), "__version__", None)
+        versions[name] = None if version is None else str(version)
     versions["python"] = platform.python_version()
     return versions
+
+
+def library_sources() -> Dict[str, Dict[str, Union[str, bool, None]]]:
+    """
+    Where the imported code of each library of the PyAuto stack came from, which its
+    ``__version__`` alone does not say (a source checkout keeps the ``__version__`` of
+    the last release whatever its commit):
+
+    - ``distribution``: the version of the installed package metadata. A ``.dev`` stamp
+      (``9999.0.0.dev0``) marks an install from source and is not a release version.
+    - ``commit``: the git commit of the checkout the library is imported from.
+    - ``dirty``: whether files of the package differ from that commit, or are untracked.
+
+    Anything unknown is ``None``: ``commit`` and ``dirty`` for an installed wheel or when
+    git is unavailable, all three for a missing library. No path, remote or branch is
+    recorded. Git is asked once per process, at the first call: a checkout that changes
+    later does not change the record.
+    """
+    sources = {}
+    for name in SOURCED_DISTRIBUTIONS:
+        source = dict.fromkeys(SOURCE_KEYS)
+        module = _module_from(name)
+        if module is not None:
+            try:
+                source["distribution"] = importlib.metadata.version(name)
+            except Exception:
+                pass
+            package_file = getattr(module, "__file__", None)
+            if package_file is not None:
+                source["commit"], source["dirty"] = _commit_and_dirty_from(package_file)
+        sources[name] = source
+    return sources
+
+
+@functools.lru_cache(maxsize=None)
+def _commit_and_dirty_from(
+    package_file: str,
+) -> Tuple[Optional[str], Optional[bool]]:
+    """
+    The commit of the git checkout that tracks ``package_file`` (a package's
+    ``__init__.py``) and whether the package's directory differs from it; ``None`` for
+    whatever git cannot tell. Cached, so that writing many twins runs git once.
+
+    A file that is inside a repository without being tracked by it (a wheel in a virtual
+    environment that is itself inside a checkout) has no commit.
+    """
+    try:
+        path = Path(package_file).resolve()
+    except (OSError, RuntimeError):
+        return None, None
+
+    tracked = _git_output_from(
+        path.parent, "ls-files", "--error-unmatch", "--", path.name
+    )
+    if tracked is None:
+        return None, None
+
+    commit = _git_output_from(path.parent, "rev-parse", "--verify", "HEAD")
+    if not commit:
+        return None, None
+
+    status = _git_output_from(
+        path.parent,
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+        "--no-renames",
+        "--",
+        ".",
+    )
+    return commit, None if status is None else bool(status)
+
+
+def _git_output_from(directory: Path, *args: str) -> Optional[str]:
+    """
+    The output of a read-only git command run in ``directory``, or ``None`` if it fails
+    in any way (no git, not a repository, an error, a timeout).
+
+    The optional index lock and the file-system monitor are off, so nothing is written
+    to the repository. The variables that point git at a particular repository are
+    dropped, as they are set to another one when running inside a git hook.
+    """
+    env = {key: value for key, value in os.environ.items() if key not in GIT_REPO_VARS}
+    try:
+        return subprocess.run(
+            ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", *args],
+            cwd=directory,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=GIT_TIMEOUT,
+        ).stdout.strip()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
 
 
 def utc_now_iso() -> str:
