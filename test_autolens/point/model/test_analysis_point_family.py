@@ -11,6 +11,8 @@ call), and each factor reads its slice. These tests pin that:
 - the shared and per-family log likelihoods agree to 1e-10 relative, for the source-plane and image-plane fits,
   with two families at different redshifts (multi-plane) and with one family (two planes);
 - their forward-mode gradients agree;
+- the same holds for a cluster's lens plane, whose dPIEs of each class are evaluated in one batched call
+  (`profile_stack`), beside an Isothermal, a galaxy with no mass and a galaxy class with its own deflections;
 - the per-family path is used, and logged once, when sharing does not apply (mass in two planes, factors fitted
   with different models, a NumPy likelihood);
 - the fallback-settings graph (`FactorGraphModel.fallback_analysis`) shares too, with the fallback solver.
@@ -84,6 +86,60 @@ def _model(n=2, solved=True, second_lens_plane=False):
             al.Galaxy, redshift=redshift, **{f"point_{i}": point}
         )
     return af.Collection(galaxies=af.Collection(**galaxies))
+
+
+class ScaledGalaxy(al.Galaxy):
+    """A galaxy whose deflections are not the sum of its mass profiles', so they cannot join the batched sum."""
+
+    def deflections_yx_2d_from(self, grid, xp=np, **kwargs):
+        return 1.5 * super().deflections_yx_2d_from(grid=grid, xp=xp, **kwargs)
+
+
+def _cluster_model(n=2):
+    """`_model` with a weaker Isothermal, and members of every dPIE class sharing two free scaling parameters."""
+    model = _model(n=n)
+    model.galaxies.lens.mass.einstein_radius = af.GaussianPrior(mean=1.2, sigma=0.05)
+
+    sigma = af.GaussianPrior(mean=90.0, sigma=5.0)
+    b0 = af.GaussianPrior(mean=0.08, sigma=0.01)
+
+    centres = [(2.5, -1.0), (-1.9, 2.2), (0.4, -2.7)]
+    members = {}
+    for i, centre in enumerate(centres):
+        members[f"b0_{i}"] = af.Model(
+            al.mp.dPIEMassB0,
+            centre=centre,
+            ell_comps=(0.02 * i, -0.05),
+            ra=0.0 if i == 1 else 0.05,
+            rs=2.0 + i,
+            b0=b0,
+        )
+    for i, (y, x) in enumerate(centres[:2]):
+        members[f"b0_sph_{i}"] = af.Model(
+            al.mp.dPIEMassB0Sph, centre=(-y, x), ra=0.05, rs=3.0, b0=b0
+        )
+        members[f"lenstool_{i}"] = af.Model(
+            al.mp.dPIEMass,
+            centre=(x, y),
+            ellipticity=0.1 * (i + 1),
+            angle_pos=40.0 * i,
+            sigma=sigma,
+            r_core=0.05,
+            r_cut=4.0,
+        )
+        members[f"lenstool_sph_{i}"] = af.Model(
+            al.mp.dPIEMassSph, centre=(-x, y), sigma=sigma, r_core=0.05, r_cut=4.0
+        )
+    for name, mass in members.items():
+        setattr(model.galaxies, name, af.Model(al.Galaxy, redshift=0.5, mass=mass))
+
+    model.galaxies.no_mass = af.Model(al.Galaxy, redshift=0.5)
+    model.galaxies.scaled = af.Model(
+        ScaledGalaxy,
+        redshift=0.5,
+        mass=al.mp.dPIEMassB0(centre=(1.0, -3.0), ra=0.1, rs=3.0, b0=0.05),
+    )
+    return model
 
 
 def _certified():
@@ -211,11 +267,11 @@ def _log_likelihoods(graph, model_vector, jnp):
     return jnp.stack(values), shared is not None
 
 
-def _compare(fit_positions_cls, solver, n=2, solved=True, gradient=False, expect_shared=True, fallback=False):
+def _compare(fit_positions_cls, solver, n=2, solved=True, gradient=False, expect_shared=True, fallback=False, model=None):
     import jax
     import jax.numpy as jnp
 
-    model = _model(n=n, solved=solved)
+    model = _model(n=n, solved=solved) if model is None else model
     kwargs = dict(solver=solver, fit_positions_cls=fit_positions_cls, use_jax=True)
 
     alone = _graph([al.AnalysisPoint(dataset=d, **kwargs) for d in _dataset_list(n)], model)
@@ -262,6 +318,32 @@ def _check_source_plane():
     _compare(al.FitPositionsSource, None, solved=False)
     _compare(al.FitPositionsSourceSolved, None, n=1)
     print("JAX_OK source_plane")
+
+
+def _check_cluster():
+    # a cluster's lens plane, multi-plane and two-plane: every dPIE class is batched, in the deflections and Hessian
+    from autogalaxy.profiles.mass.abstract import profile_stack
+
+    stacked = []
+    original = profile_stack._stacked_deflections_yx_2d_from
+
+    def recorded(profile_list, circular, grid):
+        stacked.append((type(profile_list[0]), len(profile_list)))
+        return original(profile_list=profile_list, circular=circular, grid=grid)
+
+    profile_stack._stacked_deflections_yx_2d_from = recorded
+    try:
+        _compare(al.FitPositionsSourceSolved, None, gradient=True, model=_cluster_model())
+        _compare(al.FitPositionsSourceSolved, None, n=1, model=_cluster_model(n=1))
+    finally:
+        profile_stack._stacked_deflections_yx_2d_from = original
+    assert set(stacked) == {
+        (al.mp.dPIEMassB0, 3),
+        (al.mp.dPIEMassB0Sph, 2),
+        (al.mp.dPIEMass, 2),
+        (al.mp.dPIEMassSph, 2),
+    }, stacked
+    print("JAX_OK cluster")
 
 
 def _check_image_plane_gradient():
@@ -350,6 +432,7 @@ def _check_fallback():
 # so they are spread over three subprocesses that run at the same time.
 JAX_CHECKS = {
     "source_plane": _check_source_plane,
+    "cluster": _check_cluster,
     "image_plane_gradient": _check_image_plane_gradient,
     "image_plane": _check_image_plane,
     "seeded": _check_seeded,
@@ -357,8 +440,8 @@ JAX_CHECKS = {
 }
 JAX_PROCESSES = [
     ("image_plane_gradient",),
-    ("image_plane",),
-    ("source_plane", "seeded", "fallback"),
+    ("cluster",),
+    ("image_plane", "source_plane", "seeded", "fallback"),
 ]
 
 
