@@ -20,6 +20,7 @@ from autolens.point.plot.cluster_sky import (
 from autolens.point.plot import point_sources as ps
 from autolens.point.plot import positions_panel as pp
 from autolens.point.plot.family_statistics import contribution_values
+from autolens.point.plot.multi_source_plots import draw_north_arrow_from
 from autolens.point.plot.source_plane_panel import (
     SourcePlaneData,
     ellipse_from,
@@ -157,6 +158,7 @@ def _overview(ax, families, family, image, indices):
     else:
         centre, half = cluster_field(image.geometry.extent, positions)
         angular_axes(ax, centre, half)
+    draw_north_arrow_from(ax, [f.record for f in families], image=image)
     for other in families:
         record = other.record
         y, x = record.observed.T

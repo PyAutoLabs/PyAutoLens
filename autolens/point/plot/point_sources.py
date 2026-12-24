@@ -120,6 +120,7 @@ class SourceRecord:
     color: object = "k"
     marker: str = "o"
     curve_key: object = None
+    sky_frame: str = "unknown"
 
     def __post_init__(self):
         n = len(self.observed)
@@ -178,6 +179,7 @@ def source_record_from_dataset(k: int, dataset) -> SourceRecord:
         observed=observed,
         sigma=_sigma_from(dataset.positions_noise_map, len(observed)),
         numbers=pp.image_numbers_from(dataset.positions),
+        sky_frame=getattr(dataset, "sky_frame", "unknown"),
     )
 
 
