@@ -20,6 +20,15 @@ Three invariants:
 3. Every simulated observation carries its ground truth, transformation chain,
    seed and library versions beside the FITS.
 
+``"versions"`` in ``twin.json`` and in a reference's provenance is the ``__version__``
+of each imported library. A source checkout keeps the ``__version__`` of the last
+release, so ``"library_sources"`` beside it gives, for each PyAuto library, the git
+``"commit"`` it was imported from, whether its files were modified (``"dirty"``) and the
+installed ``"distribution"`` version (``9999.0.0.dev0`` marks an install from source).
+The commit and dirty flag are ``null`` for a released wheel. Files written before
+``"library_sources"`` existed still load, and their ``"versions"`` are the
+``"distribution"`` versions.
+
 The default noise is the observed noise map (Gaussian noise drawn with
 ``numpy.random.default_rng(seed)``); Poisson noise (``noise="poisson"``) needs
 the setup's ``exposure_time`` and ``background_sky_level``.
