@@ -1065,7 +1065,10 @@ def _bug_480_tracer():
     )
     far_source = al.Galaxy(redshift=2.0)
 
-    return al.Tracer(galaxies=[lens_galaxy, intermediate_source, far_source])
+    return al.Tracer(
+        galaxies=[lens_galaxy, intermediate_source, far_source],
+        cosmology=al.cosmo.Planck15(),
+    )
 
 
 def test__bug_480_configuration__ray_traced_jacobian_matches_recorded_jax_autodiff():

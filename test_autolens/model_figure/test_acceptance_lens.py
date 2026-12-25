@@ -296,8 +296,8 @@ def test__group__counts(group_spec):
     assert group_spec.counts["plates"] == 1
     assert group_spec.counts["shared_priors"] == 0
     # Eight extra galaxies x (fixed centre pair + r_core, r_cut, the two
-    # redshifts, H0, Om0) plus the main lens and source redshifts.
-    assert group_spec.counts["fixed_leaf_slots"] == 77
+    # redshifts) plus the main lens and source redshifts.
+    assert group_spec.counts["fixed_leaf_slots"] == 61
     assert group_spec.counts["solved"] == 0
     assert group_spec.counts["missing"] == 0
 

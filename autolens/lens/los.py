@@ -20,7 +20,7 @@ from scipy.interpolate import interp1d
 from typing import List, Optional, Tuple
 
 import autogalaxy as ag
-from autogalaxy.cosmology import Planck15
+from autogalaxy.cosmology import default_cosmology
 
 from autonerves.test_mode import is_test_mode
 
@@ -79,7 +79,7 @@ def los_planes_from(
     planes_after_lens
         Number of LOS planes between the lens and the source.
     cosmology
-        A ``LensingCosmology`` instance. Defaults to ``Planck15()``.
+        A ``LensingCosmology`` instance. Defaults to that of ``default_cosmology``.
 
     Returns
     -------
@@ -115,83 +115,56 @@ _COLOSSUS_MESSAGE = (
 )
 
 
-def _colossus_cosmology_from(cosmology_name):
+def _colossus_cosmology_from(cosmology=None):
     """
-    Import ``colossus`` and set (and return) the named colossus cosmology.
+    Set (and return) the ``colossus`` cosmology with the parameters of a ``LensingCosmology``.
+
+    The halo mass function and concentration relation are computed with ``colossus``, so this is what makes them
+    those of the same universe as the distances.
 
     ``colossus`` is an optional dependency of PyAutoLens (the ``los`` extra). A missing install
     raises an ``ImportError`` that names it and says how to install it, rather than a bare
     ``ModuleNotFoundError`` deep inside the sampler.
+
+    Parameters
+    ----------
+    cosmology
+        The cosmology; that of ``default_cosmology`` if not given.
     """
     try:
         from colossus.cosmology import cosmology as col_cosmology
     except ImportError as e:
         raise ImportError(_COLOSSUS_MESSAGE) from e
 
-    return col_cosmology.setCosmology(cosmology_name)
+    cosmology = cosmology or default_cosmology()
 
+    parameters = {
+        "flat": True,
+        "H0": float(cosmology.H0),
+        # `colossus` does not separate the massive neutrinos from the matter.
+        "Om0": float(cosmology.Om0_total_from()),
+        "Ob0": float(cosmology.Ob0),
+        "sigma8": float(cosmology.sigma8),
+        "ns": float(cosmology.ns),
+        "Tcmb0": float(cosmology.Tcmb0),
+        "Neff": float(cosmology.Neff),
+    }
 
-# Relative tolerances for matching a supplied cosmology to the colossus one. Om0 is loose because
-# colossus folds massive neutrinos into Om0 (astropy Planck15: 0.3075, colossus planck15: 0.3089);
-# a genuinely different cosmology (e.g. WMAP9 vs planck15: 2.3% in H0, 7% in Om0) is far outside.
-_H0_RTOL = 1e-3
-_OM0_RTOL = 1e-2
-# Absolute tolerance on the curvature density Ok0 (colossus and autogalaxy cosmologies are flat).
-_OK0_ATOL = 1e-3
+    if cosmology.w0 != -1.0:
+        parameters["de_model"] = "w0"
+        parameters["w0"] = float(cosmology.w0)
 
-
-def _check_cosmology_matches_colossus(
-    cosmology, col_cosmo, cosmology_name, argument, name_argument
-):
-    """
-    Raise a ``ValueError`` if ``cosmology`` disagrees with the colossus cosmology ``col_cosmo``.
-
-    The halo mass function and concentration relation are computed with colossus, whose cosmology
-    is set by name, so a different cosmology passed alongside it would otherwise be used for the
-    distances but silently ignored by the halo statistics.
-
-    Parameters
-    ----------
-    cosmology
-        An ``astropy`` cosmology or an autogalaxy ``LensingCosmology``; compared by ``H0``,
-        ``Om0`` and the curvature ``Ok0`` (taken as 0, flat, when it has none).
-    col_cosmo
-        The colossus cosmology set from ``cosmology_name``.
-    cosmology_name
-        The colossus cosmology name, quoted in the error.
-    argument
-        The name of the argument ``cosmology`` was passed as, quoted in the error.
-    name_argument
-        The name of the argument that sets the colossus cosmology name, quoted in the error's hint.
-    """
-    h0 = float(getattr(cosmology.H0, "value", cosmology.H0))
-    om0 = float(cosmology.Om0)
-    ok0 = float(getattr(cosmology, "Ok0", 0.0))
-
-    if (
-        np.isclose(h0, col_cosmo.H0, rtol=_H0_RTOL, atol=0.0)
-        and np.isclose(om0, col_cosmo.Om0, rtol=_OM0_RTOL, atol=0.0)
-        and abs(ok0 - col_cosmo.Ok0) <= _OK0_ATOL
-    ):
-        return
-
-    name = getattr(cosmology, "name", None) or type(cosmology).__name__
-    raise ValueError(
-        f"`{argument}` ({name}: H0={h0:g}, Om0={om0:g}, Ok0={ok0:g}) does not match the colossus "
-        f"cosmology {cosmology_name!r} (H0={col_cosmo.H0:g}, Om0={col_cosmo.Om0:g}, "
-        f"Ok0={col_cosmo.Ok0:g}) used for the halo mass function and concentration relation. "
-        f"Pass the matching colossus cosmology name (e.g. `{name_argument}='WMAP9'` for WMAP9) so "
-        "both describe the same universe."
-    )
+    # `colossus` caches its interpolation tables by a hash of the parameters. They are not kept on disk, where every
+    # cosmology ever used would leave a file.
+    return col_cosmology.setCosmology("autolens", params=parameters, persistence="")
 
 
 def mass_function_ab_from(
     redshift,
-    cosmology_astropy=None,
+    cosmology=None,
     m_min_log10=5.9,
     m_max_log10=10.1,
     dlog10m=0.1,
-    cosmology_name="planck15",
 ):
     """
     Linear fit to the Sheth-Tormen halo mass function at a given redshift.
@@ -210,19 +183,14 @@ def mass_function_ab_from(
     ----------
     redshift
         Redshift at which to evaluate the mass function.
-    cosmology_astropy
-        Deprecated. The mass function was formerly computed with ``hmf``, which took an
-        ``astropy`` cosmology; it is now computed with ``colossus``, which takes
-        ``cosmology_name``. Passing it raises a ``DeprecationWarning``, and a ``ValueError`` if it
-        does not match ``cosmology_name``.
+    cosmology
+        The ``LensingCosmology`` of the halos. Defaults to that of ``default_cosmology``.
     m_min_log10
         Lower bound of log10(m / M_sun) for the fit range.
     m_max_log10
         Upper bound of log10(m / M_sun) for the fit range.
     dlog10m
         Mass bin spacing in dex.
-    cosmology_name
-        Colossus cosmology name (e.g. ``"planck15"``).
 
     Returns
     -------
@@ -231,25 +199,7 @@ def mass_function_ab_from(
     B : float
         Intercept of the linear fit.
     """
-    if cosmology_astropy is not None:
-        warnings.warn(
-            "mass_function_ab_from: `cosmology_astropy` is deprecated. The mass function is "
-            "computed with colossus, whose cosmology is set by `cosmology_name` "
-            f"(here {cosmology_name!r}); `cosmology_astropy` is only checked against it.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-
-    col_cosmo = _colossus_cosmology_from(cosmology_name)
-
-    if cosmology_astropy is not None:
-        _check_cosmology_matches_colossus(
-            cosmology_astropy,
-            col_cosmo,
-            cosmology_name,
-            "cosmology_astropy",
-            "cosmology_name",
-        )
+    col_cosmo = _colossus_cosmology_from(cosmology)
 
     from colossus.lss.mass_function import massFunction
 
@@ -271,10 +221,10 @@ def mass_function_ab_from(
 
 def mass_concentration_ab_from(
     redshift,
+    cosmology=None,
     m_min_log10=5.8,
     m_max_log10=10.1,
     n_points=100,
-    cosmology_name="planck15",
 ):
     """
     Linear fit to the Ludlow+16 concentration-mass relation.
@@ -287,14 +237,14 @@ def mass_concentration_ab_from(
     ----------
     redshift
         Redshift at which to evaluate the relation.
+    cosmology
+        The ``LensingCosmology`` of the halos. Defaults to that of ``default_cosmology``.
     m_min_log10
         Lower bound of log10(m / M_sun).
     m_max_log10
         Upper bound of log10(m / M_sun).
     n_points
         Number of mass points for the fit.
-    cosmology_name
-        Colossus cosmology name (e.g. ``"planck15"``).
 
     Returns
     -------
@@ -303,7 +253,7 @@ def mass_concentration_ab_from(
     B : float
         Intercept.
     """
-    col_cosmo = _colossus_cosmology_from(cosmology_name)
+    col_cosmo = _colossus_cosmology_from(cosmology)
 
     from colossus.halo.concentration import concentration as col_concentration
 
@@ -672,20 +622,10 @@ class LOSSampler:
     truncation_factor
         Overdensity factor for truncation radius (e.g. 100 for r_100).
     cosmology
-        A ``LensingCosmology`` instance. Defaults to ``Planck15()``. When the
-        halo statistics are computed with ``colossus`` it must match
-        ``cosmology_name_colossus`` (H0 and Om0), else sampling raises a
-        ``ValueError``.
-    cosmology_astropy
-        Deprecated: the mass function is now computed with ``colossus`` (see
-        ``cosmology_name_colossus``). Passing it raises a ``DeprecationWarning``,
-        and sampling raises a ``ValueError`` if it does not match
-        ``cosmology_name_colossus``.
-    cosmology_name_colossus
-        Colossus cosmology name (e.g. ``"planck15"``), used for both the
-        Sheth-Tormen mass function and the Ludlow+16 concentration relation.
-        The optional dependency ``colossus`` (``pip install autolens[los]``)
-        is required unless both coefficient arrays below are provided.
+        The ``LensingCosmology`` of the distances, the Sheth-Tormen mass function and the
+        Ludlow+16 concentration relation. Defaults to that of ``default_cosmology``. The last
+        two are computed with the optional dependency ``colossus`` (``pip install autolens[los]``),
+        which is required unless both coefficient arrays below are provided.
     mass_function_coefficients
         Optional pre-computed (A, B) per plane, shape (n_planes, 2).
         If provided, skips the ``colossus`` mass-function computation.
@@ -708,8 +648,6 @@ class LOSSampler:
         c_scatter: float = 0.15,
         truncation_factor: float = 100.0,
         cosmology=None,
-        cosmology_astropy=None,
-        cosmology_name_colossus: str = "planck15",
         mass_function_coefficients=None,
         mass_concentration_coefficients=None,
         seed: Optional[int] = None,
@@ -723,17 +661,7 @@ class LOSSampler:
         self.cone_radius_arcsec = cone_radius_arcsec
         self.c_scatter = c_scatter
         self.truncation_factor = truncation_factor
-        self.cosmology = cosmology or Planck15()
-        if cosmology_astropy is not None:
-            warnings.warn(
-                "LOSSampler: `cosmology_astropy` is deprecated. The mass function is computed "
-                "with colossus, whose cosmology is set by `cosmology_name_colossus` "
-                f"(here {cosmology_name_colossus!r}); `cosmology_astropy` is only checked against it.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-        self.cosmology_astropy = cosmology_astropy
-        self.cosmology_name_colossus = cosmology_name_colossus
+        self.cosmology = cosmology or default_cosmology()
         self.mass_function_coefficients = mass_function_coefficients
         self.mass_concentration_coefficients = mass_concentration_coefficients
         self.seed = seed
@@ -868,27 +796,12 @@ class LOSSampler:
         mf_coeffs = self.mass_function_coefficients
         mc_coeffs = self.mass_concentration_coefficients
 
-        if mf_coeffs is None or mc_coeffs is None:
-            col_cosmo = _colossus_cosmology_from(self.cosmology_name_colossus)
-            for argument, supplied in (
-                ("cosmology", cosmology),
-                ("cosmology_astropy", self.cosmology_astropy),
-            ):
-                if supplied is not None:
-                    _check_cosmology_matches_colossus(
-                        supplied,
-                        col_cosmo,
-                        self.cosmology_name_colossus,
-                        argument,
-                        "cosmology_name_colossus",
-                    )
-
         if mf_coeffs is None:
             mf_coeffs = np.zeros((n_planes, 2))
             for i in range(n_planes):
                 A, B = mass_function_ab_from(
                     redshift=centres[i],
-                    cosmology_name=self.cosmology_name_colossus,
+                    cosmology=cosmology,
                 )
                 mf_coeffs[i] = [A, B]
 
@@ -897,7 +810,7 @@ class LOSSampler:
             for i in range(n_planes):
                 A, B = mass_concentration_ab_from(
                     redshift=centres[i],
-                    cosmology_name=self.cosmology_name_colossus,
+                    cosmology=cosmology,
                 )
                 mc_coeffs[i] = [A, B]
 

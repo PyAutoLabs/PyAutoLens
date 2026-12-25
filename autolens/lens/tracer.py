@@ -35,6 +35,7 @@ from autogalaxy.profiles.light.abstract import LightProfile
 from autogalaxy.profiles.light.snr import LightProfileSNR
 from autogalaxy.galaxy.mass_field import MassField
 from autogalaxy.profiles.mass.abstract.abstract import MassProfile
+from autogalaxy.profiles.mass.abstract.cosmology import galaxies_in_cosmology_from
 from autogalaxy.profiles.point_sources import Point, PointSolved
 
 from autolens.lens import tracer_util
@@ -331,7 +332,9 @@ class Tracer(ABC, ag.OperateImageGalaxies):
         galaxies
             The list of galaxies which make up the gravitational lensing ray-tracing system.
         cosmology
-            The cosmology used to perform ray-tracing calculations.
+            The cosmology used to perform ray-tracing calculations. It is also the cosmology of every mass profile whose
+            parameters are physical (e.g. a halo mass in solar masses) and which was not given one, which the tracer
+            replaces with a copy if it changes. A profile which was given a different cosmology raises an error.
         fields
             The `MassField` objects describing the tidal field of everything outside the modelled system (e.g. an
             external shear, a mass sheet, an external potential). Pass a list or a single
@@ -353,13 +356,18 @@ class Tracer(ABC, ag.OperateImageGalaxies):
 
         _warn_if_no_light_is_behind_any_mass(galaxies=galaxies, fields=fields)
 
-        self.galaxies = galaxies
+        self.cosmology = cosmology or ag.cosmo.default_cosmology()
+
+        # A mass profile with physical parameters which was not given a cosmology uses that of the tracer.
+        self.galaxies = galaxies_in_cosmology_from(
+            galaxies=galaxies, cosmology=self.cosmology
+        )
 
         # Stored as a plain list (never None) so every member-walking property below can concatenate it
         # unconditionally, and so a tracer with no fields serialises as `fields: []` rather than a null.
-        self.fields = fields
-
-        self.cosmology = cosmology or ag.cosmo.Planck15()
+        self.fields = galaxies_in_cosmology_from(
+            galaxies=fields, cosmology=self.cosmology
+        )
 
     @property
     def members(self) -> List:
@@ -564,7 +572,7 @@ class Tracer(ABC, ag.OperateImageGalaxies):
             nearest sliced plane redshift, exactly as the `line_of_sight_galaxies` do.
             Accepts a list or a single `MassField`.
         """
-        cosmology = cosmology or ag.cosmo.Planck15()
+        cosmology = cosmology or ag.cosmo.default_cosmology()
 
         lens_redshifts = tracer_util.plane_redshifts_from(galaxies=lens_galaxies)
 

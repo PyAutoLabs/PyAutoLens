@@ -7,7 +7,8 @@
   "oracle": "computed for this file with the project's oracle (_oracle.solve on cases_nfwe.stable_problems, phase-8 box and h); phase 8 stored oracle truth for the tune half only",
   "frozen_run": "results/phase8/val_nfwe_cluster__K128_s0.01_ck_sr4_mf0.1_p5_pc_kc_fc_co_slR7_rp4-4-6-20.json (rows[label]: flag = refused or overflow or n_unresolved > 0)",
   "fallback_run": "results/phase8/val_nfwe_cluster__K128_s0.01_ck_sr4_mf0.1_p5_pc_kc_fc_co_slR7_rp4-4-6-20.json summary.fallback {\"config\": \"K256_s0.0025_ck_sr4_mf0.1_p5_pc_kc_fc_co_slR7B\", \"flagged\": 1, \"still_flagged\": 0, \"numpy_lost\": 0, \"numpy_silent\": 0, \"numpy_extra\": 0, \"wall_s\": 52.423487866999494, \"still_flagged_causes\": {}}",
-  "model_check": "rebuilt tracer's traced grids (every plane) equal the problem tracer's to < 1e-12 at 2,000 points"
+  "model_check": "rebuilt tracer's traced grids (every plane) equal the problem tracer's to < 1e-12 at 2,000 points",
+  "halo": "NFWMCRLudlow of mass_at_200 = 695286414230265.9, stored as the kappa_s and scale_radius it had in the frozen run"
  },
  "field": {
   "y_min": -50.0,
@@ -25,7 +26,7 @@
    "redshift": 0.3,
    "mass": [
     {
-     "class": "NFWMCRLudlow",
+     "class": "NFW",
      "kwargs": {
       "centre": [
        0.7256552192729275,
@@ -35,9 +36,8 @@
        0.12112754826302315,
        0.13451853254348164
       ],
-      "mass_at_200": 695286414230265.9,
-      "redshift_object": 0.3,
-      "redshift_source": 3.0
+      "kappa_s": 0.172097501819087,
+      "scale_radius": 94.40415910810135
      }
     }
    ]

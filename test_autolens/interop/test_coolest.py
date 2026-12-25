@@ -79,8 +79,8 @@ def test__to_coolest__writes_template_with_coolest_conventions(tmp_path):
     assert parameters["q"]["point_estimate"]["value"] == pytest.approx(0.7)
     assert parameters["phi"]["point_estimate"]["value"] == pytest.approx(-45.0)
 
-    # ag.cosmo.Planck15, the default cosmology, has H0 = 67.74.
-    assert template["cosmology"]["H0"] == pytest.approx(67.74, rel=1e-3)
+    # ag.cosmo.Planck18, the default cosmology, has H0 = 67.66.
+    assert template["cosmology"]["H0"] == pytest.approx(67.66, rel=1e-6)
 
 
 def test__round_trip__tracer_is_numerically_identical(tmp_path):

@@ -134,8 +134,13 @@ def _analysis(fit_positions_cls, fit_flux_cls=None, fit_time_delays_cls=None, so
         kwargs["fit_flux_cls"] = getattr(al, fit_flux_cls)
     if fit_time_delays_cls:
         kwargs["fit_time_delays_cls"] = getattr(al, fit_time_delays_cls)
+    # The time delays depend on the cosmology, whose default was `Planck15` when the likelihoods were recorded.
     return al.AnalysisPoint(
-        dataset=_dataset(), solver=solver or _solver(), use_jax=False, **kwargs
+        dataset=_dataset(),
+        solver=solver or _solver(),
+        cosmology=al.cosmo.Planck15(),
+        use_jax=False,
+        **kwargs,
     )
 
 

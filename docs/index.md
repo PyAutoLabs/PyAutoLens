@@ -116,6 +116,7 @@ api/data
 api/light
 api/mass
 api/galaxy
+api/cosmology
 api/fitting
 api/modeling
 api/pixelization

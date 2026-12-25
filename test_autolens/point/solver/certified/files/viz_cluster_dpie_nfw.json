@@ -7,7 +7,8 @@
   "oracle": "results/truth/viz_cluster.json (project oracle, truth.py / _oracle.solve)",
   "frozen_run": "results/phase7/val_viz_cluster__K128_s0.01_ck_sr4_mf0.1_p5_pc_kc_fc_co_slR7_rp4-4-6-20.json (rows[label]: flag = refused or overflow or n_unresolved > 0)",
   "fallback_run": null,
-  "model_check": "rebuilt tracer's traced grids (every plane) equal the problem tracer's to < 1e-12 at 2,000 points"
+  "model_check": "rebuilt tracer's traced grids (every plane) equal the problem tracer's to < 1e-12 at 2,000 points",
+  "halo": "NFWMCRLudlowSph of mass_at_200 = 1995262314968882.8, stored as the kappa_s and scale_radius it had in the frozen run"
  },
  "field": {
   "y_min": -50.0,
@@ -277,15 +278,14 @@
    "redshift": 0.5,
    "mass": [
     {
-     "class": "NFWMCRLudlowSph",
+     "class": "NFWSph",
      "kwargs": {
       "centre": [
        0.0,
        0.0
       ],
-      "mass_at_200": 1995262314968882.8,
-      "redshift_object": 0.5,
-      "redshift_source": 2.0
+      "kappa_s": 0.2547203274804253,
+      "scale_radius": 105.96122271746846
      }
     }
    ]

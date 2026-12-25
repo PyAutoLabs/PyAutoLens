@@ -21,6 +21,8 @@ from typing import List, Optional, Union
 import autofit as af
 import autoarray as aa
 import autogalaxy as ag
+
+from autogalaxy.profiles.mass.abstract.cosmology import galaxies_in_cosmology_from
 import autogalaxy.plot as aplt
 
 from autolens import exc
@@ -237,7 +239,12 @@ def traced_grid_2d_list_from(
     traced_grid_list
         A list of 2D (y,x) grids each of which are the input grid ray-traced to a redshift of the input list of planes.
     """
-    cosmology = cosmology or ag.cosmo.Planck15()
+    cosmology = cosmology or ag.cosmo.default_cosmology()
+
+    planes = [
+        galaxies_in_cosmology_from(galaxies=galaxies, cosmology=cosmology)
+        for galaxies in planes
+    ]
 
     traced_grid_list = []
     traced_deflection_list = []
@@ -328,7 +335,7 @@ def grid_2d_at_redshift_from(
     cosmology
         The cosmology used for ray-tracing from which angular diameter distances between planes are computed.
     """
-    cosmology = cosmology or ag.cosmo.Planck15()
+    cosmology = cosmology or ag.cosmo.default_cosmology()
 
     if _redshift_is_traced(redshift) or _any_traced(galaxies):
         # JAX path: the requested redshift always matches the redshift of one of
@@ -470,13 +477,15 @@ def time_delays_from(
     grid
         The 2D (y, x) image-plane coordinates where the time delay is computed.
     cosmology
-        The cosmological model used to calculate angular diameter distances. Defaults to Planck15.
+        The cosmological model used to calculate angular diameter distances. Defaults to that of `default_cosmology`.
 
     Returns
     -------
     The time delay at each (y, x) coordinate in the input grid, in units of days.
     """
-    cosmology = cosmology or ag.cosmo.Planck15()
+    cosmology = cosmology or ag.cosmo.default_cosmology()
+
+    galaxies = galaxies_in_cosmology_from(galaxies=galaxies, cosmology=cosmology)
 
     plane_redshifts = plane_redshifts_from(galaxies=galaxies)
 
@@ -512,7 +521,6 @@ def time_delays_from(
     D_dt_m = (1.0 + z_l) * (Dd_kpc * Ds_kpc / Dds_kpc) * kpc_in_m
 
     # Fermat potential (should be in arcsec^2 for this formula)
-    import autogalaxy as ag
 
     fermat_potential = ag.LensCalc.from_mass_obj(galaxies).fermat_potential_from(
         grid=grid, xp=xp

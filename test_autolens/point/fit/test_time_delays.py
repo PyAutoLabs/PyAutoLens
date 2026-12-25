@@ -39,7 +39,9 @@ def test__fit_time_delays__model_time_delays_correct_with_real_isothermal_tracer
 ):
     point_source = al.ps.Point(centre=(0.1, 0.1))
     galaxy_point_source = al.Galaxy(redshift=1.0, point_0=point_source)
-    tracer = al.Tracer(galaxies=[gal_x1_mp, galaxy_point_source])
+    tracer = al.Tracer(
+        galaxies=[gal_x1_mp, galaxy_point_source], cosmology=al.cosmo.Planck15()
+    )
 
     data = al.ArrayIrregular([1.0, 2.0])
     noise_map = al.ArrayIrregular([3.0, 1.0])

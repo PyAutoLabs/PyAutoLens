@@ -114,9 +114,10 @@ def _lensing_path_value_dict_from(
 
         value_dict.update(_path_value_dict_via_object_from(path=path, obj=profile))
 
-    # A `Tracer` given no cosmology uses `Planck15`.
+    # A `Tracer` given no cosmology uses that of `default_cosmology`.
     cosmology = (
-        getattr(dataset_instance, "cosmology", cosmology) or ag.cosmo.Planck15()
+        getattr(dataset_instance, "cosmology", cosmology)
+        or ag.cosmo.default_cosmology()
     )
     value_dict.update(
         _path_value_dict_via_object_from(path=("cosmology",), obj=cosmology)
@@ -277,8 +278,8 @@ def joint_model_check(
     reference_index
         The index of the reference dataset, whose frame the others are registered to.
     cosmology
-        The cosmology of the analysis, which a dataset whose model has none is fitted with. `None` is `Planck15`, the
-        default of the analysis.
+        The cosmology of the analysis, which a dataset whose model has none is fitted with. `None` is that of
+        `default_cosmology`, the default of the analysis.
     """
     if getattr(model, "datasets", None) is not None and 0 <= reference_index < len(
         list(model.datasets)
