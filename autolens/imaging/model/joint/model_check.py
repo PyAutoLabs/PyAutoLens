@@ -30,9 +30,10 @@ from autolens import exc
 # The parts of a dataset's model, beside its galaxies, whose every parameter changes the ray-tracing.
 LENSING_COLLECTION_NAMES = ("fields", "cosmology")
 
-# The attributes PyAutoFit gives an object to tell it from others, which are not parameters: the `id` of an
-# `af.ModelObject` and the `label` of an instance, or of a class, which was put in a model.
-BOOKKEEPING_NAMES = ("id", "label")
+# The attributes which tell one object from another, which are not parameters: the `id` of an
+# `af.ModelObject`, the `label` of an instance, or of a class, which was put in a model, and the `pytree_token` which
+# counts the linear light profiles made.
+BOOKKEEPING_NAMES = ("id", "label", "pytree_token")
 
 
 def _is_mass_cls(cls) -> bool:
