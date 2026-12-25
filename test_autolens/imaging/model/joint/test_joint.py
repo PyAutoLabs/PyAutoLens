@@ -177,6 +177,24 @@ def _joint_model(base, total):
     return af.Collection(datasets=af.Collection(*per_dataset))
 
 
+def _light_and_mass_base_model(**kwargs):
+    """
+    A model whose lens bulge is a linear light and mass profile, so its light is solved for by the inversion of every
+    dataset and its mass is part of the lens model they share.
+    """
+    base = _base_model(**kwargs)
+
+    base.galaxies.lens.bulge = af.Model(
+        al.lmp_linear.Sersic,
+        centre=(0.02, 0.01),
+        effective_radius=0.5,
+        sersic_index=2.0,
+        mass_to_light_ratio=af.UniformPrior(lower_limit=0.0, upper_limit=0.2),
+    )
+
+    return base
+
+
 def _colour_model():
     """
     A free colour regularization between two bands.
@@ -330,7 +348,8 @@ def test__one_dataset__jax__equals_analysis_imaging():
 
 
 @pytest.mark.parametrize(
-    "kind", ["one_band", "colour", "rectangular", "rectangular_colour"]
+    "kind",
+    ["one_band", "colour", "rectangular", "rectangular_colour", "light_and_mass_bands"],
 )
 def test__jax__three_exposures__equal_numpy_and_do_not_retrace(kind):
     """
@@ -372,11 +391,13 @@ def test__jax__three_exposures__in_this_process():
             mesh=al.mesh.RectangularRTUAdaptImage(shape=(5, 5)),
             regularization=al.reg.ConstantZeroth,
         )
+    elif "light_and_mass" in kind:
+        base = _light_and_mass_base_model(regularization=al.reg.ConstantSplit)
     else:
         base = _base_model(regularization=al.reg.ConstantSplit)
 
     model = _joint_model(base, total=3)
-    band_list = None
+    band_list = ["g", "r", "r"] if "bands" in kind else None
 
     if "colour" in kind:
         band_list = ["g", "r", "r"]
@@ -662,6 +683,69 @@ def test__two_bands__equal_separate_fits_on_the_shared_mesh():
 
     assert _rel(fit.log_evidence, expected) <= 1.0e-10
     assert set(fit.source_reconstruction_dict) == {"g", "r"}
+
+
+@pytest.mark.parametrize("kind", ["linear", "pixelized"])
+def test__linear_light_and_mass_profile__one_mass_and_an_intensity_per_band(kind):
+    """
+    Every linear light profile object has its own `pytree_token`, which is not a parameter so must not be compared
+    between datasets.
+    """
+    model = _joint_model(_light_and_mass_base_model(kind=kind), total=3)
+
+    band_list = ["g", "r", "r"]
+    joint_model_check(model=model, band_list=band_list)
+
+    dataset_list = _dataset_list()
+
+    analysis = _joint_analysis(
+        dataset_list, adapt=kind == "pixelized", band_list=band_list
+    )
+    analysis.modify_before_fit(paths=None, model=model)
+    fit = analysis.fit_from(instance=model.instance_from_prior_medians())
+
+    grid = al.Grid2DIrregular([(1.0, 0.2), (-0.4, 0.9)])
+    deflections = [
+        tracer.deflections_yx_2d_from(grid=grid).array for tracer in fit.tracer_list
+    ]
+    assert (deflections[0] == deflections[1]).all()
+    assert (deflections[0] == deflections[2]).all()
+
+    bulge_list = [tracer.galaxies[1].bulge for tracer in fit.tracer_list]
+    assert np.all(bulge_list[0].deflections_yx_2d_from(grid=grid).array != 0.0)
+
+    intensity_list = [
+        dataset_fit.linear_light_profile_intensity_dict[bulge]
+        for dataset_fit, bulge in zip(fit.fit_list, bulge_list)
+    ]
+    # The tracer of the result has the solved intensities and the mass that was fitted.
+    for dataset_fit, tracer, intensity in zip(
+        fit.fit_list, fit.tracer_list, intensity_list
+    ):
+        result_tracer = dataset_fit.tracer_linear_light_profiles_to_light_profiles
+
+        assert result_tracer.galaxies[1].bulge.intensity == intensity
+        assert (
+            result_tracer.deflections_yx_2d_from(grid=grid).array
+            == tracer.deflections_yx_2d_from(grid=grid).array
+        ).all()
+
+    assert np.isfinite(fit.figure_of_merit)
+    assert np.all(np.abs(intensity_list) > 1.0e-3)
+    assert intensity_list[0] != pytest.approx(intensity_list[1], rel=1.0e-3)
+    assert intensity_list[1] == intensity_list[2]
+
+
+def test__linear_light_and_mass_profile__unshared_mass_to_light_ratio_raises():
+    model = _joint_model(_light_and_mass_base_model(kind="linear"), total=2)
+    model.datasets[1].galaxies.lens.bulge.mass_to_light_ratio = af.UniformPrior(
+        lower_limit=0.0, upper_limit=2.0
+    )
+
+    with pytest.raises(al.exc.AnalysisException) as error:
+        joint_model_check(model=model, band_list=[0, 1])
+
+    assert "galaxies.lens.bulge.mass_to_light_ratio differs" in str(error.value)
 
 
 # ===================================================================
