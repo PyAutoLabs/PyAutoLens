@@ -272,7 +272,7 @@ def test__scale_radius_kpc_uses_setup_cosmology(witness_baseline):
     default_procedure = default.records[-1].procedure
     assert default_procedure["cosmology_source"] == "tracer"
     assert default_procedure["scale_radius_arcsec"] == pytest.approx(
-        8.0 * al.cosmo.Planck15().arcsec_per_kpc_from(redshift=0.5), rel=1e-12
+        8.0 * al.cosmo.default_cosmology().arcsec_per_kpc_from(redshift=0.5), rel=1e-12
     )
     assert default_procedure["scale_radius_arcsec"] != pytest.approx(expected)
 

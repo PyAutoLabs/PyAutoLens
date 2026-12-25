@@ -425,7 +425,7 @@ def to_coolest(
     cosmology
         The cosmology written to the template and used to compute the critical
         surface density NFW profiles need. If a ``Tracer`` is passed its
-        cosmology is used; defaults to ``ag.cosmo.Planck15``.
+        cosmology is used; defaults to ``ag.cosmo.default_cosmology()``.
     mode
         The COOLEST template mode, e.g. "MAP" for an inferred model or "MOCK"
         for a simulated one.
@@ -492,7 +492,7 @@ def to_coolest(
     else:
         galaxies = list(galaxies)
         fields = []
-        cosmology = cosmology or ag.cosmo.Planck15()
+        cosmology = cosmology or ag.cosmo.default_cosmology()
 
     fit_galaxies = None
 
@@ -799,7 +799,7 @@ def from_coolest(
     cosmology
         The cosmology of the returned ``Tracer``. Defaults to a
         ``FlatLambdaCDM`` built from the template's H0 / Om0 (or
-        ``ag.cosmo.Planck15`` if the template has none).
+        ``ag.cosmo.default_cosmology()`` if the template has none).
     intermediate
         If True, PEMD profiles are built as ``ag.mp.PowerLawIntermediate``
         (whose ``einstein_radius`` is the template's ``theta_E`` unchanged)
@@ -815,10 +815,12 @@ def from_coolest(
     if cosmology is None:
         if root.cosmology is not None:
             cosmology = ag.cosmo.FlatLambdaCDM(
-                H0=float(root.cosmology.H0), Om0=float(root.cosmology.Om0)
+                H0=float(root.cosmology.H0),
+                Om0=float(root.cosmology.Om0),
+                m_nu=0.0,
             )
         else:
-            cosmology = ag.cosmo.Planck15()
+            cosmology = ag.cosmo.default_cosmology()
 
     entities = list(root.lensing_entities)
 

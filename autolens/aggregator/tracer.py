@@ -70,7 +70,7 @@ def _tracer_from(
             cosmology = fit.value(name="cosmology")
 
         if cosmology is None:
-            cosmology = ag.cosmo.Planck15()
+            cosmology = ag.cosmo.default_cosmology()
 
         # TODO : These are ugly as hell (>_<)
 

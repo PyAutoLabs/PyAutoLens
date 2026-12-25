@@ -155,7 +155,7 @@ def test__shear_ratios__invalid_redshifts_raise(
 
 def traced_from(galaxies, position, redshift):
     """Where the ray observed at `position` crosses the plane at a redshift."""
-    tracer = al.Tracer(galaxies=galaxies, cosmology=al.cosmo.Planck15())
+    tracer = al.Tracer(galaxies=galaxies)
     plane_index = tracer.plane_redshifts.index(redshift)
 
     return tracer.traced_grid_2d_list_from(
@@ -1013,3 +1013,35 @@ def test__summary(prediction):
             np.testing.assert_array_equal(
                 summary[key]["total"][name], sight_lines[name].sum(axis=0)
             )
+
+
+def test__perturbers_with_physical_parameters__follow_the_cosmology():
+    """
+    A halo mass in solar masses is converted with the cosmology of the prediction, as it is in a `Tracer`.
+    """
+    cosmology = al.cosmo.FlatLambdaCDM(H0=50.0, Om0=0.3)
+
+    def halo_from(**kwargs):
+        return al.Galaxy(
+            redshift=0.8,
+            mass=al.mp.NFWM200Sph(
+                centre=(3.0, 1.0),
+                mass_at_200=1.0e13,
+                c200=8.0,
+                redshift_object=0.8,
+                redshift_source=Z_SOURCE,
+                **kwargs,
+            ),
+        )
+
+    shear = prediction_from([halo_from()], cosmology=cosmology).shears_from()["los"]
+
+    assert shear == pytest.approx(
+        prediction_from(
+            [halo_from(cosmology=cosmology)], cosmology=cosmology
+        ).shears_from()["los"],
+        rel=1.0e-8,
+    )
+    assert not np.allclose(
+        shear, prediction_from([halo_from()]).shears_from()["los"], rtol=1.0e-3
+    )

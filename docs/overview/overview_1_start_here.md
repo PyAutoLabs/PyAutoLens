@@ -246,7 +246,7 @@ galaxy(s) into the multiple images we observe in a strong lens system.
 This is shown below, where the image of the tracer shows a distinct Einstein ring of the source galaxy.
 
 ```python
-tracer = al.Tracer(galaxies=[lens_galaxy, source_galaxy], cosmology=al.cosmo.Planck15())
+tracer = al.Tracer(galaxies=[lens_galaxy, source_galaxy], cosmology=al.cosmo.Planck18())
 
 aplt.plot_array(array=tracer.image_2d_from(grid=grid), title="Image")
 ```

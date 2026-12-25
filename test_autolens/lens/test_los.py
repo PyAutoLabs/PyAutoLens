@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 import autolens as al
+import autogalaxy as ag
 from autogalaxy.cosmology import FlatLambdaCDM, Planck15
 from autolens.lens import los
 
@@ -341,98 +342,76 @@ def test__mass_function_ab_from__missing_colossus_raises_clear_import_error(
         los.mass_concentration_ab_from(redshift=0.5)
 
 
-def test__mass_function_ab_from__cosmology_astropy_is_deprecated():
+@pytest.mark.parametrize("name", ["Planck15", "Planck18"])
+def test__halo_statistics__match_the_colossus_cosmology_of_the_same_name(name):
+    pytest.importorskip("colossus")
+    from colossus.cosmology import cosmology as col_cosmology
+    from colossus.halo.concentration import concentration
+    from colossus.lss.mass_function import massFunction
+
+    cosmology = getattr(ag.cosmo, name)()
+
+    A_mf, B_mf = los.mass_function_ab_from(redshift=0.5, cosmology=cosmology)
+    A_mc, B_mc = los.mass_concentration_ab_from(redshift=0.5, cosmology=cosmology)
+
+    h = col_cosmology.setCosmology(name.lower()).h
+    mass = 1.0e8
+
+    dn_dlnm = massFunction(
+        mass * h, 0.5, mdef="fof", model="sheth99", q_out="dndlnM"
+    )
+
+    # The fits are linear in log mass, so they are compared with colossus itself loosely.
+    assert 10.0 ** (A_mf * 8.0 + B_mf) == pytest.approx(
+        dn_dlnm * h**3 / mass, rel=2.0e-2
+    )
+    assert A_mc * 8.0 + B_mc == pytest.approx(
+        concentration(mass * h, "200c", 0.5, model="ludlow16"), rel=2.0e-2
+    )
+
+
+def test__halo_statistics__follow_the_cosmology():
     pytest.importorskip("colossus")
 
-    from astropy.cosmology import Planck15 as AstropyPlanck15
+    # The WMAP9 parameters, for which the intercept was 8.108 with the colossus cosmology of that name.
+    wmap9 = FlatLambdaCDM(
+        H0=69.32, Om0=0.2865, m_nu=0.0, Ob0=0.0463, sigma8=0.82, ns=0.9608
+    )
 
-    with pytest.warns(DeprecationWarning, match="cosmology_astropy"):
-        A, B = los.mass_function_ab_from(
-            redshift=0.5, cosmology_astropy=AstropyPlanck15
-        )
+    assert los.mass_function_ab_from(redshift=0.5, cosmology=wmap9)[
+        1
+    ] == pytest.approx(8.108, abs=0.003)
 
-    assert A == pytest.approx(-1.907, abs=0.01)
+    for function in (los.mass_function_ab_from, los.mass_concentration_ab_from):
+        default = function(redshift=0.5)
 
-
-def test__mass_function_ab_from__mismatched_cosmology_astropy_raises():
-    """
-    A ``cosmology_astropy`` that disagrees with the colossus cosmology must not be silently
-    ignored (it would give the Planck15 mass function for a WMAP9 caller): it raises a
-    ``ValueError`` naming both. A matching colossus name works.
-    """
-    pytest.importorskip("colossus")
-    from astropy.cosmology import LambdaCDM, WMAP9
-
-    with pytest.warns(DeprecationWarning):
-        with pytest.raises(ValueError, match="WMAP9") as exc:
-            los.mass_function_ab_from(redshift=0.5, cosmology_astropy=WMAP9)
-    assert "planck15" in str(exc.value)
-    assert "`cosmology_name='WMAP9'`" in str(exc.value)
-
-    curved = LambdaCDM(H0=67.74, Om0=0.3089, Ode0=0.5)
-
-    with pytest.warns(DeprecationWarning):
-        with pytest.raises(ValueError, match="Ok0"):
-            los.mass_function_ab_from(redshift=0.5, cosmology_astropy=curved)
-
-    with pytest.warns(DeprecationWarning):
-        A, B = los.mass_function_ab_from(
-            redshift=0.5, cosmology_astropy=WMAP9, cosmology_name="WMAP9"
-        )
-    assert B == pytest.approx(8.108, abs=0.002)
+        assert function(redshift=0.5, cosmology=ag.cosmo.Planck18()) == default
+        assert function(redshift=0.5, cosmology=wmap9) != default
 
 
-def test__los_sampler__mismatched_cosmology_raises():
-    """
-    ``LOSSampler`` checks both ``cosmology`` and ``cosmology_astropy`` against
-    ``cosmology_name_colossus`` when it computes the halo statistics with colossus, and raises a
-    ``ValueError`` naming both on a mismatch. Matching pairs, and precomputed coefficients (no
-    colossus), work unchanged.
-    """
-    pytest.importorskip("colossus")
-    from astropy.cosmology import WMAP9
-
-    wmap9_like = FlatLambdaCDM(H0=69.32, Om0=0.2865)
-
-    with pytest.raises(ValueError, match="`cosmology`") as exc:
-        los.LOSSampler(
-            z_lens=0.5, z_source=1.0, cosmology=wmap9_like, seed=1
-        ).galaxies_from()
-    assert "planck15" in str(exc.value)
-    assert "`cosmology_name_colossus='WMAP9'`" in str(exc.value)
-
-    with pytest.warns(DeprecationWarning):
-        sampler = los.LOSSampler(
-            z_lens=0.5, z_source=1.0, cosmology_astropy=WMAP9, seed=1
-        )
-    with pytest.raises(ValueError, match="WMAP9") as exc:
-        sampler.galaxies_from()
-    assert "planck15" in str(exc.value)
-
-    mf, mc = _approx_coefficients(n_planes=9)
-    los.LOSSampler(
-        z_lens=0.5,
-        z_source=1.0,
-        cosmology=wmap9_like,
-        mass_function_coefficients=mf,
-        mass_concentration_coefficients=mc,
-        seed=1,
-    ).galaxies_from()
-
-
-def test__los_sampler__matching_cosmology_pair_is_accepted(monkeypatch):
+def test__los_sampler__uses_one_cosmology(monkeypatch):
     pytest.importorskip("colossus")
 
     monkeypatch.setenv("PYAUTO_TEST_MODE", "2")
 
-    wmap9_like = FlatLambdaCDM(H0=69.32, Om0=0.2865)
+    calls = []
+
+    def recorded(function):
+        def wrapper(*args, **kwargs):
+            calls.append(kwargs["cosmology"])
+            return function(*args, **kwargs)
+
+        return wrapper
+
+    for name in ("mass_function_ab_from", "mass_concentration_ab_from"):
+        monkeypatch.setattr(los, name, recorded(getattr(los, name)))
+
+    cosmology = FlatLambdaCDM(H0=69.32, Om0=0.2865)
 
     galaxies = los.LOSSampler(
-        z_lens=0.5,
-        z_source=1.0,
-        cosmology=wmap9_like,
-        cosmology_name_colossus="WMAP9",
-        seed=1,
+        z_lens=0.5, z_source=1.0, cosmology=cosmology, seed=1
     ).galaxies_from()
 
     assert len(galaxies) > 0
+    assert len(calls) > 0
+    assert all(used is cosmology for used in calls)

@@ -884,9 +884,9 @@ class _ScaledCosmology(al.cosmo.FlatLambdaCDM):
             "0.3",
             "0.5",
         ),
-        # A model without a cosmology is fitted with that of the analysis, by default `Planck15`.
-        (None, al.cosmo.FlatLambdaCDM(H0=70.0), "H0", "67.74", "70.0"),
-        (al.cosmo.FlatLambdaCDM(H0=70.0), None, "H0", "70.0", "67.74"),
+        # A model without a cosmology is fitted with that of the analysis, by default `Planck18`.
+        (None, al.cosmo.FlatLambdaCDM(H0=70.0), "H0", "67.66", "70.0"),
+        (al.cosmo.FlatLambdaCDM(H0=70.0), None, "H0", "70.0", "67.66"),
         (
             al.cosmo.FlatLambdaCDM(),
             _ScaledCosmology(),
@@ -914,27 +914,27 @@ def test__r5_2__fixed_cosmologies_which_differ_raise(
 
 
 def test__r5_2__fixed_cosmologies_which_are_the_same_pass():
-    planck = al.cosmo.Planck15()
+    planck = al.cosmo.Planck18()
     planck_parameters = al.cosmo.FlatLambdaCDM(
-        H0=67.74,
-        Om0=np.float64(0.3075),
+        H0=67.66,
+        Om0=np.float64(0.30966),
         Tcmb0=np.array(2.7255),
         Neff=3.046,
-        m_nu=np.array([0.0, 0.0, 0.06]),
-        Ob0=0.0486,
+        m_nu=np.array(0.06),
+        Ob0=0.04897,
     )
 
-    # Distances already computed are cached on the cosmology, and are not one of its parameters.
-    used = al.cosmo.Planck15()
+    # A cosmology which has computed distances is still the same one.
+    used = al.cosmo.Planck18()
     used.kpc_per_arcsec_from(redshift=0.5)
 
     for cosmology_0, cosmology_1 in [
         (planck, planck),
-        (planck, al.cosmo.Planck15()),
+        (planck, al.cosmo.Planck18()),
         (planck, used),
         (planck, None),
-        (None, al.cosmo.Planck15),
-        (al.cosmo.Planck15, planck),
+        (None, al.cosmo.Planck18),
+        (al.cosmo.Planck18, planck),
         (planck, planck_parameters),
         (al.cosmo.FlatLambdaCDM(Om0=0.5), al.cosmo.FlatLambdaCDM(Om0=0.5)),
         (_ScaledCosmology(), _ScaledCosmology()),

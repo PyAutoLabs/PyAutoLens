@@ -20,6 +20,7 @@ from autoarray.validate import is_concrete_scalar
 
 from autogalaxy.galaxy.mass_field import MassField
 from autogalaxy.profiles.mass.abstract.abstract import MassProfile
+from autogalaxy.profiles.mass.abstract.cosmology import galaxies_in_cosmology_from
 from autogalaxy.profiles.mass.sheets.external_shear import ExternalShear
 
 from autolens import exc
@@ -178,7 +179,7 @@ class LineOfSightPrediction:
         redshift_source
             The redshift of the source, which the mass profiles of the perturbers are scaled to.
         cosmology
-            The cosmology which provides the distances. `None` is `Planck15`.
+            The cosmology which provides the distances. `None` is that of `default_cosmology`.
         position
             The (y,x) position where the shears are evaluated, normally the centre of the lens.
         """
@@ -202,10 +203,12 @@ class LineOfSightPrediction:
 
             _validate_redshifts(redshift_source, redshift_perturber=perturber.redshift)
 
-        self.perturbers = list(perturbers)
         self.redshift_lens = redshift_lens
         self.redshift_source = redshift_source
-        self.cosmology = cosmology or ag.cosmo.Planck15()
+        self.cosmology = cosmology or ag.cosmo.default_cosmology()
+        self.perturbers = galaxies_in_cosmology_from(
+            galaxies=list(perturbers), cosmology=self.cosmology
+        )
         self.position = position
 
     @staticmethod

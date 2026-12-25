@@ -101,7 +101,7 @@ def _padding_params_from(profile_cls, n_params):
 def precompute_scaling_matrix(plane_redshifts, cosmology=None):
     import jax.numpy as jnp
 
-    cosmology = cosmology or ag.cosmo.Planck15()
+    cosmology = cosmology or ag.cosmo.default_cosmology()
     n = len(plane_redshifts)
     z_final = plane_redshifts[-1]
     mat = np.zeros((n, n))

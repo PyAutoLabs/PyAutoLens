@@ -760,7 +760,7 @@ def test__time_delays_from__isothermal_mass_profile__expected_time_delays_correc
     g0 = al.Galaxy(redshift=0.2, mass=mp)
     g1 = al.Galaxy(redshift=0.7)
 
-    tracer = al.Tracer(galaxies=[g0, g1])
+    tracer = al.Tracer(galaxies=[g0, g1], cosmology=al.cosmo.Planck15())
     time_delay = tracer.time_delays_from(grid=grid)
 
     assert time_delay == pytest.approx(np.array([8.52966247, -29.0176387]), 1.0e-4)

@@ -93,9 +93,9 @@ class AnalysisLens:
         cosmology
             The Cosmology assumed for this analysis.
         """
-        from autogalaxy.cosmology.model import Planck15
+        from autogalaxy.cosmology.model import default_cosmology
 
-        self.cosmology = cosmology or Planck15()
+        self.cosmology = cosmology or default_cosmology()
         self.positions_likelihood_list = positions_likelihood_list
 
         # `use_jax` is expected to already be the base-resolved value
