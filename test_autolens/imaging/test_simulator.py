@@ -138,3 +138,37 @@ def test__via_source_image_from__matches_via_tracer_from_at_edges(dataset_model)
     edges = max(diff[0].max(), diff[-1].max(), diff[:, 0].max(), diff[:, -1].max())
 
     assert edges < 1.0e-3 * ref.max()
+
+
+@pytest.mark.parametrize("shape_native", [(10, 10), (21, 21)])
+@pytest.mark.parametrize("use_padded_deflections", [False, True])
+def test__via_deflections_and_galaxies_from__small_datasets_env__output_unchanged(
+    shape_native, use_padded_deflections, monkeypatch
+):
+    """
+    Small-dataset mode gives every grid an over sampler of size 2 and shrinks uniform grids above 16x16, neither of
+    which must reach the grid paired with the input deflection angle map.
+    """
+    simulator, tracer, source_galaxy, _ = _simulator_tracer_and_grid()
+    grid = al.Grid2D.uniform(
+        shape_native=shape_native, pixel_scales=0.1, over_sample_size=1
+    )
+
+    kwargs = dict(
+        deflections=tracer.deflections_yx_2d_from(grid=grid), galaxies=[source_galaxy]
+    )
+
+    if use_padded_deflections:
+        kwargs["padded_deflections"] = tracer.deflections_yx_2d_from(
+            grid=grid.padded_grid_from(
+                kernel_shape_native=simulator.psf.kernel.shape_native
+            )
+        )
+
+    dataset = simulator.via_deflections_and_galaxies_from(**kwargs)
+
+    monkeypatch.setenv("PYAUTO_SMALL_DATASETS", "1")
+    dataset_small = simulator.via_deflections_and_galaxies_from(**kwargs)
+
+    assert dataset_small.shape_native == shape_native
+    np.testing.assert_array_equal(dataset_small.data.array, dataset.data.array)
