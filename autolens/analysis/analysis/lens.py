@@ -33,12 +33,14 @@ logger = logging.getLogger(__name__)
 logger.setLevel(level="INFO")
 
 
-def raise_if_dataset_model(model, analysis):
+def raise_if_dataset_model(model, analysis, only_warn=False):
     """
     Raise a `SetupException` if a model, or an instance of one, has a `dataset_model`.
 
     Called by the analyses whose fit does not apply a `DatasetModel` (`AnalysisPoint` and `AnalysisWeak`). Without it
-    the `dataset_model` would be silently ignored, and any free parameter it has would be unconstrained by the data.
+    the `dataset_model` would be silently ignored, and any free parameter it has would not be constrained by the data.
+
+    A fit which was completed before this check was added can still be loaded: its results are read with `only_warn`.
 
     Parameters
     ----------
@@ -46,18 +48,27 @@ def raise_if_dataset_model(model, analysis):
         The model, or instance of a model, which is fitted.
     analysis
         The analysis which fits it, which the error names.
+    only_warn
+        If `True`, log a warning instead of raising.
     """
     if getattr(model, "dataset_model", None) is None:
         return
 
     name = type(analysis).__name__
 
-    raise exc.SetupException(
+    message = (
         f"The model has a `dataset_model`, which {name} does not support: its grid offset, rotation, linear map and "
-        f"background sky would have no effect on the fit, and any free parameter would be unconstrained. Remove "
-        f"`dataset_model` from the model fitted by {name}. If this dataset is fitted jointly with others, only the "
-        f"models paired with imaging or interferometer analyses can have one."
+        f"background sky have no effect on the fit, and this dataset does not constrain any free parameter it has. "
+        f"Remove `dataset_model` from the model fitted by {name}. If this dataset is fitted jointly with others, give "
+        f"{name} a model with the same galaxies and no `dataset_model`; only the models paired with imaging or "
+        f"interferometer analyses can have one."
     )
+
+    if only_warn:
+        logger.warning(message)
+        return
+
+    raise exc.SetupException(message)
 
 
 class AnalysisLens:
