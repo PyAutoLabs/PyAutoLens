@@ -23,7 +23,7 @@ import autogalaxy as ag
 from autogalaxy.analysis.analysis.analysis import Analysis as AgAnalysis
 from autogalaxy.analysis.setup_util import SETUP_DEFAULT, setup_and_use_jax_from
 
-from autolens.analysis.analysis.lens import AnalysisLens
+from autolens.analysis.analysis.lens import AnalysisLens, raise_if_dataset_model
 
 from autolens.analysis.analysis.setup import (
     AnalysisSetupNoOperator,
@@ -121,7 +121,16 @@ class AnalysisWeak(
         """
         Called immediately before the non-linear search begins: resolves and applies the compute `setup`
         (see `AnalysisSetupNoOperator.resolve_setup`), before any other preparation.
+
+        A model with a `dataset_model`, which this analysis does not apply, raises a `SetupException`. If the fit is
+        already complete it only warns, because a search also calls this before it loads a completed fit.
         """
+        raise_if_dataset_model(
+            model=model,
+            analysis=self,
+            only_warn=paths is not None and paths.is_complete,
+        )
+
         self.resolve_setup(model=model)
 
         return super().modify_before_fit(paths=paths, model=model)
@@ -155,6 +164,7 @@ class AnalysisWeak(
         float
             The log likelihood indicating how well this model instance fitted the weak-lensing data.
         """
+        raise_if_dataset_model(model=instance, analysis=self)
         raise_if_setup_unresolved(analysis=self)
 
         return self.fit_from(instance=instance).log_likelihood
@@ -176,6 +186,8 @@ class AnalysisWeak(
         -------
         The fit of the lens model to the weak-lensing shear catalogue.
         """
+        raise_if_dataset_model(model=instance, analysis=self, only_warn=True)
+
         if self._use_jax:
             self._register_fit_weak_pytrees()
 
@@ -203,6 +215,8 @@ class AnalysisWeak(
         instance
             The maximum log likelihood model instance being visualized.
         """
+        raise_if_dataset_model(model=instance, analysis=self, only_warn=True)
+
         tracer = self.tracer_via_instance_from(instance=instance)
 
         return FitWeak(dataset=self.dataset, tracer=tracer, xp=np)

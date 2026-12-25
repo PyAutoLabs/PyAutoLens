@@ -33,6 +33,44 @@ logger = logging.getLogger(__name__)
 logger.setLevel(level="INFO")
 
 
+def raise_if_dataset_model(model, analysis, only_warn=False):
+    """
+    Raise a `SetupException` if a model, or an instance of one, has a `dataset_model`.
+
+    Called by the analyses whose fit does not apply a `DatasetModel` (`AnalysisPoint` and `AnalysisWeak`). Without it
+    the `dataset_model` would be silently ignored, and any free parameter it has would not be constrained by the data.
+
+    A fit which was completed before this check was added can still be loaded: its results are read with `only_warn`.
+
+    Parameters
+    ----------
+    model
+        The model, or instance of a model, which is fitted.
+    analysis
+        The analysis which fits it, which the error names.
+    only_warn
+        If `True`, log a warning instead of raising.
+    """
+    if getattr(model, "dataset_model", None) is None:
+        return
+
+    name = type(analysis).__name__
+
+    message = (
+        f"The model has a `dataset_model`, which {name} does not support: its grid offset, rotation, linear map and "
+        f"background sky have no effect on the fit, and this dataset does not constrain any free parameter it has. "
+        f"Remove `dataset_model` from the model fitted by {name}. If this dataset is fitted jointly with others, give "
+        f"{name} a model with the same galaxies and no `dataset_model`; only the models paired with imaging or "
+        f"interferometer analyses can have one."
+    )
+
+    if only_warn:
+        logger.warning(message)
+        return
+
+    raise exc.SetupException(message)
+
+
 class AnalysisLens:
     def __init__(
         self,
@@ -97,6 +135,11 @@ class AnalysisLens:
         Tracer
             An instance of the Tracer class that is used to then fit the dataset.
         """
+        if hasattr(instance, "cosmology"):
+            cosmology = instance.cosmology
+        else:
+            cosmology = self.cosmology
+
         if hasattr(instance, "perturb"):
             instance.galaxies.subhalo = instance.perturb
 
@@ -107,16 +150,11 @@ class AnalysisLens:
             galaxy_list = tracer_util.galaxies_with_traced_subhalo_from(
                 galaxies=instance.galaxies,
                 subhalo=instance.galaxies.subhalo,
-                cosmology=self.cosmology,
+                cosmology=cosmology,
                 xp=self._xp,
             )
         else:
             galaxy_list = list(instance.galaxies)
-
-        if hasattr(instance, "cosmology"):
-            cosmology = instance.cosmology
-        else:
-            cosmology = self.cosmology
 
         if hasattr(instance, "extra_galaxies"):
             if getattr(instance, "extra_galaxies", None) is not None:

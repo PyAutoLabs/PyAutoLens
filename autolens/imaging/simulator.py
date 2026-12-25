@@ -209,10 +209,13 @@ class SimulatorImaging(aa.SimulatorImaging):
         Evaluate the summed image of the galaxies on the uniform grid of the input deflection angle map, after
         ray-tracing it to the source-plane via the lens equation.
         """
+        # The grid must have one point for every deflection angle. Small-dataset mode shrinks large uniform grids and
+        # gives every grid an over sampler of size 2, so it is opted out of and the over sampler is made explicitly.
         grid = aa.Grid2D.uniform(
             shape_native=deflections.shape_native,
             pixel_scales=deflections.pixel_scales,
-            over_sample_size=1
+            over_sample_size=1,
+            respect_small_datasets=False,
         )
 
         deflected_grid = aa.Grid2D(
@@ -220,7 +223,7 @@ class SimulatorImaging(aa.SimulatorImaging):
             mask=grid.mask,
             over_sample_size=1,
             over_sampled=grid - deflections,
-            over_sampler=grid.over_sampler
+            over_sampler=aa.OverSampler(mask=grid.mask, sub_size=1),
         )
 
         return sum(map(lambda g: g.image_2d_from(grid=deflected_grid), galaxies))

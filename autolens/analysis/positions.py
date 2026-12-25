@@ -16,6 +16,7 @@ This forces the non-linear search to explore models where the image positions ar
 self-consistent, greatly improving convergence speed for systems with strong position
 constraints (e.g. quad-lens quasars).
 """
+import logging
 import numpy as np
 from typing import Optional
 from pathlib import Path
@@ -35,6 +36,14 @@ from autolens.point.max_separation import (
 )
 
 from autolens import exc
+
+logger = logging.getLogger(__name__)
+
+# The positions are reported as possibly upside down (`PositionsLH.flipped_warning_from`) if they trace at least this
+# far apart, in arc-seconds, and this many times further apart than their mirror image. In simulations of correct
+# positions this fired for 0.2% of models within a few percent of the truth and 2% of models 8% away from it.
+FLIPPED_MIN_SEPARATION = 0.1
+FLIPPED_MIN_RATIO = 3.0
 
 
 def mass_sheet_frame_from(tracer: Tracer) -> Optional[ag.mp.MassSheetFrame]:
@@ -185,6 +194,8 @@ class PositionsLH:
         - The radial distance of these coordinates from (0.0, 0.0).
         - The threshold value used by the likelihood penalty.
         - The maximum source plane separation of the maximum likelihood tracer, in physical units.
+        - If the positions may be upside down, the warning which says so (see `flipped_warning_from`), which is also
+          logged.
 
         Parameters
         ----------
@@ -228,6 +239,65 @@ class PositionsLH:
                 f"Max Source Plane Separation of Maximum Likelihood Model = {max_separation}"
             )
             f.write("")
+
+            warning = self.flipped_warning_from(tracer=tracer)
+
+            if warning is not None:
+                f.write(f"\n\nWARNING: {warning}\n")
+                logger.warning(warning)
+
+    def flipped_warning_from(self, tracer: Tracer) -> Optional[str]:
+        """
+        Returns a warning if the positions trace much further apart in the source plane than they do with their y
+        coordinates negated, else `None`.
+
+        This is the sign of positions which are upside down relative to the data, for example because they were saved
+        when images were loaded with the opposite y axis. Such positions can trace within the `threshold`, in which
+        case the penalty term does not reveal the mistake.
+
+        It is only meaningful for a tracer which describes the lens, such as the maximum likelihood tracer of a fit to
+        its data. It is therefore not evaluated in the likelihood function, whose models are often far from the truth
+        and which JAX may trace.
+
+        A lens which is symmetric about y = 0.0 traces both sets of positions equally well, so cannot be checked.
+
+        Parameters
+        ----------
+        tracer
+            The tracer, e.g. of the maximum likelihood model, which the positions are ray-traced through.
+        """
+
+        def separation_from(positions):
+            return physical_separation_from(
+                separation=SourceMaxSeparation(
+                    data=positions,
+                    noise_map=None,
+                    tracer=tracer,
+                    plane_redshift=self.plane_redshift,
+                ).max_separation_of_plane_positions,
+                tracer=tracer,
+            )
+
+        separation = separation_from(self.positions)
+
+        if not separation > FLIPPED_MIN_SEPARATION:
+            return None
+
+        values = np.asarray(getattr(self.positions, "array", self.positions))
+
+        separation_flipped = separation_from(
+            aa.Grid2DIrregular(values * np.array([-1.0, 1.0]))
+        )
+
+        if not separation > FLIPPED_MIN_RATIO * separation_flipped:
+            return None
+
+        return (
+            f'The positions input into PositionsLH trace {separation:.3f}" apart in the source plane, but '
+            f'{separation_flipped:.3f}" apart if their y coordinates are negated. They may be upside down relative to '
+            f"the data, for example if they were saved when images were loaded with the opposite y axis. Plot them "
+            f"over the image to check. If the lens model is a poor fit this may be a chance alignment."
+        )
 
     def log_likelihood_penalty_from(
         self, instance: af.ModelInstance, analysis: AnalysisDataset, xp=np

@@ -107,3 +107,43 @@ def test__simulate_interferometer_from_lens__source_galaxy__compare_to_interfero
     assert dataset.data == pytest.approx(interferometer_via_image.data.array, 1.0e-4)
     assert (dataset.uv_wavelengths == interferometer_via_image.uv_wavelengths).all()
     assert (interferometer_via_image.noise_map == dataset.noise_map).all()
+
+
+@pytest.mark.parametrize("shape_native", [(10, 10), (20, 20)])
+def test__via_deflections_and_galaxies_from__small_datasets_env__output_unchanged(
+    shape_native, monkeypatch
+):
+    """
+    Small-dataset mode gives every grid an over sampler of size 2 and shrinks uniform grids above 16x16, neither of
+    which must reach the grid paired with the input deflection angle map.
+    """
+    grid = al.Grid2D.uniform(
+        shape_native=shape_native, pixel_scales=0.1, over_sample_size=1
+    )
+
+    source_galaxy = al.Galaxy(redshift=1.0, light=al.lp.Sersic(intensity=0.3))
+
+    tracer = al.Tracer(
+        galaxies=[
+            al.Galaxy(redshift=0.5, mass=al.mp.Isothermal(einstein_radius=0.6)),
+            source_galaxy,
+        ]
+    )
+
+    simulator = al.SimulatorInterferometer(
+        uv_wavelengths=np.array([[1.0e4, 2.0e4], [-3.0e4, 5.0e3]]),
+        exposure_time=10000.0,
+        noise_sigma=0.1,
+        noise_seed=1,
+    )
+
+    kwargs = dict(
+        deflections=tracer.deflections_yx_2d_from(grid=grid), galaxies=[source_galaxy]
+    )
+
+    dataset = simulator.via_deflections_and_galaxies_from(**kwargs)
+
+    monkeypatch.setenv("PYAUTO_SMALL_DATASETS", "1")
+    dataset_small = simulator.via_deflections_and_galaxies_from(**kwargs)
+
+    np.testing.assert_array_equal(dataset_small.data.array, dataset.data.array)
