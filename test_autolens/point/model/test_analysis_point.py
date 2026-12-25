@@ -336,3 +336,39 @@ def test__fit_for_visualization__numpy_path__matches_jax_fit(
         np.asarray(fit_jax.positions.chi_squared_map),
         rtol=1.0e-8,
     )
+
+
+@pytest.mark.parametrize(
+    "dataset_model",
+    [
+        al.DatasetModel(grid_offset=(0.5, -0.3), grid_rotation_angle=30.0),
+        af.Model(al.DatasetModel, grid_offset=af.UniformPrior(-1.0, 1.0)),
+    ],
+)
+def test__dataset_model_in_model__raises(point_dataset, dataset_model):
+    """
+    The fit does not apply a `dataset_model`, so it must raise instead of silently ignoring it. The error is not a
+    `FitException`, for which a search would resample the model on every likelihood call.
+    """
+    model = af.Collection(
+        galaxies=af.Collection(
+            lens=al.Galaxy(redshift=0.5, point_0=al.ps.Point(centre=(0.0, 0.0)))
+        ),
+        dataset_model=dataset_model,
+    )
+    instance = model.instance_from_prior_medians()
+
+    analysis = al.AnalysisPoint(
+        dataset=point_dataset,
+        solver=al.m.MockPointSolver(model_positions=point_dataset.positions),
+        use_jax=False,
+    )
+
+    for func in (
+        lambda: analysis.modify_before_fit(paths=None, model=model),
+        lambda: analysis.log_likelihood_function(instance=instance),
+        lambda: analysis.fit_from(instance=instance),
+        lambda: analysis.fit_for_visualization(instance=instance),
+    ):
+        with pytest.raises(al.exc.SetupException, match="AnalysisPoint does not"):
+            func()

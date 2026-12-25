@@ -33,6 +33,33 @@ logger = logging.getLogger(__name__)
 logger.setLevel(level="INFO")
 
 
+def raise_if_dataset_model(model, analysis):
+    """
+    Raise a `SetupException` if a model, or an instance of one, has a `dataset_model`.
+
+    Called by the analyses whose fit does not apply a `DatasetModel` (`AnalysisPoint` and `AnalysisWeak`). Without it
+    the `dataset_model` would be silently ignored, and any free parameter it has would be unconstrained by the data.
+
+    Parameters
+    ----------
+    model
+        The model, or instance of a model, which is fitted.
+    analysis
+        The analysis which fits it, which the error names.
+    """
+    if getattr(model, "dataset_model", None) is None:
+        return
+
+    name = type(analysis).__name__
+
+    raise exc.SetupException(
+        f"The model has a `dataset_model`, which {name} does not support: its grid offset, rotation, linear map and "
+        f"background sky would have no effect on the fit, and any free parameter would be unconstrained. Remove "
+        f"`dataset_model` from the model fitted by {name}. If this dataset is fitted jointly with others, only the "
+        f"models paired with imaging or interferometer analyses can have one."
+    )
+
+
 class AnalysisLens:
     def __init__(
         self,
