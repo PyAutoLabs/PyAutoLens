@@ -112,6 +112,41 @@ def test__tracer_for_instance__subhalo_centre_is_traced_from_the_model_centre_ev
     assert instance.galaxies.subhalo.mass.centre == (0.1, 0.2)
 
 
+def test__tracer_for_instance__subhalo_is_traced_with_the_cosmology_of_the_model(
+    masked_imaging_7x7,
+):
+    """
+    A model with a cosmology is ray-traced with it, whatever that of the analysis, so its subhalo centre must be too.
+    """
+    model = _model_with_subhalo_behind_lens()
+    model.galaxies.source.redshift = 2.0
+
+    def tracer_from(cosmology, model_cosmology=None):
+        if model_cosmology is not None:
+            model.cosmology = model_cosmology
+
+        analysis = al.AnalysisImaging(
+            dataset=masked_imaging_7x7, cosmology=cosmology, use_jax=False
+        )
+        return analysis.tracer_via_instance_from(
+            instance=model.instance_from_unit_vector([])
+        )
+
+    cosmology = al.cosmo.FlatLambdaCDM(H0=67.66, Om0=0.9)
+
+    tracer_planck = tracer_from(cosmology=al.cosmo.Planck15())
+    tracer_analysis = tracer_from(cosmology=cosmology)
+    tracer_model = tracer_from(
+        cosmology=al.cosmo.Planck15(), model_cosmology=cosmology
+    )
+
+    assert tracer_model.cosmology.Om0 == 0.9
+    assert tracer_model.galaxies[1].mass.centre == tracer_analysis.galaxies[1].mass.centre
+    assert tracer_model.galaxies[1].mass.centre != pytest.approx(
+        tracer_planck.galaxies[1].mass.centre, rel=1.0e-2
+    )
+
+
 def test__positions_likelihood_with_zero_penalty__does_not_change_likelihood_of_subhalo_behind_lens(
     masked_imaging_7x7,
 ):

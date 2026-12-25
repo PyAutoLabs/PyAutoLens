@@ -124,6 +124,11 @@ class AnalysisLens:
         Tracer
             An instance of the Tracer class that is used to then fit the dataset.
         """
+        if hasattr(instance, "cosmology"):
+            cosmology = instance.cosmology
+        else:
+            cosmology = self.cosmology
+
         if hasattr(instance, "perturb"):
             instance.galaxies.subhalo = instance.perturb
 
@@ -134,16 +139,11 @@ class AnalysisLens:
             galaxy_list = tracer_util.galaxies_with_traced_subhalo_from(
                 galaxies=instance.galaxies,
                 subhalo=instance.galaxies.subhalo,
-                cosmology=self.cosmology,
+                cosmology=cosmology,
                 xp=self._xp,
             )
         else:
             galaxy_list = list(instance.galaxies)
-
-        if hasattr(instance, "cosmology"):
-            cosmology = instance.cosmology
-        else:
-            cosmology = self.cosmology
 
         if hasattr(instance, "extra_galaxies"):
             if getattr(instance, "extra_galaxies", None) is not None:
