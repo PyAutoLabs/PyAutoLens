@@ -58,10 +58,21 @@ def _dataset(positions=POSITIONS):
     )
 
 
-def _certified():
-    return al.CertifiedPointSolver.for_grid(
-        grid=al.Grid2D.uniform(shape_native=(100, 100), pixel_scales=0.05)
-    )
+_SOLVERS = {}
+
+
+def _certified(use="eager"):
+    """
+    One solver per slot rules in force and `use`, shared by the checks: tracing and compiling the solve is nearly all
+    of their cost, and a solver keeps its compiled solves, which depend on nothing else a check changes. The slot rules
+    are read when a solve is compiled, so a solver is never shared between different rules.
+    """
+    key = (use, *(str(SE.SLOT_RULES[name](0.4, 0)) for name in ("R7", "R7B")))
+    if key not in _SOLVERS:
+        _SOLVERS[key] = al.CertifiedPointSolver.for_grid(
+            grid=al.Grid2D.uniform(shape_native=(100, 100), pixel_scales=0.05)
+        )
+    return _SOLVERS[key]
 
 
 def _model():
@@ -318,8 +329,9 @@ def _check_jax():
             value = float(eager.log_likelihood_function(_instance()))
             assert value == pytest.approx(expected, rel=1e-7), (value, expected)
 
-            # batched (traced): NaN inside the trace, rescued on the host by the PyAutoFit hook
-            analysis = _analysis(fit_positions_cls, _certified(), use_jax=True)
+            # batched (traced): NaN inside the trace, rescued on the host by the PyAutoFit hook. Its solver is not the
+            # eager one, so that its first solve is traced
+            analysis = _analysis(fit_positions_cls, _certified(use="batched"), use_jax=True)
             fitness = Fitness(
                 model=_model(),
                 analysis=analysis,
