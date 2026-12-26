@@ -213,6 +213,8 @@ class AnalysisInterferometer(AnalysisDataset):
 
         raise_if_setup_unresolved(analysis=self)
 
+        preloads = self.preloads_via_shared_from(instance=instance, shared=shared)
+
         self._raise_if_shared_grid_transform_differs(instance=instance, shared=shared)
 
         log_likelihood_penalty = self.log_likelihood_penalty_from(
@@ -221,13 +223,13 @@ class AnalysisInterferometer(AnalysisDataset):
 
         if self._use_jax:
             return (
-                self.fit_from(instance=instance, preloads=shared).figure_of_merit
+                self.fit_from(instance=instance, preloads=preloads).figure_of_merit
                 - log_likelihood_penalty
             )
 
         try:
             return (
-                self.fit_from(instance=instance, preloads=shared).figure_of_merit
+                self.fit_from(instance=instance, preloads=preloads).figure_of_merit
                 - log_likelihood_penalty
             )
         except Exception as e:

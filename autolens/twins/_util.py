@@ -260,8 +260,10 @@ def mask_from_hdu(hdu) -> aa.Mask2D:
         pixel_scales=pixel_scales,
         origin=origin,
     )
-    # The HDU's own row-order card (``PYROWS``), as the aggregator reads it.
-    mask.rows_native = aa.Header.from_row_card(hdu_header=header).rows_native
+    # The HDU's own row-order (``PYROWS``) and sky-frame (``PYFRAME``) cards, as the aggregator reads them.
+    mask_header = aa.Header.from_row_card(hdu_header=header, restore_sky_frame=True)
+    mask.rows_native = mask_header.rows_native
+    mask.sky_frame = mask_header.sky_frame
     return mask
 
 

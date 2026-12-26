@@ -198,19 +198,21 @@ class AnalysisImagingJoint(ag.AnalysisImagingJoint, AnalysisDataset):
         """
         raise_if_setup_unresolved(analysis=self)
 
+        preloads = self.preloads_via_shared_from(instance=instance, shared=shared)
+
         log_likelihood_penalty = self.log_likelihood_penalty_from(
             instance=list(instance.datasets)[self.reference_index]
         )
 
         if self._use_jax:
             return (
-                self.fit_from(instance=instance, preloads=shared).figure_of_merit
+                self.fit_from(instance=instance, preloads=preloads).figure_of_merit
                 - log_likelihood_penalty
             )
 
         try:
             return (
-                self.fit_from(instance=instance, preloads=shared).figure_of_merit
+                self.fit_from(instance=instance, preloads=preloads).figure_of_merit
                 - log_likelihood_penalty
             )
         except Exception as e:

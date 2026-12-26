@@ -18,7 +18,7 @@ constraints (e.g. quad-lens quasars).
 """
 import logging
 import numpy as np
-from typing import Optional
+from typing import List, Optional
 from pathlib import Path
 
 import autoarray as aa
@@ -101,6 +101,62 @@ def physical_separation_from(separation, tracer: Tracer, xp=np):
     lambda0, _ = frame.lambda0_and_mass_scale_from(xp=xp)
 
     return lambda0 * separation
+
+
+def positions_from(
+    positions_likelihood_list: Optional[List[Optional["PositionsLH"]]],
+) -> Optional[aa.Grid2DIrregular]:
+    """
+    Returns the positions of every positions likelihood in a list as one grid, to visualize them together, or `None`
+    if there are none.
+
+    The list may be `None` or have `None` entries (e.g. for a plane without positions), and its entries may have
+    different numbers of positions.
+
+    Parameters
+    ----------
+    positions_likelihood_list
+        The positions likelihoods of an analysis.
+    """
+    positions_list = [
+        np.asarray(aa.Grid2DIrregular(positions_likelihood.positions).array)
+        for positions_likelihood in positions_likelihood_list or []
+        if positions_likelihood is not None
+    ]
+
+    if not positions_list:
+        return None
+
+    return aa.Grid2DIrregular(np.concatenate(positions_list))
+
+
+def output_positions_info_of_list(
+    positions_likelihood_list: Optional[List[Optional["PositionsLH"]]],
+    output_path: str,
+    tracer: Tracer,
+):
+    """
+    Outputs one `positions.info` file which summarises every positions likelihood in a list, replacing the file of an
+    earlier call. Entries which are `None` are skipped (see `PositionsLH.output_positions_info`).
+
+    Parameters
+    ----------
+    positions_likelihood_list
+        The positions likelihoods of an analysis.
+    output_path
+        The folder the file is written to.
+    tracer
+        The maximum likelihood tracer.
+    """
+    overwrite_file = True
+
+    for positions_likelihood in positions_likelihood_list or []:
+        if positions_likelihood is not None:
+            positions_likelihood.output_positions_info(
+                output_path=output_path, tracer=tracer, overwrite_file=overwrite_file
+            )
+
+            overwrite_file = False
 
 
 class PositionsLH:

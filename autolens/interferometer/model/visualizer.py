@@ -3,6 +3,7 @@ import logging
 import autofit as af
 import autogalaxy as ag
 
+from autolens.analysis.positions import output_positions_info_of_list, positions_from
 from autolens.interferometer.model.plotter import (
     PlotterInterferometer,
 )
@@ -40,14 +41,9 @@ class VisualizerInterferometer(af.Visualizer):
 
         plotter.interferometer(dataset=analysis.interferometer)
 
-        if analysis.positions_likelihood_list is not None:
+        positions = positions_from(analysis.positions_likelihood_list)
 
-            positions_list = []
-
-            for positions_likelihood in analysis.positions_likelihood_list:
-                positions_list.append(positions_likelihood.positions)
-
-            positions = ag.Grid2DIrregular(positions_list)
+        if positions is not None:
 
             # An array-free dataset (from_stream / from_sparse_terms) has no visibilities to
             # form the unweighted dirty image from, so its natural-weighted one is shown.
@@ -127,19 +123,11 @@ class VisualizerInterferometer(af.Visualizer):
         if quick_update:
             return
 
-        if analysis.positions_likelihood_list is not None:
-
-            overwrite_file = True
-
-            for positions_likelihood in analysis.positions_likelihood_list:
-
-                positions_likelihood.output_positions_info(
-                    output_path=paths.output_path,
-                    tracer=fit.tracer,
-                    overwrite_file=overwrite_file,
-                )
-
-                overwrite_file = False
+        output_positions_info_of_list(
+            positions_likelihood_list=analysis.positions_likelihood_list,
+            output_path=paths.output_path,
+            tracer=fit.tracer,
+        )
 
         if fit.inversion is not None:
             try:
@@ -158,6 +146,7 @@ class VisualizerInterferometer(af.Visualizer):
         plotter.galaxies(
             galaxies=tracer.galaxies,
             grid=fit.grids.lp,
+            dataset_model=fit.dataset_model,
         )
         if fit.inversion is not None:
             try:

@@ -9,7 +9,10 @@ which imports those same fit-plot modules and would create a circular import.
 import logging
 
 import autogalaxy as ag
-from autogalaxy.util.plot_utils import _critical_curves_and_caustics_from
+from autogalaxy.util.plot_utils import (
+    _critical_curves_and_caustics_from,
+    lines_in_dataset_frame_from,
+)
 from autoarray.plot.utils import numpy_lines as _to_lines
 
 logger = logging.getLogger(__name__)
@@ -68,6 +71,31 @@ def _compute_critical_curve_lines(tracer, grid):
             exc_info=True,
         )
         return None, None, None, None
+
+
+def lines_over_image_of_fit(lines, fit, array):
+    """
+    The critical curves of a fit, as computed by `_compute_critical_curve_lines` in the
+    reference frame, in the frame of one of the images of the fit, which is that of its dataset.
+
+    They only differ if the `dataset_model` of the fit has a grid offset, rotation or linear
+    map (see `lines_in_dataset_frame_from`).
+
+    Parameters
+    ----------
+    lines
+        The critical curves, or `None`.
+    fit
+        The `FitImaging` or `FitInterferometer`.
+    array
+        The image of the fit the curves are drawn over.
+    """
+    return lines_in_dataset_frame_from(
+        lines=lines,
+        dataset_model=fit.dataset_model,
+        array=array,
+        origin=fit.dataset.grids.lp.mask.origin,
+    )
 
 
 def critical_curve_grid_from(

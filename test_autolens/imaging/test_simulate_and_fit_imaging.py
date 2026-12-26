@@ -742,14 +742,14 @@ def test__simulate_imaging_data_and_fit__linear_light_profiles_and_pixelization_
     assert fit_linear.inversion.reconstruction[0:3] == pytest.approx(
         np.array(
             [
-                1.00179521e+02,  2.48877703e-01,  9.28951186e-01
+                1.00179524e+02,  2.48833515e-01,  9.28972080e-01
             ]
         ),
         1.0e-4,
     )
 
-    # `log det H` grounds the most regularized pixel, not the first (PyAutoArray#769; was -181.1378241339).
-    assert fit_linear.figure_of_merit == pytest.approx(-181.3320938047, 1.0e-4)
+    # `AdaptSplit` adds no jitter to `H` (PyAutoArray#792; was -181.3320938047, which `jitter=1.0e-8` gives).
+    assert fit_linear.figure_of_merit == pytest.approx(-183.2198897648, 1.0e-4)
 
     lens_galaxy_image = lens_galaxy.blurred_image_2d_from(
         grid=masked_dataset.grids.lp,
@@ -796,8 +796,8 @@ def test__simulate_imaging_data_and_fit__linear_light_profiles_and_pixelization_
         ),
         1.0e-4,
     )
-    # `log det H` grounds the most regularized pixel, not the first (PyAutoArray#769; was -181.2635462028).
-    assert fit_linear.figure_of_merit == pytest.approx(-181.4578158736, 1.0e-4)
+    # `AdaptSplit` adds no jitter to `H` (PyAutoArray#792; was -181.4578158736, which `jitter=1.0e-8` gives).
+    assert fit_linear.figure_of_merit == pytest.approx(-183.3456123393, 1.0e-4)
 
 
 def test__fit_figure_of_merit__mge_mass_model(

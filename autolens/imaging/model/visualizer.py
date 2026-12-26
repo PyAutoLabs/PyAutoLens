@@ -5,6 +5,7 @@ from autoarray import exc
 import autofit as af
 import autogalaxy as ag
 
+from autolens.analysis.positions import output_positions_info_of_list, positions_from
 from autolens.imaging.model.plotter import PlotterImaging
 from autolens.imaging.plot.fit_imaging_plots import _compute_critical_curves_from_fit
 
@@ -40,22 +41,10 @@ class VisualizerImaging(af.Visualizer):
 
         plotter.imaging(dataset=analysis.dataset)
 
-        if analysis.positions_likelihood_list is not None:
-
-            positions_list = []
-
-            for positions_likelihood in analysis.positions_likelihood_list:
-
-                positions_list.append(
-                    positions_likelihood.positions
-                )
-
-            positions = ag.Grid2DIrregular(positions_list)
-
-            plotter.image_with_positions(
-                image=analysis.dataset.data,
-                positions=positions,
-            )
+        plotter.image_with_positions(
+            image=analysis.dataset.data,
+            positions=positions_from(analysis.positions_likelihood_list),
+        )
 
         if analysis.adapt_images is not None:
             plotter.adapt_images(adapt_images=analysis.adapt_images)
@@ -124,17 +113,11 @@ class VisualizerImaging(af.Visualizer):
 
         # Full update based on configs.
 
-        if analysis.positions_likelihood_list is not None:
-
-            overwrite_file = True
-
-            for positions_likelihood in analysis.positions_likelihood_list:
-
-                positions_likelihood.output_positions_info(
-                    output_path=paths.output_path, tracer=fit.tracer, overwrite_file=overwrite_file
-                )
-
-                overwrite_file = False
+        output_positions_info_of_list(
+            positions_likelihood_list=analysis.positions_likelihood_list,
+            output_path=paths.output_path,
+            tracer=fit.tracer,
+        )
 
         if fit.inversion is not None:
             try:
@@ -156,6 +139,7 @@ class VisualizerImaging(af.Visualizer):
         plotter.galaxies(
             galaxies=tracer.galaxies,
             grid=fit.grids.lp,
+            dataset_model=fit.dataset_model,
         )
         if fit.inversion is not None:
             if fit.inversion.has(cls=ag.Mapper):

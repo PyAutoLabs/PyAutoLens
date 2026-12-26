@@ -15,6 +15,8 @@ call), and each factor reads its slice. These tests pin that:
   (`profile_stack`), beside an Isothermal, a galaxy with no mass and a galaxy class with its own deflections;
 - the per-family path is used, and logged once, when sharing does not apply (mass in two planes, factors fitted
   with different models, a NumPy likelihood);
+- beside weak-lensing, imaging and interferometer factors, which ignore the points' shared state, the graph is the sum
+  of the separate likelihoods;
 - the fallback-settings graph (`FactorGraphModel.fallback_analysis`) shares too, with the fallback solver.
 
 The JAX checks run in subprocesses, as in `test_analysis_point_gradient_mode.py` (JAX cannot unregister the pytree
@@ -232,6 +234,100 @@ def test__shared_argument_of_another_analysis_is_ignored():
     ) == analysis.log_likelihood_function(instance)
 
 
+def _factors_beside_the_points(model, use_jax, shared_preloads=False):
+    """
+    A weak-lensing, a pixelized imaging and a pixelized interferometer `(analysis, model)`, and a joint imaging one,
+    whose models have the lens of `model`.
+    """
+    from autoarray import fixtures
+
+    def pixelized_model():
+        source = af.Model(
+            al.Galaxy,
+            redshift=1.0,
+            pixelization=al.Pixelization(
+                mesh=al.mesh.RectangularUniform(shape=(3, 3)),
+                regularization=al.reg.Constant(coefficient=1.0),
+            ),
+        )
+        return af.Collection(
+            galaxies=af.Collection(lens=model.galaxies.lens, source=source)
+        )
+
+    weak_dataset = al.SimulatorShearYX(noise_sigma=0.3, seed=1).via_tracer_from(
+        tracer=al.Tracer(
+            galaxies=[
+                al.Galaxy(redshift=0.5, mass=al.mp.Isothermal(einstein_radius=1.6)),
+                al.Galaxy(redshift=1.0),
+            ]
+        ),
+        grid=al.Grid2DIrregular([(0.7, 0.5), (1.0, 1.0), (-0.3, 0.6), (-1.1, -0.8)]),
+        name="weak",
+    )
+    imaging = fixtures.make_masked_imaging_7x7()
+
+    return {
+        "weak": (
+            al.AnalysisWeak(dataset=weak_dataset, use_jax=use_jax),
+            af.Collection(
+                galaxies=af.Collection(
+                    lens=model.galaxies.lens, source=al.Galaxy(redshift=1.0)
+                )
+            ),
+        ),
+        "imaging": (
+            al.AnalysisImaging(
+                dataset=imaging, use_jax=use_jax, shared_preloads=shared_preloads
+            ),
+            pixelized_model(),
+        ),
+        "interferometer": (
+            al.AnalysisInterferometer(
+                dataset=fixtures.make_interferometer_7(),
+                use_jax=use_jax,
+                shared_preloads=shared_preloads,
+            ),
+            pixelized_model(),
+        ),
+        "joint": (
+            al.AnalysisImagingJoint(dataset_list=[imaging, imaging], use_jax=use_jax),
+            af.Collection(datasets=af.Collection(pixelized_model(), pixelized_model())),
+        ),
+    }
+
+
+@pytest.mark.parametrize("name", ["weak", "imaging", "interferometer", "joint"])
+def test__shared_state_of_the_points_is_ignored_by_other_analyses(name):
+    """The shared state a graph passes to every factor is only read by an analysis which can use it."""
+    analysis, model = _factors_beside_the_points(_model(), use_jax=False)[name]
+    instance = model.instance_from_prior_medians()
+
+    assert analysis.log_likelihood_function(
+        instance, shared=object()
+    ) == analysis.log_likelihood_function(instance)
+
+
+@pytest.mark.parametrize("name", ["imaging", "interferometer"])
+def test__shared_state_of_the_points__shared_preloads__raises(name):
+    """
+    A graph shares the state of one factor, so factors which opted in to share their own would silently not share it.
+    """
+    from autolens import exc
+
+    analysis, model = _factors_beside_the_points(
+        _model(), use_jax=False, shared_preloads=True
+    )[name]
+    instance = model.instance_from_prior_medians()
+
+    with pytest.raises(exc.AnalysisException, match="shared_preloads=True"):
+        analysis.log_likelihood_function(instance, shared=object())
+
+    # Without a pixelization there is nothing to share, so the state is ignored.
+    del instance.galaxies.source.pixelization
+
+    assert np.isfinite(analysis.log_likelihood_function(instance, shared=object()))
+
+
 def test__models_disagree__per_family():
     context = al.AnalysisPoint.list_from(dataset_list=_dataset_list(), solver=None)[
         0
@@ -435,8 +531,74 @@ def _check_fallback():
     print("JAX_OK fallback")
 
 
+def _check_mixed():
+    """
+    The points beside every other kind of dataset: the graph is the sum of the separate likelihoods.
+
+    The joint imaging factor is in a graph of its own, because it shares its mesh with other pixelized factors.
+    """
+    _compare_mixed(names=("weak", "imaging", "interferometer"))
+    _compare_mixed(names=("weak", "joint"))
+    print("JAX_OK mixed")
+
+
+def _compare_mixed(names):
+    import jax
+    import jax.numpy as jnp
+
+    from autofit.jax import register_model
+
+    model = _model()
+
+    def factors_from(use_jax):
+        point_list = al.AnalysisPoint.list_from(
+            dataset_list=_dataset_list(),
+            solver=None,
+            fit_positions_cls=al.FitPositionsSourceSolved,
+            use_jax=use_jax,
+        )
+        others = _factors_beside_the_points(model, use_jax=use_jax)
+        return [(point, model) for point in point_list] + [others[k] for k in names]
+
+    def graph_from(factors, use_jax):
+        return af.FactorGraphModel(
+            *(af.AnalysisFactor(prior_model=m, analysis=a) for a, m in factors),
+            use_jax=use_jax,
+        )
+
+    factors = factors_from(use_jax=False)
+    graph = graph_from(factors, use_jax=False)
+    global_model = graph.global_prior_model
+    vector = global_model.physical_values_from_prior_medians
+    instance = global_model.instance_from_vector(vector=vector)
+    separate = [
+        analysis.log_likelihood_function(instance_)
+        for (analysis, _), instance_ in zip(factors, instance)
+    ]
+    expected = graph.log_likelihood_function(instance)
+
+    assert np.all(np.isfinite(separate)), separate
+    np.testing.assert_allclose(expected, sum(separate), rtol=1e-10)
+
+    graph = graph_from(factors_from(use_jax=True), use_jax=True)
+    global_model = graph.global_prior_model
+    register_model(global_model)
+    used = {}
+
+    def log_likelihood(v):
+        instance = global_model.instance_from_vector(vector=v, xp=jnp)
+        used["shared"] = type(graph._shared_state_from(instance)).__name__
+        return graph.log_likelihood_function(instance)
+
+    value = jax.jit(log_likelihood)(jnp.asarray(vector))
+
+    assert used == {"shared": "PointFamilySharedState"}, used
+    np.testing.assert_allclose(float(value), expected, rtol=1e-6)
+    print(names, float(value), expected)
+
+
 # Nearly all of a check's time is JAX tracing in Python, which no compile cache saves, and the checks are independent,
-# so they are spread over three subprocesses that run at the same time.
+# so they are spread over four subprocesses that run at the same time.
 JAX_CHECKS = {
     "source_plane": _check_source_plane,
     "cluster": _check_cluster,
@@ -444,11 +606,13 @@ JAX_CHECKS = {
     "image_plane": _check_image_plane,
     "seeded": _check_seeded,
     "fallback": _check_fallback,
+    "mixed": _check_mixed,
 }
 JAX_PROCESSES = [
     ("image_plane_gradient",),
     ("cluster",),
     ("image_plane", "source_plane", "seeded", "fallback"),
+    ("mixed",),
 ]
 
 

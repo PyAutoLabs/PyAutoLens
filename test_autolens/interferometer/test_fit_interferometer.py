@@ -358,6 +358,72 @@ def test__galaxy_model_visibilities_dict(interferometer_7, interferometer_7_grid
     assert (fit.galaxy_model_visibilities_dict[g2] == np.zeros((7,))).all()
 
 
+@pytest.mark.parametrize("linear_component", ["linear_light_profile", "pixelization"])
+def test__galaxy_model_visibilities_dict__adds_ordinary_and_linear_light(
+    interferometer_7, linear_component
+):
+    """
+    A galaxy with ordinary light as well as linear light (or a pixelization) keeps both in its model
+    visibilities, so the galaxies sum to `model_data` and a plane keeps both.
+    """
+    if linear_component == "linear_light_profile":
+        linear = {"disk": al.lp_linear.Gaussian(sigma=1.0)}
+    else:
+        linear = {
+            "pixelization": al.Pixelization(
+                mesh=al.mesh.RectangularUniform(shape=(3, 3)),
+                regularization=al.reg.Constant(coefficient=1.0),
+            )
+        }
+
+    mixed = al.Galaxy(redshift=1.0, bulge=al.lp.Sersic(intensity=0.1), **linear)
+    other = al.Galaxy(redshift=0.5, bulge=al.lp.Sersic(intensity=0.2))
+
+    fit = al.FitInterferometer(
+        dataset=interferometer_7, tracer=al.Tracer(galaxies=[other, mixed])
+    )
+
+    # Both contributions of the mixed galaxy are non-zero, so omitting either is detectable.
+    ordinary = mixed.bulge.visibilities_from(
+        grid=fit.tracer.traced_grid_2d_list_from(grid=fit.grids.lp)[1],
+        transformer=interferometer_7.transformer,
+    )
+    reconstructed = fit.inversion.mapped_reconstructed_operated_data
+    assert np.abs(ordinary.array).max() > 1.0e-4
+    assert np.abs(reconstructed.array).max() > 1.0e-4
+
+    visibilities_dict = fit.galaxy_model_visibilities_dict
+
+    np.testing.assert_allclose(
+        visibilities_dict[mixed].array,
+        ordinary.array + reconstructed.array,
+        rtol=1.0e-8,
+    )
+    np.testing.assert_allclose(
+        sum(visibilities.array for visibilities in visibilities_dict.values()),
+        fit.model_data.array,
+        rtol=1.0e-8,
+    )
+    np.testing.assert_allclose(
+        fit.model_visibilities_of_planes_list[1].array,
+        ordinary.array + reconstructed.array,
+        rtol=1.0e-8,
+    )
+
+    if linear_component == "linear_light_profile":
+        # The same light written as ordinary profiles has the same signal-to-noise map.
+        mixed_ordinary = fit.tracer_linear_light_profiles_to_light_profiles.galaxies[1]
+        fit_ordinary = al.FitInterferometer(
+            dataset=interferometer_7, tracer=al.Tracer(galaxies=[other, mixed_ordinary])
+        )
+
+        np.testing.assert_allclose(
+            fit.galaxy_signal_to_noise_map_dict[mixed].array,
+            fit_ordinary.galaxy_signal_to_noise_map_dict[mixed_ordinary].array,
+            rtol=1.0e-6,
+        )
+
+
 def test__model_visibilities_of_planes_list(interferometer_7):
     g0 = al.Galaxy(
         redshift=0.5,

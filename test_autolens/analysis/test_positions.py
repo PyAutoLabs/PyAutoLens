@@ -1,10 +1,13 @@
 import os
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
 from autonerves.dictable import output_to_json, from_json, from_dict
 from autofit.tools.util import open_
 
+import autofit as af
 import autolens as al
 from autolens import exc
 
@@ -190,3 +193,88 @@ def test_file():
         assert isinstance(from_json(filename), al.PositionsLH)
     finally:
         os.remove(filename)
+
+
+@pytest.mark.parametrize("dataset_type", ["imaging", "interferometer", "joint"])
+def test__visualizers__positions_likelihood_list_with_none(
+    dataset_type, masked_imaging_7x7, interferometer_7, tmp_path, plot_patch, monkeypatch
+):
+    """
+    The visualizers skip `None` entries of `positions_likelihood_list`, as the likelihood penalty does, and draw the
+    positions of the others, which may have different numbers of positions.
+    """
+    from autolens.analysis.plotter import Plotter
+
+    positions_likelihood_0 = al.PositionsLH(
+        positions=al.Grid2DIrregular([(1.0, 0.0), (-1.0, 0.0), (0.0, 1.1)]),
+        threshold=1.0,
+    )
+    positions_likelihood_1 = al.PositionsLH(
+        positions=al.Grid2DIrregular([(1.2, 0.0), (0.0, -1.3)]), threshold=1.0
+    )
+
+    model = af.Collection(
+        galaxies=af.Collection(
+            lens=al.Galaxy(redshift=0.5, mass=al.mp.IsothermalSph(einstein_radius=1.0)),
+            source=al.Galaxy(redshift=1.0, bulge=al.lp.Sersic(intensity=0.1)),
+        )
+    )
+    kwargs = dict(
+        positions_likelihood_list=[
+            None,
+            positions_likelihood_0,
+            None,
+            positions_likelihood_1,
+        ],
+        use_jax=False,
+    )
+
+    if dataset_type == "imaging":
+        analysis = al.AnalysisImaging(dataset=masked_imaging_7x7, **kwargs)
+    elif dataset_type == "interferometer":
+        analysis = al.AnalysisInterferometer(dataset=interferometer_7, **kwargs)
+    else:
+        analysis = al.AnalysisImagingJoint(dataset_list=[masked_imaging_7x7], **kwargs)
+        model = af.Collection(datasets=af.Collection(model))
+
+    drawn = []
+    monkeypatch.setattr(
+        Plotter,
+        "image_with_positions",
+        lambda self, image, positions: drawn.append(positions),
+    )
+    paths = SimpleNamespace(image_path=tmp_path, output_path=tmp_path)
+
+    analysis.Visualizer.visualize_before_fit(
+        analysis=analysis, paths=paths, model=model
+    )
+
+    assert len(drawn) == 1
+    assert np.array(drawn[0].array) == pytest.approx(
+        np.array([(1.0, 0.0), (-1.0, 0.0), (0.0, 1.1), (1.2, 0.0), (0.0, -1.3)])
+    )
+
+    # The info file is rewritten by every call, not appended to.
+    for _ in range(2):
+        analysis.Visualizer.visualize(
+            analysis=analysis,
+            paths=paths,
+            instance=model.instance_from_prior_medians(),
+            during_analysis=False,
+        )
+
+        assert (tmp_path / "positions.info").read_text().count("Threshold = ") == 2
+
+
+def test__visualizer__positions_likelihood_list_only_none__no_positions(
+    masked_imaging_7x7, tmp_path, plot_patch
+):
+    analysis = al.AnalysisImaging(
+        dataset=masked_imaging_7x7, positions_likelihood_list=[None], use_jax=False
+    )
+    paths = SimpleNamespace(image_path=tmp_path, output_path=tmp_path)
+
+    analysis.Visualizer.visualize_before_fit(analysis=analysis, paths=paths, model=None)
+
+    assert str(tmp_path / "dataset.png") in plot_patch.paths
+    assert str(tmp_path / "image_with_positions.png") not in plot_patch.paths
