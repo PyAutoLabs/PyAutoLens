@@ -566,8 +566,8 @@ class AnalysisPoint(
             FitPositionsSource,
             FitPositionsSourceSolved,
         )
-        from autolens.point.fit.fluxes import FitFluxesSolved
-        from autolens.point.fit.times_delays import FitTimeDelaysSolved
+        from autolens.point.fit.fluxes import FitFluxes, FitFluxesSolved
+        from autolens.point.fit.times_delays import FitTimeDelays, FitTimeDelaysSolved
         import autogalaxy as ag
         from autolens.point.fit.abstract import _register_fit_cache_pytree
 
@@ -621,14 +621,11 @@ class AnalysisPoint(
             no_flatten=("solver", "name", "use_jax", "_data", "_noise_map"),
         )
         # fit-point-pytree: flux/time-delay fits carry no solver, only observed positions.
-        register_instance_pytree(
-            FitFluxesSolved,
-            no_flatten=("name", "use_jax", "_data", "_noise_map", "positions"),
-        )
-        register_instance_pytree(
-            FitTimeDelaysSolved,
-            no_flatten=("name", "use_jax", "_data", "_noise_map", "positions"),
-        )
+        for cls in (FitFluxes, FitFluxesSolved, FitTimeDelays, FitTimeDelaysSolved):
+            register_instance_pytree(
+                cls,
+                no_flatten=("name", "use_jax", "_data", "_noise_map", "positions"),
+            )
         # fit-point-pytree: ag.ps.Point / PointFlux / PointSolved are handled by
         # autofit.jax.pytrees.register_model before jit is called; skip here.
 
