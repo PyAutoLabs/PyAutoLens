@@ -24,6 +24,23 @@ from autolens.lens.tracer import Tracer
 
 class SimulatorImaging(aa.SimulatorImaging):
 
+    @staticmethod
+    def _has_operated_light_profile(galaxies: List[ag.Galaxy]) -> bool:
+        """
+        Return True if any galaxy carries a `LightProfileOperated`, either directly
+        or inside a `Basis`.
+        """
+        for galaxy in galaxies:
+            if galaxy.has(cls=ag.lp_operated.LightProfileOperated):
+                return True
+            for basis in galaxy.cls_list_from(cls=ag.lp_basis.Basis):
+                if any(
+                    isinstance(profile, ag.lp_operated.LightProfileOperated)
+                    for profile in basis.profile_list
+                ):
+                    return True
+        return False
+
     def _convolve_image_from(self, image: aa.Array2D, xp=np) -> aa.Array2D:
         """
         Convolve an unoperated image with the simulator's PSF using the same
@@ -101,7 +118,7 @@ class SimulatorImaging(aa.SimulatorImaging):
                 kernel_shape=self.psf.kernel_shape_image_resolution
             )
 
-        if tracer.has(cls=ag.lp_operated.LightProfileOperated):
+        if self._has_operated_light_profile(tracer.galaxies):
             padded_grid = grid.padded_grid_from(
                 kernel_shape_native=self.psf.kernel.shape_native
             )
@@ -258,7 +275,7 @@ class SimulatorImaging(aa.SimulatorImaging):
     def _via_deflections_dataset_from(
         self, deflections: aa.VectorYX2D, galaxies: List[ag.Galaxy], xp=np
     ) -> aa.Imaging:
-        if any(g.has(cls=ag.lp_operated.LightProfileOperated) for g in galaxies):
+        if self._has_operated_light_profile(galaxies):
             image_unoperated = self._image_via_deflections_from(
                 deflections=deflections,
                 galaxies=galaxies,

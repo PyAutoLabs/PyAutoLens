@@ -589,3 +589,69 @@ def test__via_deflections_and_galaxies_from__operated_light_profile__not_convolv
             np.asarray(expected_noisy.noise_map.native),
             atol=1.0e-12,
         )
+
+
+def test__via_tracer_and_deflections__basis_with_operated_profile__not_convolved():
+    grid = al.Grid2D.uniform(shape_native=(21, 21), pixel_scales=0.1, over_sample_size=1)
+    psf = al.Convolver.from_gaussian(
+        convolve_over_sample_size=1,
+        shape_native=(7, 7),
+        sigma=0.2,
+        pixel_scales=grid.pixel_scales,
+        normalize=True,
+    )
+    basis = al.lp_basis.Basis(
+        profile_list=[
+            al.lp.Sersic(centre=(0.0, 0.0), intensity=1.0, effective_radius=0.5, sersic_index=2.0),
+            al.lp_operated.Gaussian(centre=(0.0, 0.0), intensity=2.0, sigma=0.05),
+        ]
+    )
+    lens = al.Galaxy(redshift=0.5, bulge=basis)
+    tracer = al.Tracer(galaxies=[lens])
+    simulator = al.SimulatorImaging(
+        exposure_time=1.0,
+        psf=psf,
+        background_sky_level=0.0,
+        add_poisson_noise_to_data=False,
+        include_poisson_noise_in_noise_map=False,
+        noise_if_add_noise_false=1.0,
+    )
+
+    dataset = simulator.via_tracer_from(tracer=tracer, grid=grid)
+
+    padded_grid = grid.padded_grid_from(kernel_shape_native=psf.kernel.shape_native)
+    expected_padded = (
+        simulator._convolve_image_from(
+            image=tracer.image_2d_from(grid=padded_grid, operated_only=False)
+        )
+        + tracer.image_2d_from(grid=padded_grid, operated_only=True)
+    )
+    expected = simulator.via_image_from(
+        image=expected_padded, image_is_convolved=True
+    ).trimmed_after_convolution_from(kernel_shape=psf.kernel.shape_native)
+
+    np.testing.assert_allclose(
+        np.asarray(dataset.data.native),
+        np.asarray(expected.data.native),
+        atol=1.0e-12,
+    )
+
+    # Confirm the Basis operated profile was NOT blurred by the PSF.
+    blurred_all = simulator.via_image_from(
+        image=tracer.padded_image_2d_from(grid=grid, psf_shape_2d=psf.kernel.shape_native)
+    ).trimmed_after_convolution_from(kernel_shape=psf.kernel.shape_native)
+    assert np.max(np.abs(np.asarray(dataset.data.native) - np.asarray(blurred_all.data.native))) > 0.5
+
+    # Deflections path (with padded_deflections) matches via_tracer_from identically.
+    deflections = tracer.deflections_yx_2d_from(grid=grid)
+    padded_deflections = tracer.deflections_yx_2d_from(grid=padded_grid)
+    deflections_ds = simulator.via_deflections_and_galaxies_from(
+        deflections=deflections,
+        galaxies=[lens],
+        padded_deflections=padded_deflections,
+    )
+    np.testing.assert_allclose(
+        np.asarray(deflections_ds.data.native),
+        np.asarray(dataset.data.native),
+        atol=1.0e-12,
+    )
