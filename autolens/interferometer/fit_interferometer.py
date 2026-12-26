@@ -483,11 +483,10 @@ class FitInterferometer(aa.FitInterferometer, AbstractFitInversion):
             grid=self.grids.lp, transformer=self.dataset.transformer, xp=self._xp
         )
 
-        galaxy_linear_obj_visibilities_dict = self.galaxy_linear_obj_data_dict_from(
-            use_operated=True
+        return _galaxy_image_dict_with_linear_reconstruction(
+            galaxy_image_dict=galaxy_model_visibilities_dict,
+            linear_images=self.galaxy_linear_obj_data_dict_from(use_operated=True),
         )
-
-        return {**galaxy_model_visibilities_dict, **galaxy_linear_obj_visibilities_dict}
 
     @property
     def model_visibilities_of_planes_list(self) -> List[aa.Visibilities]:
