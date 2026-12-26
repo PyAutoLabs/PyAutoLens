@@ -18,6 +18,7 @@ from autogalaxy.util.plot_utils import _critical_curves_from
 # __init__) rather than autolens.plot to avoid a circular import through the
 # autolens.plot aggregator __init__.
 from autolens.lens.plot.critical_curves import _compute_critical_curve_lines
+from autolens.lens.mappings import _mapper_index_from
 
 logger = logging.getLogger(__name__)
 
@@ -161,7 +162,7 @@ def _plot_source_plane(fit, ax, plane_index, zoom_to_brightest=True,
         try:
             inversion = fit.inversion
             mapper_list = inversion.cls_list_from(cls=Mapper)
-            mapper = mapper_list[plane_index - 1] if plane_index > 0 else mapper_list[0]
+            mapper = mapper_list[_mapper_index_from(fit=fit, plane_index=plane_index)]
             pixel_values = inversion.reconstruction_dict[mapper]
             plot_mapper(
                 mapper,
@@ -200,7 +201,7 @@ def _source_has_interpolated_view(fit, plane_index) -> bool:
         if not tracer.planes[plane_index].has(cls=aa.Pixelization):
             return False
         mapper_list = fit.inversion.cls_list_from(cls=Mapper)
-        mapper = mapper_list[plane_index - 1] if plane_index > 0 else mapper_list[0]
+        mapper = mapper_list[_mapper_index_from(fit=fit, plane_index=plane_index)]
         return mapper_has_interpolated_view(mapper)
     except Exception:
         return False

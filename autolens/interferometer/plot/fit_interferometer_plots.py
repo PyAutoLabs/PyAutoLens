@@ -12,6 +12,7 @@ from autoarray.plot.utils import cb_unit_interferometer_dirty, cb_unit_interfero
 from autoarray.inversion.mappers.abstract import Mapper
 from autoarray.inversion.plot.mapper_plots import plot_mapper
 from autolens.lens.plot.tracer_plots import plane_image_from
+from autolens.lens.mappings import _mapper_index_from
 
 # Canonical, single-source definition (shared with the imaging fit plots),
 # homed under autolens.lens.plot to avoid a circular import through the
@@ -143,7 +144,7 @@ def _plot_source_plane(fit, ax, plane_index, zoom_to_brightest=True,
         try:
             inversion = fit.inversion
             mapper_list = inversion.cls_list_from(cls=Mapper)
-            mapper = mapper_list[plane_index - 1] if plane_index > 0 else mapper_list[0]
+            mapper = mapper_list[_mapper_index_from(fit=fit, plane_index=plane_index)]
             pixel_values = inversion.reconstruction_dict[mapper]
             plot_mapper(
                 mapper,

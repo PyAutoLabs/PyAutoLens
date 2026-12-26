@@ -253,6 +253,84 @@ def test__interferometer__no_interpolated_view__max_mid_no_zoom(make_fit, monkey
     assert titles[11] == "Source Plane (No Zoom)"
 
 
+def _fit_with_mass_plane_from(dataset_type, planes):
+    """A fit whose planes are a lens, then per entry of `planes` a mass-only or a Delaunay galaxy."""
+    if dataset_type == "imaging":
+        dataset = fixtures.make_masked_imaging_7x7()
+        mask, fit_cls, module = dataset.mask, al.FitImaging, fit_imaging_plots
+    else:
+        dataset = fixtures.make_interferometer_7()
+        mask = dataset.real_space_mask
+        fit_cls, module = al.FitInterferometer, fit_interferometer_plots
+
+    tracer, adapt_images = _delaunay_tracer_and_adapt(mask)
+    lens, source = tracer.galaxies
+    mesh_grid = adapt_images.galaxy_image_plane_mesh_grid_dict[source]
+
+    galaxies = [lens]
+    for i, kind in enumerate(planes):
+        redshift = 0.7 + 0.1 * i
+        if kind == "mass":
+            mass = al.mp.IsothermalSph(centre=(0.5, 0.5), einstein_radius=0.1)
+            galaxies.append(al.Galaxy(redshift=redshift, mass=mass))
+        else:
+            galaxies.append(
+                al.Galaxy(redshift=redshift, pixelization=source.pixelization)
+            )
+
+    adapt_images = al.AdaptImages(
+        galaxy_image_plane_mesh_grid_dict={
+            galaxy: mesh_grid for galaxy in galaxies if galaxy.has(cls=al.Pixelization)
+        }
+    )
+    fit = fit_cls(
+        dataset=dataset, tracer=al.Tracer(galaxies=galaxies), adapt_images=adapt_images
+    )
+    return fit, module
+
+
+@pytest.mark.parametrize("dataset_type", ["imaging", "interferometer"])
+def test__mass_only_plane_before_the_source__source_panels_drawn(
+    dataset_type, monkeypatch
+):
+    fit, module = _fit_with_mass_plane_from(dataset_type, planes=["mass", "source"])
+
+    titles, axes = _panel_titles(module, monkeypatch, module.subplot_fit, fit)
+
+    assert titles[3] == "Source Plane (Max Zoom)"
+    assert titles[7] == "Source Plane (Interpolated)"
+    assert titles[11] == "Source Plane (No Zoom)"
+
+    for index in (3, 7, 11):
+        assert axes[index].axison
+        assert axes[index].get_images() or axes[index].collections
+
+
+@pytest.mark.parametrize("dataset_type", ["imaging", "interferometer"])
+def test__mass_only_plane_before_two_sources__each_panel_draws_its_own_plane(
+    dataset_type, monkeypatch
+):
+    fit, module = _fit_with_mass_plane_from(
+        dataset_type, planes=["mass", "source", "source"]
+    )
+
+    drawn = []
+    monkeypatch.setattr(
+        module, "plot_mapper", lambda mapper, **kwargs: drawn.append(mapper)
+    )
+
+    _, ax = plt.subplots()
+    for plane_index in (2, 3, -1):
+        module._plot_source_plane(fit, ax, plane_index=plane_index)
+    plt.close(ax.get_figure())
+
+    galaxies = [fit.inversion.linear_obj_galaxy_dict[mapper] for mapper in drawn]
+
+    assert [galaxy.redshift for galaxy in galaxies] == [
+        fit.tracer.planes[plane_index].redshift for plane_index in (2, 3, -1)
+    ]
+
+
 def test__plots_yaml__switch_defaults_on():
     from autolens.analysis.plotter import plot_setting
 
