@@ -149,10 +149,17 @@ def _certified():
 
 
 def _graph(analysis_list, model):
-    return af.FactorGraphModel(
+    graph = af.FactorGraphModel(
         *[af.AnalysisFactor(prior_model=model, analysis=a) for a in analysis_list],
         use_jax=analysis_list[0]._use_jax,
     )
+    if graph._use_jax:
+        from autofit.jax import register_model
+
+        # As a JAX `Fitness` does. Without it a fit cannot tell that its tracer is traced, so it keeps none of its
+        # expensive steps and every read of one (4 or more solves per likelihood) is traced again.
+        register_model(graph.global_prior_model)
+    return graph
 
 
 # ------------------------------------------------------------------ construction and the NumPy path
