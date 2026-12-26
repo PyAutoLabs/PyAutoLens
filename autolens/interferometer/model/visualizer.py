@@ -146,6 +146,7 @@ class VisualizerInterferometer(af.Visualizer):
         plotter.galaxies(
             galaxies=tracer.galaxies,
             grid=fit.grids.lp,
+            dataset_model=fit.dataset_model,
         )
         if fit.inversion is not None:
             try:

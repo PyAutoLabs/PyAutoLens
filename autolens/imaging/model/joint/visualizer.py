@@ -28,29 +28,12 @@ from autogalaxy.imaging.model.joint.visualizer import (
     subplot_inversion_joint,
     subplot_source_colour,
 )
-from autogalaxy.imaging.model.joint.model_check import (
-    DATASET_MODEL_TRANSFORM_NAMES,
-)
 
 from autolens.analysis.positions import output_positions_info_of_list, positions_from
 from autolens.imaging.model.plotter import PlotterImaging
 from autolens.imaging.plot import fit_imaging_plots
 
 logger = logging.getLogger(__name__)
-
-
-def _is_in_reference_frame(dataset_model) -> bool:
-    """
-    Whether a dataset's grid is the reference frame's (its `dataset_model` has the default grid transform).
-    """
-    if dataset_model is None:
-        return True
-
-    offset, angle, linear_map = [
-        getattr(dataset_model, name, None) for name in DATASET_MODEL_TRANSFORM_NAMES
-    ]
-
-    return not any(offset or ()) and not angle and linear_map is None
 
 
 def _panels_from(fit) -> list:
@@ -111,7 +94,7 @@ class VisualizerImagingJoint(ag.VisualizerImagingJoint):
         outputs only every dataset's `fit.png`.
 
         All datasets share one lens model, so the critical curves and caustics are computed once, in the reference
-        frame. The critical curves are drawn only on datasets whose grid is that frame (no offset or rotation).
+        frame. `subplot_fit` maps the critical curves to the frame of each dataset.
         """
         fit = analysis.fit_for_visualization(instance=instance)
 
@@ -127,16 +110,12 @@ class VisualizerImagingJoint(ag.VisualizerImagingJoint):
             )
 
             for index, single_fit in enumerate(fit.fit_list):
-                in_reference_frame = _is_in_reference_frame(
-                    fit.dataset_model_list[index]
-                )
-
                 fit_imaging_plots.subplot_fit(
                     fit=single_fit,
                     output_path=image_path / f"dataset_{index}",
                     output_format=output_format,
-                    image_plane_lines=ip_lines if in_reference_frame else None,
-                    image_plane_line_colors=ip_colors if in_reference_frame else None,
+                    image_plane_lines=ip_lines,
+                    image_plane_line_colors=ip_colors,
                     # Not `None`, for which the plot would compute the lines itself.
                     source_plane_lines=sp_lines or [],
                     source_plane_line_colors=sp_colors or [],

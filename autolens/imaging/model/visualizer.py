@@ -139,6 +139,7 @@ class VisualizerImaging(af.Visualizer):
         plotter.galaxies(
             galaxies=tracer.galaxies,
             grid=fit.grids.lp,
+            dataset_model=fit.dataset_model,
         )
         if fit.inversion is not None:
             if fit.inversion.has(cls=ag.Mapper):

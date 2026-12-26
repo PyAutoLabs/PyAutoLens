@@ -17,7 +17,10 @@ from autogalaxy.util.plot_utils import _critical_curves_from
 # imports keep working. It lives under autolens.lens.plot (empty package
 # __init__) rather than autolens.plot to avoid a circular import through the
 # autolens.plot aggregator __init__.
-from autolens.lens.plot.critical_curves import _compute_critical_curve_lines
+from autolens.lens.plot.critical_curves import (
+    _compute_critical_curve_lines,
+    lines_over_image_of_fit,
+)
 from autolens.lens.mappings import _mapper_index_from
 
 logger = logging.getLogger(__name__)
@@ -293,7 +296,8 @@ def subplot_fit(
     plot_array(array=fit.data, north_arrow=True, ax=axes_flat[0], title=_pf("Data"), colormap=colormap)
 
     plot_array(array=fit.model_data, ax=axes_flat[1], title=_pf("Model Image"),
-               colormap=colormap, lines=image_plane_lines,
+               colormap=colormap,
+               lines=lines_over_image_of_fit(image_plane_lines, fit, fit.model_data),
                line_colors=image_plane_line_colors)
 
     plot_array(array=fit.signal_to_noise_map, ax=axes_flat[2],
@@ -345,7 +349,8 @@ def subplot_fit(
         source_model_img = None
     if source_model_img is not None:
         plot_array(array=source_model_img, ax=axes_flat[6], title=_pf("Source Model Image"),
-                   colormap=colormap, vmax=source_vmax, lines=image_plane_lines,
+                   colormap=colormap, vmax=source_vmax,
+                   lines=lines_over_image_of_fit(image_plane_lines, fit, source_model_img),
                    line_colors=image_plane_line_colors)
     else:
         axes_flat[6].axis("off")
@@ -535,7 +540,8 @@ def subplot_fit_log10(
                use_log10=True)
 
     plot_array(array=fit.model_data, ax=axes_flat[1], title=_pf("Model Image"),
-               colormap=colormap, use_log10=True, lines=image_plane_lines,
+               colormap=colormap, use_log10=True,
+               lines=lines_over_image_of_fit(image_plane_lines, fit, fit.model_data),
                line_colors=image_plane_line_colors)
 
     try:
@@ -577,7 +583,8 @@ def subplot_fit_log10(
         source_model_img = fit.model_images_of_planes_list[final_plane_index]
         plot_array(array=source_model_img, ax=axes_flat[6],
                    title=_pf("Source Model Image"), colormap=colormap, use_log10=True,
-                   lines=image_plane_lines, line_colors=image_plane_line_colors)
+                   lines=lines_over_image_of_fit(image_plane_lines, fit, source_model_img),
+                   line_colors=image_plane_line_colors)
     except (IndexError, AttributeError):
         axes_flat[6].axis("off")
 
@@ -821,7 +828,8 @@ def subplot_tracer_from_fit(
 
     # Panel 0: Model Image
     plot_array(array=fit.model_data, ax=axes_flat[0], title=_pf("Model Image"),
-               lines=image_plane_lines, line_colors=image_plane_line_colors,
+               lines=lines_over_image_of_fit(image_plane_lines, fit, fit.model_data),
+               line_colors=image_plane_line_colors,
                colormap=colormap)
 
     # Panel 1: Source Model Image (same as subplot_fit panel 7)
@@ -832,7 +840,8 @@ def subplot_tracer_from_fit(
     if source_model_img is not None:
         plot_array(array=source_model_img, ax=axes_flat[1], title=_pf("Source Model Image"),
                    colormap=colormap, vmax=source_vmax,
-                   lines=image_plane_lines, line_colors=image_plane_line_colors)
+                   lines=lines_over_image_of_fit(image_plane_lines, fit, source_model_img),
+                   line_colors=image_plane_line_colors)
     else:
         axes_flat[1].axis("off")
 
@@ -1214,7 +1223,7 @@ def subplot_mappings(
             colormap=colormap,
             vmin=0.0 if source_vmax is not None else None,
             vmax=source_vmax,
-            lines=image_plane_lines,
+            lines=lines_over_image_of_fit(image_plane_lines, fit, subtracted_image),
             line_colors=image_plane_line_colors,
         )
         plot_regions(
@@ -1239,7 +1248,7 @@ def subplot_mappings(
             title=_pf("Source Model Image"),
             colormap=colormap,
             vmax=source_vmax,
-            lines=image_plane_lines,
+            lines=lines_over_image_of_fit(image_plane_lines, fit, model_image),
             line_colors=image_plane_line_colors,
         )
         plot_regions(
