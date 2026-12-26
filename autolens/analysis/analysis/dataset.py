@@ -163,6 +163,42 @@ class AnalysisDataset(AnalysisRuntimeEstimate, AgAnalysisDataset, AnalysisLens):
 
         return self
 
+    def preloads_via_shared_from(
+        self, instance: af.ModelInstance, shared
+    ) -> Optional[aa.AbstractPreloads]:
+        """
+        The shared state of a `FactorGraphModel` as the preloads of this analysis's fit, or `None` if it is not
+        preloads.
+
+        A graph passes the state of its lead factor to every factor, whatever their dataset types. The state of an
+        analysis built by `AnalysisPoint.list_from` is the lens model traced for the point sources, which holds
+        nothing an inversion can use, so this factor is fitted as if no state was shared.
+
+        If this analysis has `shared_preloads=True` and its model has a pixelization, its factors would silently stop
+        sharing their mesh, because only one state is shared per graph. This raises an `AnalysisException` instead.
+
+        Parameters
+        ----------
+        instance
+            The model instance this analysis fits.
+        shared
+            The shared state passed to `log_likelihood_function`, or `None`.
+        """
+        if shared is None or isinstance(shared, aa.AbstractPreloads):
+            return shared
+
+        if getattr(
+            self, "shared_preloads", False
+        ) and instance.path_instance_tuples_for_class(ag.Pixelization):
+            raise exc.AnalysisException(
+                f"An {type(self).__name__} has shared_preloads=True, but the factor which leads its FactorGraphModel "
+                f"shares a {type(shared).__name__}, and a graph shares the state of one factor only. List the factors "
+                f"with shared_preloads=True before the other factors of the graph (e.g. those of "
+                f"AnalysisPoint.list_from)."
+            )
+
+        return None
+
     def raise_exceptions(self, model):
         has_pix = model.has_model(cls=(aa.Pixelization,)) or model.has_instance(
             cls=(aa.Pixelization,)

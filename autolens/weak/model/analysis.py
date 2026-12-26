@@ -135,7 +135,7 @@ class AnalysisWeak(
 
         return super().modify_before_fit(paths=paths, model=model)
 
-    def log_likelihood_function(self, instance):
+    def log_likelihood_function(self, instance, shared=None):
         """
         Given an instance of the model, where the model parameters are set via a non-linear search, fit the model
         instance to the weak-lensing shear catalogue.
@@ -158,6 +158,9 @@ class AnalysisWeak(
         instance
             An instance of the model that is being fitted to the data by this analysis (whose parameters have been set
             via a non-linear search).
+        shared
+            The shared state of the lead factor of a `FactorGraphModel` (see `autofit.Analysis.shared_state_from`),
+            which is passed to every factor. A weak-lensing fit has no use for it, so it is ignored.
 
         Returns
         -------
