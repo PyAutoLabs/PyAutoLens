@@ -140,6 +140,44 @@ def test__library_observation__twins_and_dataset_fits_keep_the_card(
         assert _cards(tmp_path / "twin" / f"{name}.fits") == [True]
 
 
+def test__north_up_observation__twins_read_the_sky_frame_as_the_aggregator_does(
+    external_dataset, tracer_x2_plane_7x7, tmp_path
+):
+    """A fit to data loaded ``"north_up"`` records its frame (``PYFRAME``), which both readers restore."""
+    from types import SimpleNamespace
+
+    from autogalaxy.aggregator.agg_util import mask_header_from
+    from autoarray.structures.arrays.orientation import sky_frame_from
+    from autolens.twins import _util
+
+    path = tmp_path / "external"
+    kwargs = dict(
+        pixel_scales=external_dataset.mask.pixel_scales, orientation="north_up"
+    )
+    dataset = al.Imaging.from_fits(
+        data_path=path / "data.fits",
+        noise_map_path=path / "noise_map.fits",
+        psf_path=path / "psf.fits",
+        **kwargs,
+    ).apply_mask(mask=al.Mask2D.from_fits(file_path=path / "mask.fits", **kwargs))
+
+    paths = _fit_paths_from(dataset, tracer_x2_plane_7x7, tmp_path / "fits")
+
+    with fits.open(paths.image_path / "dataset.fits") as hdu_list:
+        aggregator_mask, _ = mask_header_from(
+            fit=SimpleNamespace(value=lambda name: hdu_list)
+        )
+        twins_mask = _util.mask_from_hdu(hdu_list[0])
+
+    assert aggregator_mask.sky_frame == "north_up"
+    assert twins_mask.sky_frame == "north_up"
+
+    rebuilt = al.twins.ObservationSetup.dataset_from_fit_directory(paths.output_path)
+
+    for obj in (rebuilt.data, rebuilt.noise_map, rebuilt.psf.kernel, rebuilt.mask):
+        assert sky_frame_from(obj) == "north_up"
+
+
 def test__setup_json_without_rows_native_reloads_native():
     # A setup saved before the field existed reloads as native (stamped), the safe direction.
     mask = al.Mask2D.circular(shape_native=(7, 7), pixel_scales=0.1, radius=0.3)

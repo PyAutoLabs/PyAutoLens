@@ -265,9 +265,9 @@ def _mapper_index_from(fit, plane_index: int) -> int:
     """
     The index into the inversion's mappers of the mapper belonging to `plane_index`.
 
-    A fit has one mapper per pixelized plane and planes are ordered by redshift, so the
-    mapper of plane ``i`` is mapper ``i - 1`` for the usual lens-plus-source fit. The
-    normalisation of a negative `plane_index` is done here so the two agree.
+    Only pixelized galaxies have a mapper, so the mapper is found from the galaxy it belongs to
+    (`linear_obj_galaxy_dict`), not from the number of planes in front: a plane between the lens
+    and the source may have mass only. If the plane has many mappers, the first is used.
 
     Parameters
     ----------
@@ -280,16 +280,21 @@ def _mapper_index_from(fit, plane_index: int) -> int:
     -------
     The mapper index, which is 0 whenever there is only one mapper.
     """
-    mapper_list = fit.inversion.cls_list_from(cls=aa.Mapper)
+    inversion = fit.inversion
+    mapper_list = inversion.cls_list_from(cls=aa.Mapper)
 
     if len(mapper_list) == 1:
         return 0
 
-    total_planes = len(fit.tracer.planes)
+    galaxies = fit.tracer.planes[plane_index]
 
-    plane_index = plane_index % total_planes
+    for mapper_index, mapper in enumerate(mapper_list):
+        mapper_galaxy = inversion.linear_obj_galaxy_dict[mapper]
 
-    return max(plane_index - 1, 0)
+        if any(galaxy is mapper_galaxy for galaxy in galaxies):
+            return mapper_index
+
+    raise ValueError(f"The inversion has no mapper for plane {plane_index}.")
 
 
 def multiple_image_positions_from(

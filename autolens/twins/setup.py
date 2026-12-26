@@ -219,9 +219,12 @@ class ObservationSetup:
                 return aa.Array2D.no_mask(
                     values=_util.ndarray_via_hdu_from(hdu_list[hdu]),
                     pixel_scales=mask.pixel_scales,
-                    # Each extension's own row-order card (``PYROWS``), as the aggregator reads it.
+                    # Each extension's own row-order (``PYROWS``) and sky-frame (``PYFRAME``) cards, as the
+                    # aggregator reads them.
                     header=aa.Header.from_row_card(
-                        hdu_header=hdu_list[hdu].header, header_sci_obj=header_sci_obj
+                        hdu_header=hdu_list[hdu].header,
+                        header_sci_obj=header_sci_obj,
+                        restore_sky_frame=True,
                     ),
                     origin=mask.origin,
                 )

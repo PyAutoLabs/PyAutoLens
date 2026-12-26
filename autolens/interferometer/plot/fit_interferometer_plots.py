@@ -12,6 +12,7 @@ from autoarray.plot.utils import cb_unit_interferometer_dirty, cb_unit_interfero
 from autoarray.inversion.mappers.abstract import Mapper
 from autoarray.inversion.plot.mapper_plots import plot_mapper
 from autolens.lens.plot.tracer_plots import plane_image_from
+from autolens.lens.mappings import _mapper_index_from
 
 # Canonical, single-source definition (shared with the imaging fit plots),
 # homed under autolens.lens.plot to avoid a circular import through the
@@ -20,7 +21,10 @@ from autolens.lens.plot.tracer_plots import plane_image_from
 # imports keep working. This also adopts the hardened error handling that the
 # imaging copy carried and this copy previously lacked (a bare ``except`` that
 # silently swallowed every failure).
-from autolens.lens.plot.critical_curves import _compute_critical_curve_lines
+from autolens.lens.plot.critical_curves import (
+    _compute_critical_curve_lines,
+    lines_over_image_of_fit,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +147,7 @@ def _plot_source_plane(fit, ax, plane_index, zoom_to_brightest=True,
         try:
             inversion = fit.inversion
             mapper_list = inversion.cls_list_from(cls=Mapper)
-            mapper = mapper_list[plane_index - 1] if plane_index > 0 else mapper_list[0]
+            mapper = mapper_list[_mapper_index_from(fit=fit, plane_index=plane_index)]
             pixel_values = inversion.reconstruction_dict[mapper]
             plot_mapper(
                 mapper,
@@ -255,9 +259,11 @@ def subplot_fit(
                    sky_frame=fit.dataset.sky_frame, ax=axes_flat[0],
                    title=_pf("Dirty Image (Natural)"), colormap=colormap,
                    cb_unit=cb_unit_interferometer_dirty())
-        plot_array(array=fit.dirty_model_image_natural, ax=axes_flat[1],
+        dirty_model_image = fit.dirty_model_image_natural
+        plot_array(array=dirty_model_image, ax=axes_flat[1],
                    title=_pf("Dirty Model Image (Natural)"), colormap=colormap,
-                   lines=image_plane_lines, line_colors=image_plane_line_colors,
+                   lines=lines_over_image_of_fit(image_plane_lines, fit, dirty_model_image),
+                   line_colors=image_plane_line_colors,
                    cb_unit=cb_unit_interferometer_dirty())
         plot_array(array=fit.dirty_residual_map_natural, ax=axes_flat[2],
                    title=_pf("Dirty Residual Map (Natural)"), colormap=colormap,
@@ -310,8 +316,10 @@ def subplot_fit(
                colormap=colormap, cb_unit=cb_unit_interferometer_dirty())
 
     # Panel 2: dirty model image with critical curves
-    plot_array(array=fit.dirty_model_image_natural, ax=axes_flat[2], title=_pf("Dirty Model Image"),
-               colormap=colormap, lines=image_plane_lines,
+    dirty_model_image = fit.dirty_model_image_natural
+    plot_array(array=dirty_model_image, ax=axes_flat[2], title=_pf("Dirty Model Image"),
+               colormap=colormap,
+               lines=lines_over_image_of_fit(image_plane_lines, fit, dirty_model_image),
                line_colors=image_plane_line_colors, cb_unit=cb_unit_interferometer_dirty())
 
     # The right-hand column holds the three source panels, as in the imaging
@@ -456,9 +464,11 @@ def subplot_fit_dirty_images(
                    sky_frame=fit.dataset.sky_frame, ax=axes_flat[0],
                    title=_pf("Dirty Image (Natural)"), colormap=colormap,
                    use_log10=use_log10, cb_unit=cb_unit_interferometer_dirty())
-        plot_array(array=fit.dirty_model_image_natural, ax=axes_flat[1],
+        dirty_model_image = fit.dirty_model_image_natural
+        plot_array(array=dirty_model_image, ax=axes_flat[1],
                    title=_pf("Dirty Model Image (Natural)"), colormap=colormap,
-                   use_log10=use_log10, lines=image_plane_lines,
+                   use_log10=use_log10,
+                   lines=lines_over_image_of_fit(image_plane_lines, fit, dirty_model_image),
                    line_colors=image_plane_line_colors,
                    cb_unit=cb_unit_interferometer_dirty())
         plot_array(array=fit.dirty_residual_map_natural, ax=axes_flat[2],
@@ -479,9 +489,11 @@ def subplot_fit_dirty_images(
                colormap=colormap, use_log10=use_log10, cb_unit=cb_unit_interferometer_dirty())
     plot_array(array=fit.dirty_signal_to_noise_map, ax=axes_flat[1],
                title=_pf("Dirty Signal-To-Noise Map"), colormap=colormap, cb_unit="")
-    plot_array(array=fit.dirty_model_image_natural, ax=axes_flat[2],
+    dirty_model_image = fit.dirty_model_image_natural
+    plot_array(array=dirty_model_image, ax=axes_flat[2],
                title=_pf("Dirty Model Image"), colormap=colormap, use_log10=use_log10,
-               lines=image_plane_lines, line_colors=image_plane_line_colors,
+               lines=lines_over_image_of_fit(image_plane_lines, fit, dirty_model_image),
+               line_colors=image_plane_line_colors,
                cb_unit=cb_unit_interferometer_dirty())
     plot_array(array=fit.dirty_residual_map_natural, ax=axes_flat[3],
                title=_pf("Dirty Residual Map"), colormap=colormap,
@@ -569,12 +581,13 @@ def subplot_fit_interferometer_combined(
             cb_unit=cb_unit_interferometer_dirty(),
         )
 
+        dirty_model_image = fit.dirty_model_image_natural
         plot_array(
-            array=fit.dirty_model_image_natural,
+            array=dirty_model_image,
             ax=row_axes[1],
             title=_pf("Dirty Model Image (Natural)" if array_free else "Dirty Model Image"),
             colormap=colormap,
-            lines=ip_lines,
+            lines=lines_over_image_of_fit(ip_lines, fit, dirty_model_image),
             line_colors=ip_colors,
             cb_unit=cb_unit_interferometer_dirty(),
         )
@@ -750,13 +763,15 @@ def subplot_tracer_from_fit(
     axes_flat = list(axes.flatten())
 
     # Panel 0: Dirty Model Image
-    plot_array(array=fit.dirty_model_image_natural, ax=axes_flat[0],
+    dirty_model_image = fit.dirty_model_image_natural
+    plot_array(array=dirty_model_image, ax=axes_flat[0],
                title=_pf(
                    "Dirty Model Image (Natural)"
                    if fit.dataset.is_array_free
                    else "Dirty Model Image"
                ),
-               lines=image_plane_lines, line_colors=image_plane_line_colors,
+               lines=lines_over_image_of_fit(image_plane_lines, fit, dirty_model_image),
+               line_colors=image_plane_line_colors,
                colormap=colormap, cb_unit=cb_unit_interferometer_dirty())
 
     # Panel 1: Lensed source image (image-plane projection).
@@ -776,7 +791,8 @@ def subplot_tracer_from_fit(
     if source_model_img is not None:
         plot_array(array=source_model_img, ax=axes_flat[1], title=_pf("Source Model Image"),
                    colormap=colormap,
-                   lines=image_plane_lines, line_colors=image_plane_line_colors,
+                   lines=lines_over_image_of_fit(image_plane_lines, fit, source_model_img),
+                   line_colors=image_plane_line_colors,
                    cb_unit=cb_unit_interferometer_image())
     else:
         axes_flat[1].axis("off")

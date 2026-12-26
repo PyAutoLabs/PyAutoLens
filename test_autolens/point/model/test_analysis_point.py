@@ -1,7 +1,11 @@
 from pathlib import Path
 from types import SimpleNamespace
 import importlib.util
+import os
+import subprocess
+import sys
 
+import numpy as np
 import pytest
 
 import autofit as af
@@ -383,3 +387,89 @@ def test__dataset_model_in_model__raises(point_dataset, dataset_model, caplog):
         caplog.clear()
         func()
         assert "AnalysisPoint does not" in caplog.text
+
+
+@pytest.mark.skipif(not _jax_installed(), reason="jax not installed")
+def test__fit_from__jit__every_flux_and_time_delay_class(tmp_path):
+    """
+    Run in a subprocess: `register_model` registers `Galaxy` and the profiles as pytrees, which JAX cannot undo and
+    which breaks tests run after it (see `test_analysis_point_gradient_mode.py`).
+    """
+    result = subprocess.run(
+        [sys.executable, __file__],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        env={**os.environ, "PYAUTO_SKIP_WORKSPACE_VERSION_CHECK": "1"},
+    )
+
+    assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
+    assert result.stdout.count("JIT_OK") == 3, result.stdout
+
+
+def _check_fit_from_jit(point, **kwargs):
+    """`jax.jit(analysis.fit_from)` returns a fit whose components equal those of the call without `jit`."""
+    import jax
+    from autofit.jax import register_model
+
+    dataset = al.PointDataset(
+        name="point_0",
+        positions=al.Grid2DIrregular([(-1.03, -1.09), (0.35, 1.63), (1.57, 0.43)]),
+        positions_noise_map=al.ArrayIrregular([0.05] * 3),
+        fluxes=al.ArrayIrregular([1.0, 2.0, 3.0]),
+        fluxes_noise_map=al.ArrayIrregular([0.5] * 3),
+        time_delays=al.ArrayIrregular([0.0, 10.0, 20.0]),
+        time_delays_noise_map=al.ArrayIrregular([1.0] * 3),
+    )
+    mass = af.Model(al.mp.IsothermalSph, centre=(0.0, 0.0))
+    mass.einstein_radius = af.GaussianPrior(mean=1.6, sigma=0.05)
+    model = af.Collection(
+        galaxies=af.Collection(
+            lens=af.Model(al.Galaxy, redshift=0.5, mass=mass),
+            source=af.Model(al.Galaxy, redshift=1.0, point_0=point),
+        )
+    )
+    register_model(model)
+
+    analysis = al.AnalysisPoint(dataset=dataset, solver=None, use_jax=True, **kwargs)
+    instance = model.instance_from_prior_medians()
+
+    fit = analysis.fit_from(instance=instance)
+    fit_jit = jax.jit(analysis.fit_from)(instance)
+
+    assert isinstance(fit_jit, al.FitPointDataset)
+    assert type(fit_jit.flux) is type(fit.flux) is analysis.fit_flux_cls
+    assert type(fit_jit.time_delays) is type(fit.time_delays)
+    assert type(fit.time_delays) is analysis.fit_time_delays_cls
+
+    for value, expected in (
+        (fit_jit.flux, fit.flux),
+        (fit_jit.time_delays, fit.time_delays),
+        (fit_jit, fit),
+    ):
+        assert np.isfinite(expected.log_likelihood)
+        np.testing.assert_allclose(
+            value.log_likelihood, expected.log_likelihood, rtol=1.0e-8
+        )
+
+    print(f"JIT_OK {float(fit.log_likelihood)}")
+
+
+if __name__ == "__main__":
+    import jax
+
+    jax.config.update("jax_enable_x64", True)
+
+    # The default flux and time-delay classes, twice as a second registration must be harmless, then the solved ones.
+    for _ in range(2):
+        _check_fit_from_jit(
+            point=af.Model(al.ps.PointFlux, centre=(0.07, 0.07), flux=1.0),
+            fit_positions_cls=al.FitPositionsSource,
+        )
+
+    _check_fit_from_jit(
+        point=af.Model(al.ps.PointSolved),
+        fit_positions_cls=al.FitPositionsSourceSolved,
+        fit_flux_cls=al.FitFluxesSolved,
+        fit_time_delays_cls=al.FitTimeDelaysSolved,
+    )

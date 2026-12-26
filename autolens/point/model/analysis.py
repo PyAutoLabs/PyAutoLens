@@ -198,6 +198,10 @@ class AnalysisPoint(
         factors fitted with different models), every family is fitted on its own, exactly as analyses built one by
         one, and the reason is logged once (see `autolens.point.model.family`).
 
+        A graph shares the state of its first factor which has one. If factors of another dataset type share a
+        source-plane mesh (`shared_preloads=True`, or an `AnalysisImagingJoint` beside other pixelized factors), list
+        them before these analyses: their mesh is then shared, and every family is fitted on its own.
+
         Parameters
         ----------
         dataset_list
@@ -562,8 +566,8 @@ class AnalysisPoint(
             FitPositionsSource,
             FitPositionsSourceSolved,
         )
-        from autolens.point.fit.fluxes import FitFluxesSolved
-        from autolens.point.fit.times_delays import FitTimeDelaysSolved
+        from autolens.point.fit.fluxes import FitFluxes, FitFluxesSolved
+        from autolens.point.fit.times_delays import FitTimeDelays, FitTimeDelaysSolved
         import autogalaxy as ag
         from autolens.point.fit.abstract import _register_fit_cache_pytree
 
@@ -617,14 +621,11 @@ class AnalysisPoint(
             no_flatten=("solver", "name", "use_jax", "_data", "_noise_map"),
         )
         # fit-point-pytree: flux/time-delay fits carry no solver, only observed positions.
-        register_instance_pytree(
-            FitFluxesSolved,
-            no_flatten=("name", "use_jax", "_data", "_noise_map", "positions"),
-        )
-        register_instance_pytree(
-            FitTimeDelaysSolved,
-            no_flatten=("name", "use_jax", "_data", "_noise_map", "positions"),
-        )
+        for cls in (FitFluxes, FitFluxesSolved, FitTimeDelays, FitTimeDelaysSolved):
+            register_instance_pytree(
+                cls,
+                no_flatten=("name", "use_jax", "_data", "_noise_map", "positions"),
+            )
         # fit-point-pytree: ag.ps.Point / PointFlux / PointSolved are handled by
         # autofit.jax.pytrees.register_model before jit is called; skip here.
 
