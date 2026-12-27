@@ -230,8 +230,9 @@ def source_regularization_matrix_from(inversion):
     The regularization matrix of the source inversion, made positive definite.
 
     The `Constant` and `Adapt` schemes do not constrain the overall level of the source, so their matrix is singular. An
-    inversion uses its pseudo-determinant, but the evidences here use its ordinary determinant. Every pixel whose row sums
-    to zero is therefore given `1.0e-8` on the diagonal.
+    inversion uses its pseudo-determinant, but the evidences here use its ordinary determinant. Every source pixel whose
+    row sums to zero is therefore given `1.0e-8` on the diagonal. Parameters without such a scheme, for example those of
+    a linear light profile, are left as they are.
     """
     matrix = inversion.regularization_matrix
     row_sums = inversion.regularization_row_sums
@@ -239,7 +240,11 @@ def source_regularization_matrix_from(inversion):
     if row_sums is None:
         return matrix
 
-    return matrix + inversion._xp.diag(1.0e-8 * (row_sums == 0.0))
+    in_block = np.zeros(matrix.shape[0], dtype=bool)
+    for offset, params in inversion.constant_mode_blocks:
+        in_block[offset : offset + params] = True
+
+    return matrix + inversion._xp.diag(1.0e-8 * (in_block & (row_sums == 0.0)))
 
 
 def dpsi_rescale_factors_from(anchor_points, dpsi_values):
