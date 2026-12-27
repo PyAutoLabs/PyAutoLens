@@ -336,19 +336,19 @@ class Result(AgResultDataset):
         is structurally guarded: a changed model or search produces a new search
         identifier and a fresh output directory with no cache file. Results with no
         on-disk output (e.g. ``NullPaths``) always solve.
-        """
-        from pathlib import Path
 
+        Each dataset of a multi-dataset (``FactorGraphModel``) fit has its own folder,
+        ``analyses/analysis_<i>/files`` (``af.Result.cache_files_path``): the datasets'
+        results share one ``paths``, and a file in the fit's ``files/`` gave every dataset
+        the positions of whichever was solved first. A file left there by an earlier
+        version is not read by any dataset.
+        """
         name = "multiple_image_positions"
         if plane_redshift is not None:
             name += f"_plane_{str(plane_redshift).replace('.', '_')}"
 
-        files_path = getattr(getattr(self, "paths", None), "_files_path", None)
-        cache_path = (
-            Path(files_path) / f"{name}.json"
-            if files_path is not None and Path(files_path).is_dir()
-            else None
-        )
+        files_path = self.cache_files_path
+        cache_path = files_path / f"{name}.json" if files_path is not None else None
 
         if cache_path is not None and cache_path.exists():
             with open(cache_path) as f:
@@ -359,6 +359,7 @@ class Result(AgResultDataset):
         )
 
         if cache_path is not None:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
             with open(cache_path, "w") as f:
                 json.dump(np.asarray(positions.array).tolist(), f)
 
