@@ -278,6 +278,97 @@ def test__magnifications__parametric_matches_the_analytic_isothermal_sphere(
     assert magnifications[1] == pytest.approx(EINSTEIN_RADIUS / 0.2 - 1.0, rel=0.02)
 
 
+def _isothermal_fit(source_centre, ell_comps=(0.0, 0.0), radius=1.9, dataset_model=None):
+    """
+    A `FitImaging` of an isothermal lens with an Einstein radius of 1.0" and a small source.
+    """
+    kwargs = dict(shape_native=(80, 80), pixel_scales=0.05)
+
+    tracer = al.Tracer(
+        galaxies=[
+            al.Galaxy(
+                redshift=0.5,
+                mass=al.mp.Isothermal(ell_comps=ell_comps, einstein_radius=1.0),
+            ),
+            al.Galaxy(
+                redshift=1.0,
+                light=al.lp.SersicSph(centre=source_centre, effective_radius=0.1),
+            ),
+        ]
+    )
+
+    dataset = al.Imaging(
+        data=al.Array2D.ones(**kwargs),
+        noise_map=al.Array2D.ones(**kwargs),
+        psf=al.Convolver.no_blur(pixel_scales=0.05),
+        over_sample_size_lp=1,
+    ).apply_mask(al.Mask2D.circular(radius=radius, **kwargs))
+
+    return al.FitImaging(dataset=dataset, tracer=tracer, dataset_model=dataset_model)
+
+
+@pytest.mark.parametrize("masked_grid", [False, True])
+def test__magnifications__image_outside_the_mask__same_images_as_positions(masked_grid):
+    """
+    The images are 1.4" and 0.6" from the lens along a diagonal, and the mask has a radius of
+    1.2", so the brighter image is outside it. It is on a pixel of the default, unmasked grid only.
+    """
+    diagonal = np.array([1.0, 1.0]) / np.sqrt(2.0)
+    centre = tuple(0.4 * diagonal)
+
+    fit = _isothermal_fit(source_centre=centre, radius=1.2)
+
+    kwargs = dict(shape=Circle(*centre, radius=0.05), pixel_scale_precision=0.01)
+    if masked_grid:
+        kwargs["grid"] = fit.mask.derive_grid.unmasked
+
+    positions = mappings.multiple_image_positions_from(fit=fit, **kwargs).array
+    magnifications = mappings.magnifications_from(fit=fit, **kwargs)
+
+    expected = [-0.6 * diagonal] if masked_grid else [1.4 * diagonal, -0.6 * diagonal]
+
+    assert len(magnifications) == len(positions) == len(expected)
+    assert positions == pytest.approx(np.array(expected), abs=0.06)
+
+
+def test__magnifications__image_outside_the_data__same_images_as_positions():
+    """
+    A rotation of the dataset by 45 degrees makes the triangles cover a square of twice its area.
+    The image at (1.9, 1.9) of the lens model is on a triangle but on no pixel.
+    """
+    fit = _isothermal_fit(
+        source_centre=(1.2, 1.2),
+        dataset_model=al.DatasetModel(grid_rotation_angle=45.0),
+    )
+
+    assert len(mappings.magnifications_from(fit=fit)) == 0
+    assert len(mappings.multiple_image_positions_from(fit=fit).array) == 0
+
+
+def test__magnifications__same_order_as_positions():
+    """
+    The most magnified of these four images covers one pixel less than another one, and the
+    images are ordered by their number of pixels.
+    """
+    fit = _isothermal_fit(source_centre=(0.0171, 0.0367), ell_comps=(0.15, 0.05))
+
+    kwargs = dict(shape=Circle(0.0171, 0.0367, radius=0.03), pixel_scale_precision=0.005)
+
+    positions = mappings.multiple_image_positions_from(
+        fit=fit, use_centroid=True, **kwargs
+    ).array
+    magnifications = mappings.magnifications_from(fit=fit, **kwargs)
+
+    assert len(magnifications) == len(positions) == 4
+    assert magnifications != sorted(magnifications, reverse=True)
+
+    # The source is small, so its images have the magnification of the lens model where they are.
+    expected = al.LensCalc.from_tracer(fit.tracer).magnification_2d_via_hessian_from(
+        grid=al.Grid2DIrregular(positions)
+    )
+    assert magnifications == pytest.approx(np.abs(np.array(expected)), rel=0.04)
+
+
 def test__magnifications__pixelized_are_flux_shares_summing_to_one(grid):
     """
     Engine A has no source-plane area to divide by, so it reports each image's share of
