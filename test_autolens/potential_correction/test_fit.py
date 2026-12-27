@@ -179,3 +179,49 @@ def test__fit_dpsi_imaging__end_to_end_evidence_is_finite(masked_imaging_7x7):
     assert fit.dpsi_slim.shape == (
         np.count_nonzero(~fit.pair_dpsi_data_obj.mask_dpsi),
     )
+
+
+@pytest.mark.parametrize("coefficient", [1.0e-4, 1.0])
+def test__fit_dpsi_src_imaging__source_log_det_is_that_of_an_ordinary_fit(
+    masked_imaging_7x7, coefficient
+):
+    """
+    A `Constant` source leaves its level free. The evidence uses the pseudo-determinant of its matrix, as the inversion
+    of an ordinary fit does, and agrees with the dense function given nothing but the matrices.
+    """
+    source_galaxy = al.Galaxy(
+        redshift=1.0,
+        bulge=al.lp.SersicSph(centre=(0.0, 0.0), intensity=1.0, effective_radius=0.5),
+    )
+
+    fit = al.pc.FitDpsiSrcImaging(
+        masked_imaging=masked_imaging_7x7,
+        lens_start=al.Galaxy(
+            redshift=0.5,
+            mass=al.mp.IsothermalSph(centre=(0.0, 0.0), einstein_radius=1.0),
+        ),
+        source_start=al.pc.AnalyticSrcFactory(source_galaxy=source_galaxy),
+        dpsi_pixelization=al.pc.DpsiPixelization(
+            mesh=al.pc.RegularDpsiMesh(factor=1),
+            regularization=aa.reg.CurvatureMask(coefficient=1.0),
+        ),
+        src_pixelization=al.Pixelization(
+            mesh=al.mesh.RectangularUniform(shape=(3, 3)),
+            regularization=al.reg.Constant(coefficient=coefficient),
+        ),
+    )
+
+    evidence = fit.log_evidence
+
+    assert 2.0 * fit.log_det_reg_term_src == pytest.approx(
+        fit.src_fit.inversion.log_det_regularization_matrix_term, abs=1.0e-8
+    )
+
+    result = al.pc.dense_util.log_evidence_joint_dense_from(
+        np.asarray(masked_imaging_7x7.data),
+        np.asarray(masked_imaging_7x7.noise_map),
+        fit.mapping_matrix,
+        fit.src_regularization_matrix,
+        fit.dpsi_regularization_matrix,
+    )
+    assert float(result["evidence"]) == pytest.approx(evidence, abs=1.0e-6)

@@ -16,7 +16,9 @@ requires_jax = pytest.mark.skipif(
 )
 
 
-def iter_fit_from(dataset, gauge_constraints=False, n_iter=2, **kwargs):
+def iter_fit_from(
+    dataset, gauge_constraints=False, n_iter=2, src_coefficient=1.0, **kwargs
+):
     lens = al.Galaxy(
         redshift=0.5,
         mass=al.mp.IsothermalSph(centre=(0.0, 0.0), einstein_radius=1.0),
@@ -27,7 +29,7 @@ def iter_fit_from(dataset, gauge_constraints=False, n_iter=2, **kwargs):
     )
     src_pixelization = al.Pixelization(
         mesh=al.mesh.RectangularUniform(shape=(3, 3)),
-        regularization=al.reg.Constant(coefficient=1.0),
+        regularization=al.reg.Constant(coefficient=src_coefficient),
     )
     return al.pc.IterFitDpsiSrcInterferometer(
         dataset=dataset,
@@ -141,3 +143,23 @@ def test__log_evidence__finite_at_optimum(interferometer_7):
 
     with pytest.raises(ValueError):
         iter_fit_from(dataset).log_evidence()
+
+
+@requires_jax
+def test__log_evidence__source_scale_is_the_coefficient_squared(interferometer_7):
+    """
+    A multiplier of the source regularization scales every non-zero eigenvalue of its matrix, but not the zero
+    eigenvalue of the free level.
+    """
+    dataset = interferometer_7.apply_sparse_operator()
+
+    fit_scale = iter_fit_from(dataset, src_coefficient=1.0)
+    s_opt, dpsi_opt = fit_scale.solve_joint_optimization()
+    fit_scale.reg_scales = (9.0, 1.0)
+
+    fit_coefficient = iter_fit_from(dataset, src_coefficient=3.0)
+    fit_coefficient.solve_joint_optimization()
+
+    assert fit_scale.log_evidence(s=s_opt, dpsi=dpsi_opt) == pytest.approx(
+        fit_coefficient.log_evidence(s=s_opt, dpsi=dpsi_opt), abs=1.0e-5
+    )

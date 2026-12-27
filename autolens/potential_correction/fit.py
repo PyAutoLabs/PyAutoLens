@@ -27,6 +27,7 @@ from autogalaxy.galaxy.galaxy import Galaxy
 from autolens.lens.tracer import Tracer
 from autolens.imaging.fit_imaging import FitImaging
 from autogalaxy.analysis.adapt_images.adapt_images import AdaptImages
+from autolens.potential_correction import dense_util
 from autolens.potential_correction import util as pc_util
 from autolens.potential_correction.pixelization import (
     DpsiLinearObj,
@@ -374,7 +375,8 @@ class FitDpsiSrcImaging:
 
         self.src_mapper = self.src_fit.inversion.linear_obj_list[0]
         self.src_map_mat = self.src_fit.inversion.operated_mapping_matrix
-        self.src_reg_mat = pc_util.source_regularization_matrix_from(
+        self.src_reg_mat = self.src_fit.inversion.regularization_matrix
+        self.src_constant_mode = pc_util.source_constant_mode_from(
             inversion=self.src_fit.inversion
         )
 
@@ -531,15 +533,36 @@ class FitDpsiSrcImaging:
     def curvature_regularization_matrix(self):
         return self.curvature_matrix + self.regularization_matrix
 
+    @property
+    def source_level(self):
+        """
+        The joint curvature plus regularization matrix with the level of the
+        source as a variable of its own, for a source regularization which
+        leaves it free (see ``dense_util.source_level_from``).
+        """
+        src_reg_mat = self.src_regularization_matrix
+        src_constant_mode = getattr(self, "src_constant_mode", None)
+        if src_constant_mode is None:
+            src_constant_mode = dense_util.source_constant_mode_from(src_reg_mat)
+
+        return dense_util.source_level_from(
+            curvature_matrix=np.asarray(self.curvature_matrix),
+            reg_matrix=dense_util.as_dense(self.regularization_matrix),
+            src_constant_mode=src_constant_mode,
+        )
+
     def solve_src_dpsi(self, return_error: bool = False):
-        curve_reg_mat = np.asarray(self.curvature_regularization_matrix)
-        data_vector = np.asarray(self.data_vector)
-        if return_error:
-            return (
-                np.linalg.solve(curve_reg_mat, data_vector),
-                np.linalg.inv(curve_reg_mat),
+        source_level = self.source_level
+        solution = source_level.solution_from(
+            np.linalg.solve(
+                source_level.matrix,
+                source_level.data_vector_from(np.asarray(self.data_vector)),
             )
-        return np.linalg.solve(curve_reg_mat, data_vector)
+        )
+        if return_error:
+            covariance = source_level.solution_from(np.linalg.inv(source_level.matrix))
+            return solution, source_level.solution_from(covariance.T).T
+        return solution
 
     @property
     def log_evidence(self):
@@ -560,16 +583,18 @@ class FitDpsiSrcImaging:
 
         self.noise_term = float(np.sum(np.log(2 * np.pi * noise_slim**2.0))) * (-0.5)
 
-        curve_reg_mat = np.asarray(self.curvature_regularization_matrix)
-        sign, logval = np.linalg.slogdet(curve_reg_mat)
+        source_level = self.source_level
+        sign, logval = np.linalg.slogdet(source_level.matrix)
         if sign != 1:
             raise np.linalg.LinAlgError(
                 "The curvature+regularization matrix is not positive definite."
             )
         self.log_det_curve_reg_term = logval * (-0.5)
 
-        self.log_det_reg_term_src = (
-            pc_util.log_det_mat(self.src_regularization_matrix, sparse=True) * 0.5
+        src_reg_mat = self.src_regularization_matrix
+        self.log_det_reg_term_src = 0.5 * pc_util.log_det_source_from(
+            src_reg_matrix=src_reg_mat,
+            src_constant_mode=getattr(self, "src_constant_mode", None),
         )
         try:
             sign, logval = np.linalg.slogdet(
@@ -586,8 +611,8 @@ class FitDpsiSrcImaging:
             )
         self.log_det_reg_term = self.log_det_reg_term_src + self.log_det_reg_term_dpsi
 
-        reg_cov_term = (
-            self.src_dpsi_slim.T @ self.regularization_matrix @ self.src_dpsi_slim
+        reg_cov_term = source_level.regularization_term_from(
+            self.src_dpsi_slim, self.regularization_matrix
         )
         self.reg_cov_term = float(reg_cov_term) * (-0.5)
 

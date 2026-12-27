@@ -1,7 +1,17 @@
+import math
+from fractions import Fraction
+
 import numpy as np
 import pytest
 from scipy.linalg import block_diag as scipy_block_diag
 from scipy.sparse import csr_matrix
+
+from autoarray.inversion.regularization.adapt import (
+    weighted_regularization_matrix_from,
+)
+from autoarray.inversion.regularization.constant import (
+    constant_regularization_matrix_from,
+)
 
 from autolens.potential_correction import dense_util
 from autolens.potential_correction import util as pc_util
@@ -295,3 +305,302 @@ def test__log_evidence_lm_from__matches_hand_computed():
     )
 
     assert float(result) == pytest.approx(expected, rel=1.0e-10)
+
+
+def smooth_src_reg_from(scheme, coefficient, shape=(3, 4)):
+    """
+    The regularization matrix of a rectangular source with a `Constant` or `Adapt` scheme, whose rows sum to zero.
+    """
+    index = np.arange(shape[0] * shape[1]).reshape(shape)
+    neighbors = -1 * np.ones((index.size, 4), dtype=int)
+    neighbors_sizes = np.zeros(index.size, dtype=int)
+
+    for y, x in np.ndindex(*shape):
+        for y_new, x_new in ((y - 1, x), (y, x - 1), (y, x + 1), (y + 1, x)):
+            if 0 <= y_new < shape[0] and 0 <= x_new < shape[1]:
+                i = index[y, x]
+                neighbors[i, neighbors_sizes[i]] = index[y_new, x_new]
+                neighbors_sizes[i] += 1
+
+    if scheme == "constant":
+        return constant_regularization_matrix_from(
+            coefficient=coefficient,
+            neighbors=neighbors,
+            neighbors_sizes=neighbors_sizes,
+            jitter=0.0,
+        )
+
+    return weighted_regularization_matrix_from(
+        regularization_weights=coefficient * np.linspace(1.0, 3.0, index.size) ** 2,
+        neighbors=neighbors,
+        jitter=0.0,
+    )
+
+
+def smooth_problem(scheme, coefficient):
+    src_reg = smooth_src_reg_from(scheme=scheme, coefficient=coefficient)
+    n_src = src_reg.shape[0]
+
+    data, noise, mapping, _, dpsi_reg = joint_problem(
+        n_data=20, n_src=n_src, n_dpsi=2
+    )
+    mapping[:, :n_src] = np.abs(mapping[:, :n_src])
+
+    return data, noise, mapping, src_reg, dpsi_reg
+
+
+def exact_log_det_and_solution(matrix, vector=None):
+    """
+    The log determinant of a positive-definite matrix of fractions and the solution of its linear system.
+    """
+    matrix = [list(row) for row in matrix]
+    total = len(matrix)
+    vector = [Fraction(0)] * total if vector is None else list(vector)
+    log_det = 0.0
+
+    for k in range(total):
+        assert matrix[k][k] > 0
+        # The logs of the numerator and denominator cannot overflow, as their ratio as a float may.
+        log_det += math.log(matrix[k][k].numerator) - math.log(matrix[k][k].denominator)
+        for i in range(k + 1, total):
+            factor = matrix[i][k] / matrix[k][k]
+            for j in range(k, total):
+                matrix[i][j] -= factor * matrix[k][j]
+            vector[i] -= factor * vector[k]
+
+    solution = [Fraction(0)] * total
+    for k in reversed(range(total)):
+        rest = sum(matrix[k][j] * solution[j] for j in range(k + 1, total))
+        solution[k] = (vector[k] - rest) / matrix[k][k]
+
+    return log_det, solution
+
+
+def exact_smooth_evidence(data, noise, mapping, src_reg, dpsi_reg):
+    """
+    The evidence for a source regularization matrix whose rows sum to zero, in exact rational arithmetic.
+
+    The pseudo-determinant of the matrix is its number of pixels times the determinant without its first row and column.
+    """
+
+    def fractions(values):
+        return np.vectorize(Fraction, otypes=[object])(np.asarray(values, dtype=float))
+
+    n_src = src_reg.shape[0]
+
+    src = fractions(src_reg)
+    for i in range(n_src):
+        src[i, i] = Fraction(0)
+        src[i, i] = -sum(src[i])
+
+    dpsi = fractions((dpsi_reg + dpsi_reg.T) / 2.0)
+    reg = fractions(np.zeros((mapping.shape[1],) * 2))
+    reg[:n_src, :n_src] = src
+    reg[n_src:, n_src:] = dpsi
+
+    mapping, data, noise = fractions(mapping), fractions(data), fractions(noise)
+    weighted_mapping = mapping / (noise**2)[:, None]
+
+    log_det_curve, solution = exact_log_det_and_solution(
+        weighted_mapping.T @ mapping + reg, weighted_mapping.T @ data
+    )
+    log_det_src = math.log(n_src) + exact_log_det_and_solution(src[1:, 1:])[0]
+    log_det_dpsi = exact_log_det_and_solution(dpsi)[0]
+
+    solution = np.array(solution, dtype=object)
+    chi2 = float(sum(((data - mapping @ solution) / noise) ** 2))
+    noise_term = float(np.sum(np.log(2.0 * np.pi * noise.astype(float) ** 2)))
+
+    return 0.5 * (
+        log_det_src
+        + log_det_dpsi
+        - log_det_curve
+        - float(solution @ reg @ solution)
+        - chi2
+        - noise_term
+    )
+
+
+def smooth_evidences_from(data, noise, mapping, src_reg, dpsi_reg, xp=np):
+    """
+    The evidence of the same problem from each of the three functions which compute it.
+    """
+    n_src = src_reg.shape[0]
+    inv_var = 1.0 / noise**2
+    noise_term = -0.5 * np.sum(np.log(2 * np.pi * noise**2))
+
+    joint = dense_util.log_evidence_joint_dense_from(
+        data, noise, mapping, src_reg, dpsi_reg, xp=xp
+    )
+    fixed = dense_util.log_evidence_from_fixed_curvature(
+        curvature_matrix=mapping.T @ (mapping * inv_var[:, None]),
+        data_vector=mapping.T @ (inv_var * data),
+        data_slim=data,
+        mapping_matrix=mapping,
+        inv_var=inv_var,
+        noise_term=noise_term,
+        src_reg_matrix=src_reg,
+        dpsi_reg_matrix=dpsi_reg,
+        xp=xp,
+    )
+
+    # With the residual of the joint solution, the Laplace evidence is the evidence of the linear problem.
+    solution = joint["solution"]
+    lm = dense_util.log_evidence_lm_from(
+        data - mapping[:, n_src:] @ solution[n_src:],
+        noise,
+        solution[:n_src],
+        solution[n_src:],
+        mapping[:, :n_src],
+        mapping[:, :n_src],
+        mapping[:, n_src:],
+        src_reg,
+        dpsi_reg,
+        xp=xp,
+    )
+
+    return {
+        "evidences": xp.stack(
+            [joint["evidence"], fixed["evidence"], lm + noise_term]
+        ),
+        "valid": joint["valid"] & fixed["valid"],
+    }
+
+
+@pytest.mark.parametrize("scheme", ["constant", "adapt"])
+@pytest.mark.parametrize("coefficient", [1.0e-6, 1.0e-3, 1.0, 1.0e3, 1.0e8])
+def test__evidence_of_smoothness_regularized_source__matches_exact_arithmetic(
+    scheme, coefficient
+):
+    """
+    A smoothness scheme leaves the level of the source free, so its matrix is singular: the evidence uses its
+    pseudo-determinant, as an ordinary fit does. At the largest coefficient the rounding error of the matrix exceeds the
+    constraint of the data on the level.
+    """
+    problem = smooth_problem(scheme=scheme, coefficient=coefficient)
+
+    result = smooth_evidences_from(*problem)
+
+    assert bool(result["valid"])
+    assert result["evidences"] == pytest.approx(
+        exact_smooth_evidence(*problem), abs=1.0e-6
+    )
+
+
+@pytest.mark.parametrize("scheme", ["constant", "adapt"])
+@pytest.mark.parametrize("coefficient", [1.0e-6, 1.0, 1.0e8])
+def test__evidence_of_smoothness_regularized_source__jax_matches_exact_arithmetic(
+    scheme, coefficient
+):
+    jax = pytest.importorskip("jax")
+
+    data, noise, mapping, src_reg, dpsi_reg = smooth_problem(
+        scheme=scheme, coefficient=coefficient
+    )
+    exact = exact_smooth_evidence(data, noise, mapping, src_reg, dpsi_reg)
+
+    def evidences_from(src_reg, dpsi_reg):
+        return smooth_evidences_from(
+            data, noise, mapping, src_reg, dpsi_reg, xp=jax.numpy
+        )
+
+    for func in (evidences_from, jax.jit(evidences_from)):
+        result = func(src_reg, dpsi_reg)
+
+        assert bool(result["valid"])
+        assert np.asarray(result["evidences"]) == pytest.approx(exact, abs=1.0e-6)
+
+
+def test__source_constant_mode_from():
+    smooth = smooth_src_reg_from(scheme="adapt", coefficient=0.7)
+    pixels = smooth.shape[0]
+
+    assert dense_util.source_constant_mode_from(smooth).all()
+
+    # The jitter of earlier versions, a zeroth-order term and one held pixel all constrain the level.
+    held = np.zeros(pixels)
+    held[3] = 0.1
+
+    for diagonal in (1.0e-8 * np.ones(pixels), 0.2 * np.ones(pixels), held):
+        matrix = smooth + np.diag(diagonal)
+        assert not dense_util.source_constant_mode_from(matrix).any()
+
+    # A pixel without neighbors is penalized on its own.
+    with_lone_pixel = scipy_block_diag(smooth, 5.0)
+    assert dense_util.source_constant_mode_from(with_lone_pixel).tolist() == (
+        [True] * pixels + [False]
+    )
+
+
+def test__source_log_det_matrix_from():
+    smooth = smooth_src_reg_from(scheme="adapt", coefficient=0.7)
+
+    def log_det_from(matrix, **kwargs):
+        matrix, log_pixels = dense_util.source_log_det_matrix_from(matrix, **kwargs)
+        return np.linalg.slogdet(matrix)[1] + log_pixels
+
+    eigenvalues = np.linalg.eigvalsh(smooth)[1:]
+    log_pseudo_det = np.sum(np.log(eigenvalues))
+
+    assert log_det_from(smooth) == pytest.approx(log_pseudo_det, abs=1.0e-9)
+    assert log_det_from(scipy_block_diag(smooth, 500.0)) == pytest.approx(
+        log_pseudo_det + np.log(500.0), abs=1.0e-9
+    )
+
+    # A positive-definite matrix is not changed, also if the scheme states that a mode which looks free is not.
+    positive_definite = joint_problem()[3]
+    matrix, log_pixels = dense_util.source_log_det_matrix_from(positive_definite)
+    assert (matrix == positive_definite).all()
+    assert log_pixels == 0.0
+
+    matrix, log_pixels = dense_util.source_log_det_matrix_from(
+        smooth, src_constant_mode=np.zeros(smooth.shape[0], dtype=bool)
+    )
+    assert (matrix == smooth).all()
+    assert log_pixels == 0.0
+
+    # Parameters without a regularization are not a free level, and still give a singular matrix.
+    unregularized = scipy_block_diag(smooth, 0.0)
+    matrix, _ = dense_util.source_log_det_matrix_from(unregularized)
+    assert np.linalg.slogdet(matrix)[0] == 0.0
+
+
+def test__source_level_from():
+    _, noise, mapping, src_reg, dpsi_reg = smooth_problem("adapt", coefficient=0.7)
+    curvature_matrix = mapping.T @ (mapping / (noise**2)[:, None])
+    reg_matrix = scipy_block_diag(src_reg, dpsi_reg)
+    curvature_reg_matrix = curvature_matrix + reg_matrix
+    data_vector = np.arange(1.0, reg_matrix.shape[0] + 1.0)
+
+    source_level = dense_util.source_level_from(
+        curvature_matrix, reg_matrix, dense_util.source_constant_mode_from(src_reg)
+    )
+
+    assert np.linalg.slogdet(source_level.matrix)[1] == pytest.approx(
+        np.linalg.slogdet(curvature_reg_matrix)[1], abs=1.0e-9
+    )
+
+    solution = source_level.solution_from(
+        np.linalg.solve(source_level.matrix, source_level.data_vector_from(data_vector))
+    )
+    assert solution == pytest.approx(
+        np.linalg.solve(curvature_reg_matrix, data_vector), rel=1.0e-8
+    )
+
+    covariance = source_level.solution_from(np.linalg.inv(source_level.matrix))
+    covariance = source_level.solution_from(covariance.T).T
+    assert covariance == pytest.approx(
+        np.linalg.inv(curvature_reg_matrix), rel=1.0e-8, abs=1.0e-12
+    )
+
+    assert source_level.regularization_term_from(
+        solution, reg_matrix
+    ) == pytest.approx(solution @ reg_matrix @ solution, rel=1.0e-8)
+
+    # Without a free level the matrix, data vector and solution are those of the ordinary system.
+    source_level = dense_util.source_level_from(
+        curvature_matrix, reg_matrix, np.zeros(src_reg.shape[0], dtype=bool)
+    )
+    assert (source_level.matrix == curvature_reg_matrix).all()
+    assert (source_level.data_vector_from(data_vector) == data_vector).all()
+    assert (source_level.solution_from(solution) == solution).all()

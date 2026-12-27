@@ -19,6 +19,8 @@ from scipy.sparse.linalg import splu
 from autoarray import numba_util
 from autoarray.operators.derivative_util import cleaned_mask_from
 
+from autolens.potential_correction import dense_util
+
 
 def gradient_points_from(points: np.ndarray, cross_size: float = 0.001) -> np.ndarray:
     """
@@ -225,26 +227,37 @@ def log_det_mat(square_matrix, sparse: bool = False) -> float:
     return float(logdet)
 
 
-def source_regularization_matrix_from(inversion):
+def source_constant_mode_from(inversion) -> np.ndarray:
     """
-    The regularization matrix of the source inversion, made positive definite.
+    Whether each parameter of the source inversion is in the constant mode which its regularization scheme leaves free.
 
-    The `Constant` and `Adapt` schemes do not constrain the overall level of the source, so their matrix is singular. An
-    inversion uses its pseudo-determinant, but the evidences here use its ordinary determinant. Every source pixel whose
-    row sums to zero is therefore given `1.0e-8` on the diagonal. Parameters without such a scheme, for example those of
-    a linear light profile, are left as they are.
+    The `Constant` and `Adapt` schemes do not constrain the overall level of the source, so the rows of their matrix sum
+    to zero. The schemes state these sums exactly, which distinguishes them from a very weak constraint on the level
+    (`dense_util.source_constant_mode_from` can only use the rounded entries of the matrix). Parameters without such a
+    scheme, for example those of a linear light profile, are not in the mode.
     """
-    matrix = inversion.regularization_matrix
-    row_sums = inversion.regularization_row_sums
+    in_mode = np.zeros(inversion.regularization_matrix.shape[0], dtype=bool)
 
-    if row_sums is None:
-        return matrix
-
-    in_block = np.zeros(matrix.shape[0], dtype=bool)
     for offset, params in inversion.constant_mode_blocks:
-        in_block[offset : offset + params] = True
+        block = slice(offset, offset + params)
+        in_mode[block] = np.asarray(inversion.regularization_row_sums[block]) == 0.0
 
-    return matrix + inversion._xp.diag(1.0e-8 * (in_block & (row_sums == 0.0)))
+    return in_mode
+
+
+def log_det_source_from(
+    src_reg_matrix, src_constant_mode=None, sparse: bool = True
+) -> float:
+    """
+    The log determinant of the source regularization matrix which the evidence uses: the log of its pseudo-determinant if
+    the matrix leaves the level of the source free, and otherwise the ordinary one (see
+    `dense_util.source_log_det_matrix_from`).
+    """
+    matrix, log_pixels = dense_util.source_log_det_matrix_from(
+        src_reg_matrix, src_constant_mode=src_constant_mode
+    )
+
+    return float(log_det_mat(matrix, sparse=sparse) + log_pixels)
 
 
 def dpsi_rescale_factors_from(anchor_points, dpsi_values):
