@@ -374,7 +374,9 @@ class FitDpsiSrcImaging:
 
         self.src_mapper = self.src_fit.inversion.linear_obj_list[0]
         self.src_map_mat = self.src_fit.inversion.operated_mapping_matrix
-        self.src_reg_mat = self.src_fit.inversion.regularization_matrix
+        self.src_reg_mat = pc_util.source_regularization_matrix_from(
+            inversion=self.src_fit.inversion
+        )
 
     @property
     def inverse_noise_covariance_matrix(self):

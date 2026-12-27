@@ -190,3 +190,32 @@ def test__arc_mask_from__keeps_large_islands_drops_small_ones():
     assert mask[20, 20]
     # dilation grows the unmasked region beyond the raw island
     assert not mask[5, 10]
+
+
+def test__source_regularization_matrix_from__adds_jitter_only_where_the_level_is_free():
+    """
+    The evidences use the ordinary determinant of the source matrix, which is zero for a smoothness matrix whose rows sum
+    to zero. Its value must not depend on whether the regularization scheme adds a diagonal jitter itself.
+    """
+    from types import SimpleNamespace
+
+    smooth = 1.0e-6 * np.array([[1.0, -1.0, 0.0], [-1.0, 2.0, -1.0], [0.0, -1.0, 1.0]])
+
+    free = SimpleNamespace(
+        regularization_matrix=smooth, regularization_row_sums=np.zeros(3), _xp=np
+    )
+    matrix = pc_util.source_regularization_matrix_from(inversion=free)
+
+    assert matrix == pytest.approx(smooth + 1.0e-8 * np.eye(3), rel=1.0e-12)
+    assert np.isfinite(np.linalg.slogdet(matrix)[1])
+
+    held = SimpleNamespace(
+        regularization_matrix=smooth + 1.0e-8 * np.eye(3),
+        regularization_row_sums=np.full(3, 1.0e-8),
+        _xp=np,
+    )
+
+    assert (
+        pc_util.source_regularization_matrix_from(inversion=held)
+        == held.regularization_matrix
+    ).all()

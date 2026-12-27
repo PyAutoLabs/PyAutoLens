@@ -225,6 +225,23 @@ def log_det_mat(square_matrix, sparse: bool = False) -> float:
     return float(logdet)
 
 
+def source_regularization_matrix_from(inversion):
+    """
+    The regularization matrix of the source inversion, made positive definite.
+
+    The `Constant` and `Adapt` schemes do not constrain the overall level of the source, so their matrix is singular. An
+    inversion uses its pseudo-determinant, but the evidences here use its ordinary determinant. Every pixel whose row sums
+    to zero is therefore given `1.0e-8` on the diagonal.
+    """
+    matrix = inversion.regularization_matrix
+    row_sums = inversion.regularization_row_sums
+
+    if row_sums is None:
+        return matrix
+
+    return matrix + inversion._xp.diag(1.0e-8 * (row_sums == 0.0))
+
+
 def dpsi_rescale_factors_from(anchor_points, dpsi_values):
     """
     The rescaling plane (a_y, a_x, c) which zeroes the dpsi solution at three

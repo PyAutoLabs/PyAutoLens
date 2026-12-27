@@ -313,7 +313,9 @@ class IterFitDpsiSrcInterferometer:
             else None
         )
         self._src_regularization = self.src_pixelization.regularization
-        self.src_reg_mat = src_fit.inversion.regularization_matrix
+        self.src_reg_mat = pc_util.source_regularization_matrix_from(
+            inversion=src_fit.inversion
+        )
 
     def _update_source_mapper(self, lens_galaxies):
         """
