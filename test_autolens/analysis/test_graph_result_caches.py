@@ -5,14 +5,20 @@ fit's `files/`, so every dataset received the values of whichever was computed f
 
 Each case runs a real graph fit with real output, then compares every dataset's cached values with values computed
 from the same result without paths (never cached).
+
+The identifier of the output folder does not include the data, so a folder may hold the caches of other data, e.g. the
+same exposures in another order. A cache file therefore stores a digest of what its values depend on.
 """
 import json
+import pickle
 import shutil
 import zipfile
+from io import BytesIO
 from pathlib import Path
 
 import numpy as np
 import pytest
+from astropy.io import fits
 
 from autonerves import conf
 
@@ -22,7 +28,7 @@ import autolens as al
 
 SOURCE = "('galaxies', 'source')"
 
-POSITIONS_FILE = "multiple_image_positions.json"
+POSITIONS_FILE = "multiple_image_positions_v2.json"
 IMAGES_FILE = "galaxy_images_snr.fits"
 
 
@@ -254,10 +260,12 @@ def _assert_next_search_uses_own_images(child, dataset, info):
         ),
         dataset_model=_dataset_model(info),
     )
-    analysis = _analysis(dataset, adapt_images=adapt_images)
-    fit = analysis.fit_from(instance=model.instance_from_prior_medians())
+    instance = model.instance_from_prior_medians()
+    fit = _analysis(dataset, adapt_images=adapt_images).fit_from(instance=instance)
+    fit_expected = _analysis(dataset, adapt_images=expected).fit_from(instance=instance)
 
     assert np.isfinite(fit.figure_of_merit)
+    assert fit.figure_of_merit == pytest.approx(fit_expected.figure_of_merit, rel=1.0e-10)
 
     (mapper,) = fit.inversion.cls_list_from(cls=aa.Mapper)
 
@@ -393,24 +401,235 @@ def test__single_dataset_reads_its_cache(remove_files, monkeypatch):
     _assert_same(_images_and_positions(resumed), expected, dataset.mask)
 
 
-def test__single_dataset_keeps_its_cache_location():
-    name = "single"
+def _own_model(info, einstein_radius=1.0):
+    """A model of one dataset, as each dataset of `_graph` has."""
+    model = _graph([(None, info)]).model_factors[0].prior_model
+    model.galaxies.lens.mass.einstein_radius = af.UniformPrior(
+        lower_limit=0.95 * einstein_radius, upper_limit=1.05 * einstein_radius
+    )
+    return model
+
+
+def _own_fit(name, dataset, info, remove_files=False, search=None, **kwargs):
+    if search is None:
+        search = af.Drawer(name=name, path_prefix="graph_result_caches", total_draws=3)
+    search.paths.remove_files = remove_files
+    return search.fit(model=_own_model(info, **kwargs), analysis=_analysis(dataset))
+
+
+@pytest.mark.parametrize("remove_files", [False, True])
+def test__files_that_do_not_say_what_they_belong_to_are_not_read(remove_files):
+    """
+    A cache of an earlier version may be another dataset's, so its values are computed once more: positions are kept
+    under a new name, and images without a digest are replaced.
+    """
+    name = f"unlabelled_{remove_files}"
     _clear(name)
-    ((dataset, _),) = _datasets("bands_same_mask")[:1]
-    model = _graph([_datasets("bands_same_mask")[0]]).model_factors[0].prior_model
-    search = af.Drawer(name=name, path_prefix="graph_result_caches", total_draws=3)
-    result = search.fit(model=model, analysis=_analysis(dataset))
+    dataset, info = _imaging()
+    result = _own_fit(name, dataset, info, remove_files=remove_files)
+    expected = _images_and_positions(_uncached(result))
+    _images_and_positions(result)
+
+    old_images = _images_and_positions(_own_fit(f"{name}_other", *_imaging(seed=5), remove_files=False))[0]
+    with fits.open(BytesIO(result.cache_files.read(IMAGES_FILE))) as hdu_list:
+        del hdu_list[0].header["CACHEDIG"]
+        hdu_list[SOURCE].data = np.array(old_images[SOURCE].native.array)
+        data = BytesIO()
+        hdu_list.writeto(data)
+    result.cache_files.write(IMAGES_FILE, data.getvalue())
+    result.cache_files.write("multiple_image_positions.json", b"[[1.0, 2.0], [3.0, 4.0]]")
+
+    for contents in (b"[[1.0, 2.0], [3.0, 4.0]]", b"[[1.0, 2.0", b'{"positions": [[1.0, 2.0]]}'):
+        result.cache_files.write(POSITIONS_FILE, contents)
+        _assert_same(_images_and_positions(result), expected, dataset.mask)
+
+    with fits.open(BytesIO(result.cache_files.read(IMAGES_FILE))) as hdu_list:
+        assert len(hdu_list[0].header["CACHEDIG"]) == 64
+    assert set(json.loads(result.cache_files.read(POSITIONS_FILE))) == {"digest", "positions"}
 
     files = Path(result.paths.output_path) / "files"
     assert result.cache_files_path == files
+    assert (files / IMAGES_FILE).exists() is not remove_files
 
-    # A cache written there before is read, not recomputed.
-    with open(files / POSITIONS_FILE, "w") as f:
-        json.dump([[1.0, 2.0], [3.0, 4.0]], f)
-    assert np.asarray(result._cached_multiple_image_positions_from().array).tolist() == [[1.0, 2.0], [3.0, 4.0]]
 
-    al.galaxy_name_image_dict_via_result_from(result=result)
-    assert (files / IMAGES_FILE).exists()
+def _refits(case):
+    """
+    The datasets of two fits with the same model, and so the same output folder: a reordered fit, one exposure
+    re-reduced, new data, or another mask and pixel scale.
+    """
+    exposure, other = _imaging(seed=1), _imaging(seed=2, noise=0.1)
+    if case == "reordered":
+        return [exposure, other], [other, exposure]
+    if case == "one_replaced":
+        return [exposure, other], [_imaging(seed=9), other]
+    if case == "new_data_same_mask":
+        return [exposure], [other]
+    if case == "new_noise_map":
+        dataset, info = exposure
+        noisier = al.Imaging(
+            data=dataset.data,
+            noise_map=al.Array2D(values=2.0 * np.asarray(dataset.noise_map.array), mask=dataset.mask),
+            psf=dataset.psf,
+            over_sample_size_lp=1,
+            over_sample_size_pixelization=1,
+        )
+        return [exposure], [(noisier, info)]
+    if case == "new_pixel_scale":
+        return [exposure], [_imaging(seed=3, pixel_scale=0.3, radius=2.5)]
+    if case == "same_mask_new_pixel_scales":
+        # The masks are the same array, and only the pixel scales differ.
+        return (
+            [exposure, _imaging(seed=3, pixel_scale=0.3, radius=2.85)],
+            [_imaging(seed=3, pixel_scale=0.3, radius=2.85), exposure],
+        )
+    raise ValueError(case)
+
+
+@pytest.mark.parametrize("remove_files", [False, True])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "reordered",
+        "one_replaced",
+        "new_data_same_mask",
+        "new_noise_map",
+        "new_pixel_scale",
+        "same_mask_new_pixel_scales",
+    ],
+)
+def test__a_folder_fitted_to_other_data_before(case, remove_files, monkeypatch):
+    name = f"refit_{case}_{remove_files}"
+    _clear(name)
+    before, after = _refits(case)
+
+    def _run(datasets):
+        if len(datasets) == 1:
+            result = _own_fit(name, *datasets[0], remove_files=remove_files)
+            return result, [result]
+        # Fixed fluxes, so exposures of one source have one model.
+        graph = af.FactorGraphModel(
+            *[
+                af.AnalysisFactor(prior_model=model, analysis=_analysis(dataset))
+                for (dataset, info), model in zip(datasets, [_own_model(datasets[0][1])] * len(datasets))
+            ]
+        )
+        search = af.Drawer(name=name, path_prefix="graph_result_caches", total_draws=3)
+        search.paths.remove_files = remove_files
+        result = search.fit(model=graph.global_prior_model, analysis=graph)
+        return result, list(result)
+
+    first, children = _run(before)
+    for child in children:
+        _images_and_positions(child)
+
+    second, children = _run(after)
+    assert Path(second.paths.output_path) == Path(first.paths.output_path)
+
+    for _ in range(2):
+        for child, (dataset, info) in zip(children, after):
+            _assert_same(_images_and_positions(child), _images_and_positions(_uncached(child)), dataset.mask)
+    for child, (dataset, info) in zip(children, after):
+        _assert_next_search_uses_own_images(child, dataset, info)
+
+    # The caches now belong to the new data, and the fit resumed with it reads them.
+    expected = [_images_and_positions(_uncached(child)) for child in children]
+    _, children = _run(after)
+    _assert_no_recompute(monkeypatch, children)
+    for child, values, (dataset, _) in zip(children, expected, after):
+        _assert_same(_images_and_positions(child), values, dataset.mask)
+
+
+@pytest.mark.parametrize("remove_files", [False, True])
+def test__one_search_used_for_two_fits(remove_files, monkeypatch):
+    """
+    The search's `paths` move to the second fit, and the first result read and wrote the second one's caches.
+    """
+    name = f"one_search_{remove_files}"
+    _clear(name)
+    search = af.Drawer(name=name, path_prefix="graph_result_caches", total_draws=3)
+    datasets = [_imaging(seed=1), _imaging(seed=2, intensity=3.0, centre=(-0.05, 0.05))]
+
+    results = [
+        _own_fit(name, *datasets[0], remove_files=remove_files, search=search),
+        _own_fit(name, *datasets[1], remove_files=remove_files, search=search, einstein_radius=0.8),
+    ]
+    assert results[0].cache_files_path != results[1].cache_files_path
+    expected = [_images_and_positions(_uncached(result)) for result in results]
+
+    # The second first, so that its caches are there for the first result to find.
+    for index in (1, 0, 1, 0):
+        _assert_same(_images_and_positions(results[index]), expected[index], datasets[index][0].mask)
+
+    results = pickle.loads(pickle.dumps(results))
+    _assert_no_recompute(monkeypatch, results)
+    for index in (0, 1):
+        _assert_same(_images_and_positions(results[index]), expected[index], datasets[index][0].mask)
+
+
+@pytest.mark.parametrize("remove_files", [False, True])
+def test__a_dataset_loaded_again_reads_its_cache(tmp_path, remove_files, monkeypatch):
+    """
+    A pipeline that is run again loads its data again: a new dataset object, from FITS, with the same values.
+    """
+    name = f"reloaded_{remove_files}"
+    _clear(name)
+    dataset, info = _imaging()
+    paths = {key: tmp_path / f"{key}.fits" for key in ("data", "noise_map", "psf")}
+    fits.writeto(paths["data"], np.array(dataset.data.native.array)[::-1])
+    fits.writeto(paths["noise_map"], np.array(dataset.noise_map.native.array)[::-1])
+    fits.writeto(paths["psf"], np.array(dataset.psf.kernel.native.array)[::-1])
+
+    def _loaded(dtype):
+        load = lambda key: fits.getdata(paths[key])[::-1].astype(dtype)
+        return al.Imaging(
+            data=al.Array2D(values=load("data"), mask=dataset.mask),
+            noise_map=al.Array2D(values=load("noise_map"), mask=dataset.mask),
+            psf=al.Convolver(kernel=al.Array2D.no_mask(values=load("psf"), pixel_scales=0.2)),
+            over_sample_size_lp=1,
+            over_sample_size_pixelization=1,
+        )
+
+    result = _own_fit(name, dataset, info, remove_files=remove_files)
+    expected = _images_and_positions(result)
+
+    for dtype in (">f8", "<f8", ">f4"):
+        resumed = _own_fit(name, _loaded(dtype), info, remove_files=remove_files)
+        with monkeypatch.context() as context:
+            _assert_no_recompute(context, [resumed])
+            _assert_same(_images_and_positions(resumed), expected, dataset.mask)
+
+
+@pytest.mark.parametrize("remove_files", [False, True])
+def test__joint_fit_with_another_reference_dataset(remove_files):
+    """
+    The positions of a joint fit are those of its reference dataset, which its identifier leaves out.
+    """
+    name = f"joint_{remove_files}"
+    _clear(name)
+    datasets = [_imaging(), _imaging(seed=5, pixel_scale=0.3, radius=2.5, centre=(-0.05, 0.05))]
+    models = [_own_model(info) for _, info in datasets]
+    models[1].galaxies.lens = models[0].galaxies.lens
+
+    folders = set()
+    for reference_index in (0, 1, 0):
+        search = af.Drawer(name=name, path_prefix="graph_result_caches", total_draws=3)
+        search.paths.remove_files = remove_files
+        result = search.fit(
+            model=af.Collection(datasets=af.Collection(*models)),
+            analysis=al.AnalysisImagingJoint(
+                dataset_list=[dataset for dataset, _ in datasets],
+                band_list=["g", "r"],
+                reference_index=reference_index,
+                use_jax=False,
+            ),
+        )
+        folders.add(result.cache_files_path)
+        for _ in range(2):
+            positions = np.asarray(result._cached_multiple_image_positions_from().array)
+            expected = np.asarray(_uncached(result)._cached_multiple_image_positions_from().array)
+            assert positions.shape == expected.shape
+            assert positions == pytest.approx(expected, abs=1.0e-10)
+    assert len(folders) == 1
 
 
 def test__fit_without_output_does_not_cache():
