@@ -373,7 +373,7 @@ class ObservationSetup:
         ``AnalysisImaging.save_attributes`` (``autolens/imaging/model/analysis.py``).
 
         This replicates PyAutoGalaxy's aggregator reload ``_imaging_from``
-        (``autogalaxy/aggregator/imaging/imaging.py`` lines 29-115) and
+        (``autogalaxy/aggregator/imaging/imaging.py``) and
         ``agg_util.mask_header_from`` line for line, for a single (non-summed)
         analysis, without needing an ``af.Fit``. If that recipe changes, change this.
         """
@@ -403,7 +403,11 @@ class ObservationSetup:
             noise_map = values_from(hdu=2)
 
             try:
-                psf = aa.Convolver(kernel=values_from(hdu=3))
+                # The PSF HDU of a dataset without a PSF has no data.
+                if hdu_list[3].data is None:
+                    psf = None
+                else:
+                    psf = aa.Convolver(kernel=values_from(hdu=3))
             except (TypeError, IndexError):
                 psf = None
 

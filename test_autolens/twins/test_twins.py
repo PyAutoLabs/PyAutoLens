@@ -449,3 +449,45 @@ def test__simulated_twin__from_directory_without_fit_path(twin, fit_paths, tmp_p
     assert reloaded.twin.setup.exposure_time == 300.0
     assert len(reloaded.twin.records) == 1
     assert np.array_equal(reloaded.resimulate().dataset.data.native.array, stored)
+
+
+def test__from_fit_directory__dataset_without_psf(
+    tmp_path, imaging_7x7, mask_2d_7x7, tracer_x2_plane_7x7
+):
+    from autolens.aggregator import _imaging_from
+
+    dataset = al.Imaging(
+        data=imaging_7x7.data, noise_map=imaging_7x7.noise_map, over_sample_size_lp=2
+    ).apply_mask(mask=mask_2d_7x7)
+
+    analysis = al.AnalysisImaging(dataset=dataset, use_jax=False)
+    paths = af.DirectoryPaths(name="twin_fit", path_prefix=str(tmp_path / "fits"))
+    analysis.save_attributes(paths=paths)
+    analysis.save_results(
+        paths=paths,
+        result=al.m.MockResult(
+            max_log_likelihood_tracer=tracer_x2_plane_7x7, model=af.Collection()
+        ),
+    )
+
+    setup = al.twins.ObservationSetup.from_fit_directory(paths.output_path)
+    (aggregator_dataset,) = _imaging_from(fit=_FitStub(paths))
+
+    assert setup.psf is None
+    assert aggregator_dataset.psf is None
+    assert np.array_equal(setup.noise_map.array, aggregator_dataset.noise_map.array)
+    assert np.array_equal(
+        setup.over_sample_size_lp.array,
+        aggregator_dataset.grids.lp.over_sample_size.array,
+    )
+
+    # The twins of this observation have no PSF either, also after a reload.
+    reference = al.twins.ReferenceModel.from_fit_directory(
+        paths.output_path, lens_id="lens_7x7"
+    )
+    reference.output_to(tmp_path / "reference")
+    reference = al.twins.ReferenceModel.from_directory(tmp_path / "reference")
+
+    simulated = al.twins.Twin.baseline(reference).simulate(seed=1)
+
+    assert simulated.dataset.psf is None
