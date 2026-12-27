@@ -150,6 +150,13 @@ class FitWeak:
         return values
 
     @property
+    def model_data(self):
+        """
+        The model signal fitted to the data (`model_shear`), under the name the fits of other datasets use.
+        """
+        return self.model_shear
+
+    @property
     def residual_map(self):
         """``(N, 2)`` residuals ``data - model`` for each galaxy's ``(gamma_2, gamma_1)`` components."""
         xp = self._xp

@@ -13,6 +13,8 @@ The ``log_likelihood`` is the sum of the individual component log likelihoods.  
 class is used by ``AnalysisPoint`` as the evaluation engine inside the
 ``log_likelihood_function``.
 """
+from typing import Dict
+
 import numpy as np
 
 from autolens.point.dataset import PointDataset
@@ -163,6 +165,22 @@ class FitPointDataset:
     @property
     def model_obj(self):
         return self.tracer
+
+    @property
+    def model_data(self) -> Dict:
+        """
+        The model data of each component of the point source dataset that is fitted, by its attribute name
+        (`"positions"`, `"flux"`, `"time_delays"`).
+        """
+        return {
+            name: fit.model_data
+            for name, fit in (
+                ("positions", self.positions),
+                ("flux", self.flux),
+                ("time_delays", self.time_delays),
+            )
+            if fit is not None
+        }
 
     @property
     def log_likelihood(self) -> float:
