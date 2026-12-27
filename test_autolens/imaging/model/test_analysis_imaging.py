@@ -506,3 +506,54 @@ def test__save_attributes__registers_dataset_fits_in_database(masked_imaging_7x7
     np.testing.assert_array_equal(
         database_dataset.psf.kernel.array, directory_dataset.psf.kernel.array
     )
+
+
+def test__dataset_without_psf__save_attributes_and_visualize(
+    imaging_7x7, tmp_path, plot_patch
+):
+    from autofit.aggregator.search_output import SearchOutput
+    from autolens.aggregator import _imaging_from
+
+    masked_imaging = al.Imaging(
+        data=imaging_7x7.data, noise_map=imaging_7x7.noise_map
+    ).apply_mask(
+        mask=al.Mask2D.circular(shape_native=(7, 7), pixel_scales=1.0, radius=2.5)
+    )
+
+    model = af.Collection(
+        galaxies=af.Collection(
+            lens=al.Galaxy(
+                redshift=0.5,
+                bulge=al.lp_operated.Sersic(intensity=0.1),
+                mass=al.mp.IsothermalSph(einstein_radius=1.0),
+            ),
+            source=al.Galaxy(redshift=1.0, bulge=al.lp.Sersic(intensity=0.1)),
+        )
+    )
+
+    analysis = al.AnalysisImaging(dataset=masked_imaging, use_jax=False)
+
+    paths = af.DirectoryPaths(
+        name="fit", path_prefix=str(tmp_path), is_identifier_in_paths=False
+    )
+
+    analysis.save_attributes(paths=paths)
+
+    (dataset,) = _imaging_from(fit=SearchOutput(paths.output_path))
+
+    assert dataset.psf is None
+    assert np.array_equal(dataset.data.array, masked_imaging.data.array)
+    assert np.array_equal(
+        dataset.grids.pixelization.over_sample_size.array,
+        masked_imaging.grids.pixelization.over_sample_size.array,
+    )
+
+    analysis.visualize_before_fit(paths=paths, model=model)
+    analysis.visualize(
+        paths=paths,
+        instance=model.instance_from_prior_medians(),
+        during_analysis=False,
+    )
+
+    assert str(paths.image_path / "dataset.png") in plot_patch.paths
+    assert str(paths.image_path / "fit.png") in plot_patch.paths
