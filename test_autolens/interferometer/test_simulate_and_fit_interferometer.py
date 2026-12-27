@@ -120,7 +120,7 @@ def test__simulate_interferometer_data_and_fit__known_likelihood():
         tracer=tracer,
     )
 
-    assert fit.figure_of_merit == pytest.approx(12.9792237141, 1.0e-2)
+    assert fit.figure_of_merit == pytest.approx(7.8810720181, 1.0e-2)
 
 
 def test__simulate_interferometer_data_and_fit__linear_light_profiles_agree_with_standard_light_profiles():

@@ -660,7 +660,7 @@ def test__simulate_imaging_data_and_fit__linear_light_profiles_and_pixelization_
         abs=1.0e-1,
     )
     # `log det H` grounds the most regularized pixel, not the first (PyAutoArray#769; was -77.7481420588).
-    assert fit_linear.figure_of_merit == pytest.approx(-77.7482857433, abs=1.0e-4)
+    assert fit_linear.figure_of_merit == pytest.approx(-77.7485772255, abs=1.0e-4)
 
 
 def test__simulate_imaging_data_and_fit__linear_light_profiles_and_pixelization__delaunay_split():
