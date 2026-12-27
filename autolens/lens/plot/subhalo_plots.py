@@ -115,13 +115,16 @@ def subplot_detection_fits(
 
       1. Normalised residual map.
       2. Chi-squared map.
-      3. Source-plane image (plane 1).
+      3. Source-plane image.
 
     * Bottom row (with subhalo):
 
       4. Normalised residual map.
       5. Chi-squared map.
-      6. Source-plane image (plane 1).
+      6. Source-plane image.
+
+    The source plane is the last plane of each fit's tracer: a subhalo at its own
+    redshift adds a plane between the lens and the source.
 
     A visually improved source-plane reconstruction in the bottom row
     indicates that the subhalo is detected.
@@ -154,7 +157,8 @@ def subplot_detection_fits(
         title="Chi-Squared Map (No Subhalo)",
         colormap=colormap,
     )
-    _plot_source_plane(fit_imaging_no_subhalo, axes[0][2], plane_index=1,
+    _plot_source_plane(fit_imaging_no_subhalo, axes[0][2],
+                       plane_index=len(fit_imaging_no_subhalo.tracer.planes) - 1,
                        colormap=colormap)
 
     plot_array(
@@ -169,7 +173,8 @@ def subplot_detection_fits(
         title="Chi-Squared Map (With Subhalo)",
         colormap=colormap,
     )
-    _plot_source_plane(fit_imaging_with_subhalo, axes[1][2], plane_index=1,
+    _plot_source_plane(fit_imaging_with_subhalo, axes[1][2],
+                       plane_index=len(fit_imaging_with_subhalo.tracer.planes) - 1,
                        colormap=colormap)
 
     tight_layout()
