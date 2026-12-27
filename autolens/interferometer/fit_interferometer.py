@@ -259,6 +259,8 @@ class FitInterferometer(aa.FitInterferometer, AbstractFitInversion):
             sparse_operator=self.sparse_operator,
             sparse_dirty_image=sparse_dirty_image,
             data_term=data_term,
+            real_space_mask=self.dataset.real_space_mask,
+            dataset_model=self.dataset_model,
         )
 
         return TracerToInversion(
