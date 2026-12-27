@@ -1503,6 +1503,25 @@ def test__aggregator__dataset_without_psf(tmp_path, monkeypatch):
     )
 
 
+@pytest.mark.parametrize("kind", ["pixelized", "linear", "parametric"])
+def test__modify_before_fit__dataset_without_psf__linear_model_raises(kind):
+    model = _joint_model(_base_model(kind=kind), total=2)
+
+    dataset = _imaging()
+    without_psf = al.Imaging(data=dataset.data, noise_map=dataset.noise_map)
+
+    _joint_analysis([dataset, dataset]).modify_before_fit(paths=None, model=model)
+
+    analysis = _joint_analysis([dataset, without_psf])
+
+    if kind == "parametric":
+        analysis.modify_before_fit(paths=None, model=model)
+        return
+
+    with pytest.raises(al.exc.AnalysisException, match="dataset 1.*without a PSF"):
+        analysis.modify_before_fit(paths=None, model=model)
+
+
 def test__aggregator__fit_which_is_not_joint_raises():
     fit = SimpleNamespace(
         children=[], instance=af.ModelInstance(), value=lambda name: None

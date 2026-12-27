@@ -557,3 +557,51 @@ def test__dataset_without_psf__save_attributes_and_visualize(
 
     assert str(paths.image_path / "dataset.png") in plot_patch.paths
     assert str(paths.image_path / "fit.png") in plot_patch.paths
+
+
+@pytest.mark.parametrize("use_jax", [False, True])
+@pytest.mark.parametrize(
+    "source",
+    [
+        lambda: {"bulge": al.lp_linear.Sersic},
+        lambda: {"bulge": al.lmp_linear.Sersic},
+        lambda: {
+            "bulge": af.Model(
+                al.lp_basis.Basis, profile_list=[af.Model(al.lp_linear.Gaussian)]
+            )
+        },
+        lambda: {
+            "pixelization": af.Model(
+                al.Pixelization,
+                mesh=al.mesh.RectangularUniform(shape=(3, 3)),
+                regularization=al.reg.Constant,
+            )
+        },
+    ],
+)
+def test__modify_before_fit__no_psf__linear_model_raises(imaging_7x7, source, use_jax):
+    if use_jax:
+        pytest.importorskip("jax")
+
+    dataset = al.Imaging(data=imaging_7x7.data, noise_map=imaging_7x7.noise_map)
+
+    def modify_before_fit(**kwargs):
+        model = af.Collection(
+            galaxies=af.Collection(
+                lens=af.Model(al.Galaxy, redshift=0.5, mass=al.mp.IsothermalSph),
+                source=af.Model(al.Galaxy, redshift=1.0, **kwargs),
+            )
+        )
+        al.AnalysisImaging(
+            dataset=dataset,
+            use_jax=use_jax,
+            raise_inversion_positions_likelihood_exception=False,
+        ).modify_before_fit(paths=af.DirectoryPaths(), model=model)
+
+    # The likelihood would raise a `FitException` for every sample, so a search would never end.
+    with pytest.raises(exc.AnalysisException, match="without a PSF") as error:
+        modify_before_fit(**source())
+
+    assert not isinstance(error.value, af.exc.FitException)
+
+    modify_before_fit(bulge=al.lp.Sersic, operated=al.lp_operated.Gaussian)
