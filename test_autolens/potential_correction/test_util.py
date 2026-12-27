@@ -220,3 +220,26 @@ def test__source_constant_mode_from__only_pixels_whose_scheme_leaves_the_level_f
         constant_mode_blocks=(),
     )
     assert not pc_util.source_constant_mode_from(inversion=kernel).any()
+
+
+def test__source_constant_mode_from__two_free_levels__raises():
+    from types import SimpleNamespace
+
+    inversion = SimpleNamespace(
+        regularization_matrix=np.zeros((5, 5)),
+        regularization_row_sums=np.zeros(5),
+        constant_mode_blocks=((0, 2), (2, 3)),
+    )
+
+    with pytest.raises(al.exc.InversionException, match="2 pixelizations"):
+        pc_util.source_constant_mode_from(inversion=inversion)
+
+    # Only one of them is free.
+    inversion.regularization_row_sums = np.array([0.1, 0.1, 0.0, 0.0, 0.0])
+    assert pc_util.source_constant_mode_from(inversion=inversion).tolist() == [
+        False,
+        False,
+        True,
+        True,
+        True,
+    ]

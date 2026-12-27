@@ -16,7 +16,7 @@ from scipy import ndimage
 from scipy.sparse import csr_matrix, csc_matrix, diags, vstack
 from scipy.sparse.linalg import splu
 
-from autoarray import numba_util
+from autoarray import exc, numba_util
 from autoarray.operators.derivative_util import cleaned_mask_from
 
 from autolens.potential_correction import dense_util
@@ -235,12 +235,26 @@ def source_constant_mode_from(inversion) -> np.ndarray:
     to zero. The schemes state these sums exactly, which distinguishes them from a very weak constraint on the level
     (`dense_util.source_constant_mode_from` can only use the rounded entries of the matrix). Parameters without such a
     scheme, for example those of a linear light profile, are not in the mode.
+
+    Raises an `InversionException` if the levels of two or more meshes are free (the lens galaxy has a pixelization too).
+    Uniform sources give the same image whichever mesh they are on, so the data cannot tell the levels apart, and the
+    evidence of the joint system is not defined.
     """
     in_mode = np.zeros(inversion.regularization_matrix.shape[0], dtype=bool)
+    free_levels = 0
 
     for offset, params in inversion.constant_mode_blocks:
         block = slice(offset, offset + params)
         in_mode[block] = np.asarray(inversion.regularization_row_sums[block]) == 0.0
+        free_levels += int(np.any(in_mode[block]))
+
+    if free_levels > 1:
+        raise exc.InversionException(
+            f"A potential correction fit reconstructs one source, but its inversion has {free_levels} "
+            f"pixelizations whose regularization leaves the overall level free (e.g. Constant or "
+            f"Adapt), which the data cannot tell apart. Remove the pixelization of the lens galaxy, "
+            f"or give it a regularization which constrains its level (e.g. ConstantZeroth)."
+        )
 
     return in_mode
 

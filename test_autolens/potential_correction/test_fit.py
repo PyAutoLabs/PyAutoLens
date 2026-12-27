@@ -225,3 +225,48 @@ def test__fit_dpsi_src_imaging__source_log_det_is_that_of_an_ordinary_fit(
         fit.dpsi_regularization_matrix,
     )
     assert float(result["evidence"]) == pytest.approx(evidence, abs=1.0e-6)
+
+
+def test__fit_dpsi_src_imaging__lens_has_a_pixelization_too__clear_error(
+    masked_imaging_7x7,
+):
+    pixelization = al.Pixelization(
+        mesh=al.mesh.RectangularUniform(shape=(3, 3)),
+        regularization=al.reg.Constant(coefficient=1.0),
+    )
+    lens = al.Galaxy(
+        redshift=0.5,
+        mass=al.mp.IsothermalSph(centre=(0.0, 0.0), einstein_radius=1.0),
+        pixelization=pixelization,
+    )
+    dpsi_pixelization = al.pc.DpsiPixelization(
+        mesh=al.pc.RegularDpsiMesh(factor=1),
+        regularization=aa.reg.CurvatureMask(coefficient=1.0),
+    )
+    source_start = al.pc.AnalyticSrcFactory(
+        source_galaxy=al.Galaxy(redshift=1.0, bulge=al.lp.SersicSph())
+    )
+    settings = al.Settings(use_positive_only_solver=False)
+
+    fit = al.pc.FitDpsiSrcImaging(
+        masked_imaging=masked_imaging_7x7,
+        lens_start=lens,
+        source_start=source_start,
+        dpsi_pixelization=dpsi_pixelization,
+        src_pixelization=pixelization,
+        settings_inversion=settings,
+    )
+    with pytest.raises(al.exc.InversionException, match="2 pixelizations"):
+        fit.log_evidence
+
+    # A search is given the likelihood of a failed inversion.
+    analysis = al.pc.DpsiSrcInvAnalysis(
+        masked_imaging=masked_imaging_7x7,
+        lens_start=lens,
+        source_start=source_start,
+        settings_inversion=settings,
+    )
+    instance = al.pc.DpsiSrcPixelization(
+        dpsi_pixelization=dpsi_pixelization, src_pixelization=pixelization
+    )
+    assert analysis.log_likelihood_function(instance=instance) == -1.0e8
