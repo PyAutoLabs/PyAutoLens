@@ -155,14 +155,15 @@ class SimulatedTwin(Frozen):
 
         mask = self.dataset.mask
 
-        # Each file declares its row order (``PYROWS``) from its provenance: the twin's data and mask follow the
-        # observation's grid (``ObservationSetup.rows_native``), the noise map and PSF keep their own.
+        # Each file declares its row order (``PYROWS``) and sky frame (``PYFRAME``) from its provenance: the twin's
+        # data and mask follow the observation's grid (``ObservationSetup``), the noise map and PSF keep their own.
         _util.output_array_to_fits(
             _util.native_values_from(self.dataset.data),
             mask=mask,
             file_path=directory / "data.fits",
             ext_name="data",
             rows_native=rows_native_from(self.dataset.data),
+            sky_frame=_util.sky_frame_in(self.dataset.data, frame=mask.sky_frame),
         )
         _util.output_array_to_fits(
             _util.native_values_from(self.dataset.noise_map),
@@ -170,6 +171,7 @@ class SimulatedTwin(Frozen):
             file_path=directory / "noise_map.fits",
             ext_name="noise_map",
             rows_native=rows_native_from(self.dataset.noise_map),
+            sky_frame=_util.sky_frame_in(self.dataset.noise_map, frame=mask.sky_frame),
         )
         if self.dataset.psf is not None:
             _util.output_array_to_fits(
@@ -178,6 +180,9 @@ class SimulatedTwin(Frozen):
                 file_path=directory / "psf.fits",
                 ext_name="psf",
                 rows_native=rows_native_from(self.dataset.psf.kernel),
+                sky_frame=_util.sky_frame_in(
+                    self.dataset.psf.kernel, frame=mask.sky_frame
+                ),
             )
         _util.output_mask_to_fits(mask, directory / "mask.fits")
 
@@ -230,7 +235,8 @@ class SimulatedTwin(Frozen):
         data = _util.ndarray_from_fits(directory / "data.fits")
         noise_map = _util.ndarray_from_fits(directory / "noise_map.fits")
 
-        # The noise map keeps the row order its file declares (``PYROWS``); the data follows the setup's grid.
+        # The noise map keeps the row order and sky frame its file declares (``PYROWS``, ``PYFRAME``); the data
+        # follows the setup's grid.
         from autonerves.fitsable import header_obj_from
 
         noise_map = aa.Array2D.no_mask(
@@ -238,7 +244,8 @@ class SimulatedTwin(Frozen):
             pixel_scales=setup.mask.pixel_scales,
             origin=setup.mask.origin,
             header=aa.Header.from_row_card(
-                hdu_header=header_obj_from(file_path=directory / "noise_map.fits", hdu=0)
+                hdu_header=header_obj_from(file_path=directory / "noise_map.fits", hdu=0),
+                restore_sky_frame=True,
             ),
         )
 

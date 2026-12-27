@@ -140,8 +140,28 @@ def test__library_observation__twins_and_dataset_fits_keep_the_card(
         assert _cards(tmp_path / "twin" / f"{name}.fits") == [True]
 
 
+def _frames(file_path):
+    with fits.open(file_path) as hdu_list:
+        return [hdu.header.get("PYFRAME") for hdu in hdu_list]
+
+
+@pytest.fixture(name="north_up_dataset")
+def make_north_up_dataset(external_dataset, tmp_path):
+    """The external observation, loaded in the frame north up."""
+    path = tmp_path / "external"
+    kwargs = dict(
+        pixel_scales=external_dataset.mask.pixel_scales, orientation="north_up"
+    )
+    return al.Imaging.from_fits(
+        data_path=path / "data.fits",
+        noise_map_path=path / "noise_map.fits",
+        psf_path=path / "psf.fits",
+        **kwargs,
+    ).apply_mask(mask=al.Mask2D.from_fits(file_path=path / "mask.fits", **kwargs))
+
+
 def test__north_up_observation__twins_read_the_sky_frame_as_the_aggregator_does(
-    external_dataset, tracer_x2_plane_7x7, tmp_path
+    north_up_dataset, tracer_x2_plane_7x7, tmp_path
 ):
     """A fit to data loaded ``"north_up"`` records its frame (``PYFRAME``), which both readers restore."""
     from types import SimpleNamespace
@@ -150,18 +170,7 @@ def test__north_up_observation__twins_read_the_sky_frame_as_the_aggregator_does(
     from autoarray.structures.arrays.orientation import sky_frame_from
     from autolens.twins import _util
 
-    path = tmp_path / "external"
-    kwargs = dict(
-        pixel_scales=external_dataset.mask.pixel_scales, orientation="north_up"
-    )
-    dataset = al.Imaging.from_fits(
-        data_path=path / "data.fits",
-        noise_map_path=path / "noise_map.fits",
-        psf_path=path / "psf.fits",
-        **kwargs,
-    ).apply_mask(mask=al.Mask2D.from_fits(file_path=path / "mask.fits", **kwargs))
-
-    paths = _fit_paths_from(dataset, tracer_x2_plane_7x7, tmp_path / "fits")
+    paths = _fit_paths_from(north_up_dataset, tracer_x2_plane_7x7, tmp_path / "fits")
 
     with fits.open(paths.image_path / "dataset.fits") as hdu_list:
         aggregator_mask, _ = mask_header_from(
@@ -176,6 +185,75 @@ def test__north_up_observation__twins_read_the_sky_frame_as_the_aggregator_does(
 
     for obj in (rebuilt.data, rebuilt.noise_map, rebuilt.psf.kernel, rebuilt.mask):
         assert sky_frame_from(obj) == "north_up"
+
+
+@pytest.mark.parametrize("noise", ["observed", "poisson"])
+def test__north_up_observation__twins_are_north_up(
+    north_up_dataset, tracer_x2_plane_7x7, noise, tmp_path
+):
+    """The frame of the observation reaches a simulated twin, its files and what is reloaded from them."""
+    from autoarray.structures.arrays.orientation import sky_frame_from
+
+    def assert_north_up(dataset):
+        assert dataset.sky_frame == "north_up"
+        for obj in (dataset.data, dataset.noise_map, dataset.psf.kernel, dataset.mask):
+            assert sky_frame_from(obj) == "north_up"
+
+    paths = _fit_paths_from(north_up_dataset, tracer_x2_plane_7x7, tmp_path / "fits")
+    reference = al.twins.ReferenceModel.from_fit_directory(
+        paths.output_path, lens_id="north_up_7x7"
+    )
+    assert reference.setup.sky_frame == "north_up"
+    assert al.from_dict(al.to_dict(reference.setup)).sky_frame == "north_up"
+
+    twin = al.twins.Twin.baseline(reference)
+    twin = twin.with_setup(
+        twin.setup.with_(exposure_time=1000.0, background_sky_level=1.0)
+    )
+    assert sky_frame_from(twin.noise_free_image_2d()) == "north_up"
+
+    simulated = twin.simulate(seed=1, noise=noise)
+    assert_north_up(simulated.dataset)
+    assert_north_up(al.from_dict(simulated.dict()).dataset)
+
+    simulated.output_to(tmp_path / "twin")
+    reference.output_to(tmp_path / "reference")
+    for name in ("data", "noise_map", "psf", "mask"):
+        assert _cards(tmp_path / "twin" / f"{name}.fits") == [True]
+        assert _frames(tmp_path / "twin" / f"{name}.fits") == ["NORTH_UP"]
+    for name in ("noise_map", "psf", "mask"):
+        assert _frames(tmp_path / "reference" / "setup" / f"{name}.fits") == ["NORTH_UP"]
+
+    reloaded = al.twins.SimulatedTwin.from_directory(tmp_path / "twin")
+    assert_north_up(reloaded.dataset)
+    assert np.array_equal(reloaded.dataset.data.array, simulated.dataset.data.array)
+
+    reloaded_reference = al.twins.ReferenceModel.from_directory(tmp_path / "reference")
+    assert reloaded_reference.setup.sky_frame == "north_up"
+
+
+@pytest.mark.parametrize("name", ["external_dataset", "masked_imaging_7x7"])
+def test__observation_of_unknown_frame__twins_stay_unknown(
+    name, request, tracer_x2_plane_7x7, tmp_path
+):
+    dataset = request.getfixturevalue(name)
+    paths = _fit_paths_from(dataset, tracer_x2_plane_7x7, tmp_path / "fits")
+    reference = al.twins.ReferenceModel.from_fit_directory(
+        paths.output_path, lens_id="unknown_7x7"
+    )
+    assert reference.setup.mask.sky_frame == "unknown"
+    assert "sky_frame" not in al.to_dict(reference.setup.mask)["arguments"]
+
+    simulated = al.twins.Twin.baseline(reference).simulate(seed=1)
+    assert simulated.dataset.sky_frame == "unknown"
+
+    simulated.output_to(tmp_path / "twin")
+    for name in ("data", "noise_map", "psf", "mask"):
+        assert _frames(tmp_path / "twin" / f"{name}.fits") == [None]
+    assert (
+        al.twins.SimulatedTwin.from_directory(tmp_path / "twin").dataset.sky_frame
+        == "unknown"
+    )
 
 
 def test__setup_json_without_rows_native_reloads_native():

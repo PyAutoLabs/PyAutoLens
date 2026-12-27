@@ -22,6 +22,11 @@ pixel grid (``rows_native``, that of the data it was taken from), and its noise
 map and PSF keep their own. The FITS writers declare it (``PYROWS``), so an
 observation loaded with ``orientation="native"`` from another tool's file is
 re-exported (setup, twins) without the card, exactly like the original.
+
+Sky frame: a setup is in the frame of its mask (``sky_frame``), which is that of the
+data it was taken from. A twin simulated on a north-up setup is north-up and its FITS
+files declare it (``PYFRAME``), like the ``dataset.fits`` of a fit. An unknown frame
+stays unknown.
 """
 
 from pathlib import Path
@@ -54,6 +59,7 @@ def _clean_mask(mask: aa.Mask2D) -> aa.Mask2D:
         mask=np.array(mask, dtype=bool),
         pixel_scales=tuple(mask.pixel_scales),
         origin=tuple(mask.origin),
+        sky_frame=mask.sky_frame,
     )
 
 
@@ -68,8 +74,8 @@ def _clean_array(array: aa.Array2D) -> aa.Array2D:
 
 def _copy(obj):
     """
-    A fresh copy of a mask, array or ``Convolver``, whose header keeps only the row
-    provenance.
+    A fresh copy of a mask, array or ``Convolver``, in the same sky frame, whose header
+    keeps only the row provenance.
 
     Arrays loaded from FITS carry an ``aa.Header`` (astropy cards) that does not
     round-trip through ``autonerves.dictable``; ``Mask2D``, ``Array2D`` and
@@ -113,7 +119,8 @@ class ObservationSetup:
         Parameters
         ----------
         mask
-            The mask of the observation; twins are simulated and stored on it.
+            The mask of the observation; twins are simulated and stored on it. Its sky
+            frame (``Mask2D.sky_frame``) is that of the setup and of every twin.
         psf
             The PSF as an ``al.Convolver`` (already normalised, as held by the dataset).
         noise_map
@@ -167,6 +174,11 @@ class ObservationSetup:
         """The constructor arguments of this setup, by name."""
         return {name: getattr(self, name) for name in _FIELDS}
 
+    @property
+    def sky_frame(self) -> str:
+        """The sky frame of the observation, ``"north_up"`` or ``"unknown"``: that of its mask."""
+        return self.mask.sky_frame
+
     @classmethod
     def from_dataset(
         cls,
@@ -176,8 +188,8 @@ class ObservationSetup:
         background_sky_level: Optional[float] = None,
     ) -> "ObservationSetup":
         """
-        The setup of a masked ``al.Imaging`` dataset: its mask, PSF, noise map and
-        over-sampling. The PSF and noise map are copied so later changes to the
+        The setup of a masked ``al.Imaging`` dataset: its mask (with its sky frame), PSF,
+        noise map and over-sampling. The PSF and noise map are copied so later changes to the
         dataset do not leak into the setup.
         """
         from autoarray.structures.arrays.orientation import rows_native_from
@@ -313,15 +325,33 @@ class ObservationSetup:
             mask=self.mask, over_sample_size=self.over_sample_size_lp
         )
 
-    def _array_2d_from(self, values, rows_native: Optional[bool] = None) -> aa.Array2D:
+    def _array_2d_from(
+        self,
+        values,
+        rows_native: Optional[bool] = None,
+        sky_frame: Optional[str] = None,
+    ) -> aa.Array2D:
         """
         Unmasked native values on the setup's pixel grid (masked entries zero).
 
         The result carries the row provenance of ``values`` when it is an
         ``aa.Array2D`` and ``rows_native`` is not given, otherwise ``rows_native``
         (default: the setup's grid, ``self.rows_native``).
+
+        Its sky frame is ``sky_frame``, by default that of ``values`` when it is an
+        ``aa.Array2D`` and the setup is in a known frame, otherwise ``self.sky_frame``.
         """
-        from autoarray.structures.arrays.orientation import rows_native_from
+        from autoarray.structures.arrays.orientation import (
+            SKY_FRAME_UNKNOWN,
+            rows_native_from,
+        )
+
+        if sky_frame is None:
+            sky_frame = (
+                _util.sky_frame_in(values, frame=self.sky_frame)
+                if isinstance(values, aa.Array2D)
+                else self.sky_frame
+            )
 
         if rows_native is None:
             rows_native = (
@@ -346,11 +376,18 @@ class ObservationSetup:
                 f"shape {self.mask.shape_native}."
             )
         native = np.where(np.asarray(self.mask), 0.0, native)
+
+        header = None
+        if not rows_native:
+            header = aa.Header(header_hdu_obj={})
+        elif sky_frame != SKY_FRAME_UNKNOWN:
+            header = aa.Header(sky_frame=sky_frame)
+
         return aa.Array2D.no_mask(
             values=native,
             pixel_scales=self.mask.pixel_scales,
             origin=self.mask.origin,
-            header=None if rows_native else aa.Header(header_hdu_obj={}),
+            header=header,
         )
 
     def dataset_from(self, data, noise_map=None) -> aa.Imaging:
@@ -368,8 +405,10 @@ class ObservationSetup:
         """
         noise_map = self.noise_map if noise_map is None else noise_map
         dataset = aa.Imaging(
-            # The data (e.g. a twin simulated on the setup's grid) follows the grid's row order.
-            data=self._array_2d_from(data, rows_native=self.rows_native),
+            # The data (e.g. a twin simulated on the setup's grid) follows the grid's row order and sky frame.
+            data=self._array_2d_from(
+                data, rows_native=self.rows_native, sky_frame=self.sky_frame
+            ),
             noise_map=self._array_2d_from(noise_map),
             psf=_copy(self.psf),
             check_noise_map=False,
