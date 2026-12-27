@@ -18,8 +18,8 @@ Profile classes are matched by EXACT type (a subclass may change the deflection)
 ``IsothermalSph``                                                                           ``sis``
 ``Isothermal``                                                                              ``sie``
 ``ExternalShear``                                                                           ``shear``
-``dPIEMassB0Sph``, ``dPIEMassSph``                                                          ``dpie``
-``dPIEMassB0``, ``dPIEMass``                                                                ``edpie``
+``dPIEMassB0Sph``, ``dPIEMassSph``, ``dPIEMassSigma0Sph``                                   ``dpie``
+``dPIEMassB0``, ``dPIEMass``, ``dPIEMassSigma0``                                            ``edpie``
 ``NFWSph``, ``NFWMCRLudlowSph``, ``NFWMCRDuffySph``, ``NFWVirialMassConcSph``,
 ``NFWMCRScatterLudlowSph``, ``NFWM200Sph``                                                  ``nfw``
 ``NFW``, ``NFWMCRLudlow``, ``NFWMCRScatterLudlow``, ``NFWM200``                             ``nfwe``
@@ -43,8 +43,10 @@ _CLASS_NAMES = {
     "ExternalShear": "shear",
     "dPIEMassB0Sph": "dpie",
     "dPIEMassSph": "dpie",
+    "dPIEMassSigma0Sph": "dpie",
     "dPIEMassB0": "edpie",
     "dPIEMass": "edpie",
+    "dPIEMassSigma0": "edpie",
     "NFWSph": "nfw",
     "NFWMCRLudlowSph": "nfw",
     "NFWMCRDuffySph": "nfw",

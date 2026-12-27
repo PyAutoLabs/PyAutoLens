@@ -296,6 +296,7 @@ def subplot_fit(
     plot_array(array=fit.data, north_arrow=True, ax=axes_flat[0], title=_pf("Data"), colormap=colormap)
 
     plot_array(array=fit.model_data, ax=axes_flat[1], title=_pf("Model Image"),
+               dataset_model=fit.dataset_model,
                colormap=colormap,
                lines=lines_over_image_of_fit(image_plane_lines, fit, fit.model_data),
                line_colors=image_plane_line_colors)
@@ -443,6 +444,7 @@ def subplot_fit_x1_plane(
                title=_pf("Signal-To-Noise Map"), colormap=colormap)
 
     plot_array(array=fit.model_data, ax=axes_flat[2], title=_pf("Model Image"),
+               dataset_model=fit.dataset_model,
                colormap=colormap, vmax=vmax)
 
     norm_resid = fit.normalized_residual_map
@@ -540,6 +542,7 @@ def subplot_fit_log10(
                use_log10=True)
 
     plot_array(array=fit.model_data, ax=axes_flat[1], title=_pf("Model Image"),
+               dataset_model=fit.dataset_model,
                colormap=colormap, use_log10=True,
                lines=lines_over_image_of_fit(image_plane_lines, fit, fit.model_data),
                line_colors=image_plane_line_colors)
@@ -674,6 +677,7 @@ def subplot_fit_log10_x1_plane(
         axes_flat[1].axis("off")
 
     plot_array(array=fit.model_data, ax=axes_flat[2], title=_pf("Model Image"),
+               dataset_model=fit.dataset_model,
                colormap=colormap, vmax=vmax, use_log10=True)
 
     norm_resid = fit.normalized_residual_map
@@ -828,6 +832,7 @@ def subplot_tracer_from_fit(
 
     # Panel 0: Model Image
     plot_array(array=fit.model_data, ax=axes_flat[0], title=_pf("Model Image"),
+               dataset_model=fit.dataset_model,
                lines=lines_over_image_of_fit(image_plane_lines, fit, fit.model_data),
                line_colors=image_plane_line_colors,
                colormap=colormap)
@@ -949,6 +954,7 @@ def subplot_fit_combined(
         try:
             lens_model = fit.model_images_of_planes_list[0]
             plot_array(array=lens_model, ax=row_axes[2], title=_pf("Lens Model Image"),
+                       dataset_model=fit.dataset_model,
                        colormap=colormap)
         except (IndexError, AttributeError):
             row_axes[2].axis("off")
@@ -1027,6 +1033,7 @@ def subplot_fit_combined_log10(
         try:
             lens_model = fit.model_images_of_planes_list[0]
             plot_array(array=lens_model, ax=row_axes[2], title=_pf("Lens Model Image"),
+                       dataset_model=fit.dataset_model,
                        colormap=colormap, use_log10=True)
         except (IndexError, AttributeError):
             row_axes[2].axis("off")

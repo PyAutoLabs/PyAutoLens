@@ -9,6 +9,7 @@ one.
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
+from matplotlib.colors import to_hex
 
 from autonerves import conf
 
@@ -105,6 +106,43 @@ def test__subplot_dataset__north_is_up_and_east_is_left(figures):
     assert ax.get_xlim()[0] < ax.get_xlim()[1] and ax.get_ylim()[0] < ax.get_ylim()[1]
     assert n[1] > e[1]
     assert e[0] < n[0]
+
+
+def _arrow_colors(fig):
+    """The colours of the arrows and of their labels, and of the outlines around them."""
+    texts = [
+        text for ax in fig.axes for text in ax.texts if text.get_gid() == NORTH_ARROW_GID
+    ]
+    assert texts
+    patches = [text.arrow_patch for text in texts if hasattr(text, "arrow_patch")]
+    labels = [text for text in texts if text.get_text()]
+    assert {to_hex(patch.get_edgecolor()) for patch in patches} == {
+        to_hex(label.get_color()) for label in labels
+    }
+    outlines = {to_hex(label.get_path_effects()[0]._gc["foreground"]) for label in labels}
+    return {to_hex(label.get_color()) for label in labels}, outlines
+
+
+def test__arrow_is_dark_without_an_image_and_white_on_one(figures):
+    white, black = {"#ffffff"}, {"#000000"}
+    datasets = [_dataset("north_up"), _dataset("north_up", name="point_1")]
+
+    point_dataset_plots.subplot_dataset(dataset=datasets[0])
+    fit_point_plots.subplot_fit(fit=_fit("north_up"), curves={})
+    multi_source_plots.plot_dataset_positions(datasets)
+    family_fit_plots.plot_family_fits([_fit("north_up")])
+    for fig in figures:
+        assert _arrow_colors(fig) == (black, white)
+
+    figures.clear()
+    multi_source_plots.plot_image_with_points(
+        image=_image("north_up"), datasets=datasets[:1]
+    )
+    multi_source_plots.plot_image_with_points(image=_image("north_up"), datasets=datasets)
+    family_fit_plots.plot_family_fits([_fit("north_up")], image=_image("north_up"))
+    assert len(figures) == 3
+    for fig in figures:
+        assert _arrow_colors(fig) == (white, black)
 
 
 def test__subplot_dataset__no_arrow_when_config_switch_is_off(figures, monkeypatch):

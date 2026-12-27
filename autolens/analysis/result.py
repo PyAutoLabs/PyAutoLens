@@ -24,7 +24,9 @@ from typing import List, Optional, Union
 import autoarray as aa
 import autogalaxy as ag
 
+from autogalaxy.analysis.adapt_images.adapt_images import cache_files_from
 from autogalaxy.analysis.result import ResultDataset as AgResultDataset
+from autogalaxy.analysis.result_digest import result_digest_from
 
 from autolens.analysis.positions import PositionsLH, physical_separation_from
 from autolens.point.max_separation import (
@@ -39,6 +41,10 @@ logger = logging.getLogger(__name__)
 
 
 class Result(AgResultDataset):
+
+    # The precision, in arc-seconds, that the multiple image positions are solved to.
+    multiple_image_positions_precision = 0.001
+
     @property
     def max_log_likelihood_tracer(self) -> Tracer:
         """
@@ -117,7 +123,7 @@ class Result(AgResultDataset):
         grid = self.analysis.dataset.mask.derive_grid.all_false
 
         solver = PointSolver.for_grid(
-            grid=grid, pixel_scale_precision=0.001
+            grid=grid, pixel_scale_precision=self.multiple_image_positions_precision
         )
 
         source_plane_centre = self.source_plane_centre_from(
@@ -143,7 +149,7 @@ class Result(AgResultDataset):
         # returns a static-shape array padded with `(inf, inf)` rows, so a single-image (or
         # zero-image) solve still has many rows and a shape test would never trigger the
         # recovery. Only the finite rows are returned, so downstream consumers (`PositionsLH`,
-        # the cached `files/multiple_image_positions.json`) never see the padding.
+        # the cached `files/multiple_image_positions_v2.json`) never see the padding.
         multiple_images = self._finite_multiple_images_from(multiple_images)
 
         if multiple_images.shape[0] <= 1:
@@ -206,7 +212,7 @@ class Result(AgResultDataset):
         centre = self.source_plane_centre_from(plane_redshift=plane_redshift).in_list[0]
 
         solver = PointSolver.for_grid(
-            grid=grid, pixel_scale_precision=0.001
+            grid=grid, pixel_scale_precision=self.multiple_image_positions_precision
         )
 
         for i in range(1, increments):
@@ -332,42 +338,77 @@ class Result(AgResultDataset):
         maximum log likelihood tracer, which on a resumed pipeline (e.g. SLaM) pays a
         fresh JIT compile and dominates resume overhead (autolens_profiling#70) — the
         solved positions themselves are a pure product of the completed fit, so they
-        are cached as ``files/multiple_image_positions[_plane_<z>].json``. Staleness
-        is structurally guarded: a changed model or search produces a new search
-        identifier and a fresh output directory with no cache file. Results with no
-        on-disk output (e.g. ``NullPaths``) always solve.
-        """
-        from pathlib import Path
+        are cached as ``files/multiple_image_positions_v2[_plane_<z>].json``. Results with
+        no on-disk output (e.g. ``NullPaths``) always solve.
 
-        name = "multiple_image_positions"
+        The folder's identifier encodes the model and the search but not the data, so the
+        file may have been written for another dataset with the same model. It therefore
+        holds a digest of everything the positions depend on (``result_digest_from``)
+        beside them: ``{"digest": "...", "positions": [[y, x], ...]}``. A file with another
+        digest is not used: the positions are solved again and replace it. The files of
+        earlier versions, ``multiple_image_positions[_plane_<z>].json``, are bare lists
+        which do not say what they belong to, so they are not read; the new name keeps
+        those versions from reading this layout.
+
+        Each dataset of a multi-dataset (``FactorGraphModel``) fit has its own folder,
+        ``analyses/analysis_<i>/files`` (``af.Result.cache_files``): the datasets'
+        results share one ``paths``, and a file in the fit's ``files/`` gave every dataset
+        the positions of whichever was solved first.
+        """
+        name = "multiple_image_positions_v2"
         if plane_redshift is not None:
             name += f"_plane_{str(plane_redshift).replace('.', '_')}"
+        name += ".json"
 
-        files_path = getattr(getattr(self, "paths", None), "_files_path", None)
-        cache_path = (
-            Path(files_path) / f"{name}.json"
-            if files_path is not None and Path(files_path).is_dir()
-            else None
-        )
+        cache_files = cache_files_from(self)
+        digest = None
 
-        if cache_path is not None and cache_path.exists():
-            with open(cache_path) as f:
-                return aa.Grid2DIrregular(values=[tuple(p) for p in json.load(f)])
+        if cache_files is not None:
+            digest = result_digest_from(
+                self,
+                positions="image_plane_multiple_images",
+                plane_redshift=plane_redshift,
+                pixel_scale_precision=self.multiple_image_positions_precision,
+            )
+
+        if digest is not None:
+            positions = self._positions_via_cache_from(
+                data=cache_files.read(name), digest=digest
+            )
+            if positions is not None:
+                return positions
 
         positions = self.image_plane_multiple_image_positions(
             plane_redshift=plane_redshift
         )
 
-        if cache_path is not None:
-            with open(cache_path, "w") as f:
-                json.dump(np.asarray(positions.array).tolist(), f)
-
-            # Preserve the cache in the search's zip — a resumed search's
-            # paths.restore() wipes the output dir and re-extracts the zip,
-            # destroying any file written only to files/ after completion.
-            self.paths.preserve_in_zip(cache_path)
+        if digest is not None:
+            document = {
+                "digest": digest,
+                "positions": np.asarray(positions.array).tolist(),
+            }
+            cache_files.write(name, json.dumps(document).encode("utf-8"))
 
         return positions
+
+    @staticmethod
+    def _positions_via_cache_from(
+        data: Optional[bytes], digest: str
+    ) -> Optional[aa.Grid2DIrregular]:
+        """
+        The positions in the contents of a cache file (see
+        `_cached_multiple_image_positions_from`), or `None` if there is none, it cannot be
+        parsed, or it was written for a result with another digest.
+        """
+        if data is None:
+            return None
+        try:
+            document = json.loads(data)
+        except ValueError:
+            return None
+        if not isinstance(document, dict) or document.get("digest") != digest:
+            return None
+        return aa.Grid2DIrregular(values=[tuple(p) for p in document["positions"]])
 
     def positions_likelihood_from(
         self,

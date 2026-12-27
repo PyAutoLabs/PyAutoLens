@@ -142,6 +142,9 @@ def draw_north_arrow_from(ax, records, image=None) -> bool:
     It is drawn only when the panel's sky frame is known to be north-up: the frame of the ``image`` under the
     positions when there is one, otherwise the frame every one of the ``records`` declares
     (``PointDataset.sky_frame``). The config switch ``general.north_arrow`` turns it off.
+
+    It is white with a dark outline on an ``image``, and dark with a white outline on the white background of a panel
+    without one.
     """
     from autoarray.plot.utils import _conf_north_arrow, draw_north_arrow
     from autoarray.structures.arrays.orientation import (
@@ -158,7 +161,10 @@ def draw_north_arrow_from(ax, records, image=None) -> bool:
         return False
 
     # These panels are always drawn with +y up, whatever `imshow_origin` is.
-    draw_north_arrow(ax, [*ax.get_xlim(), *ax.get_ylim()], origin_imshow="upper")
+    colors = {} if image is not None else dict(color="k", outline_color="w")
+    draw_north_arrow(
+        ax, [*ax.get_xlim(), *ax.get_ylim()], origin_imshow="upper", **colors
+    )
     return True
 
 

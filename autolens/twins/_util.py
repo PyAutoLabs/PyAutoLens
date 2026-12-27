@@ -219,6 +219,23 @@ def sha256_of_object(obj) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def json_without_sky_frames(obj) -> str:
+    """
+    The canonical (key-sorted) JSON of an object's ``autonerves.dictable`` dictionary without
+    the sky frames it records, to compare the contents of two setups. The frame changes no
+    pixel, and a setup saved before setups kept it has a mask of unknown frame.
+    """
+
+    def without(value):
+        if isinstance(value, dict):
+            return {k: without(v) for k, v in value.items() if k != "sky_frame"}
+        if isinstance(value, (list, tuple)):
+            return [without(v) for v in value]
+        return value
+
+    return json.dumps(without(to_dict(obj)), sort_keys=True)
+
+
 def sha256_of_arrays(*arrays) -> str:
     """SHA-256 over the raw bytes (and shapes) of several arrays."""
     digest = hashlib.sha256()
@@ -232,6 +249,19 @@ def sha256_of_arrays(*arrays) -> str:
 def native_values_from(array) -> np.ndarray:
     """The native 2D NumPy values of an ``aa.Array2D`` (masked entries are zero)."""
     return np.asarray(array.native.array)
+
+
+def sky_frame_in(array, frame: str) -> str:
+    """
+    The sky frame an array of an observation in ``frame`` is written with: its own, or
+    ``"unknown"`` when the observation's is, as a noise map or PSF cannot establish it.
+    """
+    from autoarray.structures.arrays.orientation import (
+        SKY_FRAME_UNKNOWN,
+        sky_frame_from,
+    )
+
+    return SKY_FRAME_UNKNOWN if frame == SKY_FRAME_UNKNOWN else sky_frame_from(array)
 
 
 def mask_from_hdu(hdu) -> aa.Mask2D:
@@ -267,16 +297,33 @@ def mask_from_hdu(hdu) -> aa.Mask2D:
     return mask
 
 
+def _header_dict_from(mask: aa.Mask2D, sky_frame: str) -> dict:
+    """
+    The pixel scales and origin of ``mask``, and the ``PYFRAME`` card of a known ``sky_frame``, which
+    ``mask_from_hdu`` and the aggregator restore. An unknown frame has no card.
+    """
+    from autoarray.structures.arrays.orientation import (
+        SKY_FRAME_HEADER_KEY,
+        sky_frame_header_value_from,
+    )
+
+    header_dict = dict(mask.header_dict)
+    value = sky_frame_header_value_from(sky_frame)
+    if value is not None:
+        header_dict[SKY_FRAME_HEADER_KEY] = value
+    return header_dict
+
+
 def output_mask_to_fits(mask: aa.Mask2D, file_path: Union[str, Path]):
     """
-    Write a mask, declaring its row order (``PYROWS``) from its provenance
-    (``Mask2D.rows_native``).
+    Write a mask, declaring its row order (``PYROWS``) and sky frame (``PYFRAME``) from
+    its provenance (``Mask2D.rows_native``, ``Mask2D.sky_frame``).
     """
     output_to_fits(
         values=np.asarray(mask).astype("float"),
         file_path=file_path,
         overwrite=True,
-        header_dict=mask.header_dict,
+        header_dict=_header_dict_from(mask, sky_frame=mask.sky_frame),
         ext_name="mask",
         rows_native=mask.rows_native,
     )
@@ -288,6 +335,7 @@ def output_array_to_fits(
     file_path: Union[str, Path],
     ext_name: str,
     rows_native: bool = True,
+    sky_frame: str = "unknown",
 ):
     """
     Write native values without the visualisation zoom (``native_for_fits``), so a
@@ -295,13 +343,13 @@ def output_array_to_fits(
 
     ``values`` is a plain array, so the caller passes its row order (``rows_native``,
     read with ``rows_native_from`` before conversion): ``False`` writes no ``PYROWS``
-    card.
+    card. A known ``sky_frame`` is written as the ``PYFRAME`` card.
     """
     output_to_fits(
         values=np.asarray(values, dtype="float64"),
         file_path=file_path,
         overwrite=True,
-        header_dict=mask.header_dict,
+        header_dict=_header_dict_from(mask, sky_frame=sky_frame),
         ext_name=ext_name,
         rows_native=rows_native,
     )

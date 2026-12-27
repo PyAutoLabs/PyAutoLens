@@ -294,7 +294,9 @@ class IterFitDpsiSrcImaging:
             else None
         )
         self._src_regularization = self.src_pixelization.regularization
-        self.src_reg_mat = src_fit.inversion.regularization_matrix
+        self.src_reg_mat = pc_util.source_regularization_matrix_from(
+            inversion=src_fit.inversion
+        )
         self.src_map_mat = src_fit.inversion.operated_mapping_matrix
 
     def _update_source_inversion(self, lens_galaxies):

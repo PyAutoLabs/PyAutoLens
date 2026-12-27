@@ -10,6 +10,7 @@ galaxy-scale and multi-galaxy lenses (no host halo, so no tidal truncation). The
 family are **tidally truncated** profiles for the member galaxies of group- and
 cluster-scale lenses, whose ``r_cut`` encodes stripping by the host halo's potential
 (``dPIEMass`` is parameterized by Lenstool's native ``sigma`` — the fiducial dispersion
+sigma_LT; ``dPIEMassSigma0`` by the central velocity dispersion ``sigma_0``, which is sqrt(3/2) times
 sigma_LT; ``dPIEMassB0`` by the deflection normalization ``b0``).
 
 .. currentmodule:: autogalaxy.profiles.mass
@@ -31,6 +32,8 @@ sigma_LT; ``dPIEMassB0`` by the deflection normalization ``b0``).
    IsothermalSph
    dPIEMass
    dPIEMassSph
+   dPIEMassSigma0
+   dPIEMassSigma0Sph
    dPIEMassB0
    dPIEMassB0Sph
    PIEMass

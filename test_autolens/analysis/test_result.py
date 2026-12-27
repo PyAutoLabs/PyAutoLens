@@ -531,7 +531,7 @@ def test__positions_likelihood_from__loads_cached_positions_on_second_call(
 
     first = result.positions_likelihood_from(factor=0.1, minimum_threshold=0.2)
 
-    assert (tmp_path / "multiple_image_positions.json").exists()
+    assert (tmp_path / "multiple_image_positions_v2.json").exists()
 
     # The second call must load the cached positions — solving again raises.
     def _poison(*args, **kwargs):

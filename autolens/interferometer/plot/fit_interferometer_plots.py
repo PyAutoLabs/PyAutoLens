@@ -262,6 +262,7 @@ def subplot_fit(
         dirty_model_image = fit.dirty_model_image_natural
         plot_array(array=dirty_model_image, ax=axes_flat[1],
                    title=_pf("Dirty Model Image (Natural)"), colormap=colormap,
+                   dataset_model=fit.dataset_model,
                    lines=lines_over_image_of_fit(image_plane_lines, fit, dirty_model_image),
                    line_colors=image_plane_line_colors,
                    cb_unit=cb_unit_interferometer_dirty())
@@ -319,6 +320,7 @@ def subplot_fit(
     dirty_model_image = fit.dirty_model_image_natural
     plot_array(array=dirty_model_image, ax=axes_flat[2], title=_pf("Dirty Model Image"),
                colormap=colormap,
+               dataset_model=fit.dataset_model,
                lines=lines_over_image_of_fit(image_plane_lines, fit, dirty_model_image),
                line_colors=image_plane_line_colors, cb_unit=cb_unit_interferometer_dirty())
 
@@ -468,6 +470,7 @@ def subplot_fit_dirty_images(
         plot_array(array=dirty_model_image, ax=axes_flat[1],
                    title=_pf("Dirty Model Image (Natural)"), colormap=colormap,
                    use_log10=use_log10,
+                   dataset_model=fit.dataset_model,
                    lines=lines_over_image_of_fit(image_plane_lines, fit, dirty_model_image),
                    line_colors=image_plane_line_colors,
                    cb_unit=cb_unit_interferometer_dirty())
@@ -492,6 +495,7 @@ def subplot_fit_dirty_images(
     dirty_model_image = fit.dirty_model_image_natural
     plot_array(array=dirty_model_image, ax=axes_flat[2],
                title=_pf("Dirty Model Image"), colormap=colormap, use_log10=use_log10,
+               dataset_model=fit.dataset_model,
                lines=lines_over_image_of_fit(image_plane_lines, fit, dirty_model_image),
                line_colors=image_plane_line_colors,
                cb_unit=cb_unit_interferometer_dirty())
@@ -587,6 +591,7 @@ def subplot_fit_interferometer_combined(
             ax=row_axes[1],
             title=_pf("Dirty Model Image (Natural)" if array_free else "Dirty Model Image"),
             colormap=colormap,
+            dataset_model=fit.dataset_model,
             lines=lines_over_image_of_fit(ip_lines, fit, dirty_model_image),
             line_colors=ip_colors,
             cb_unit=cb_unit_interferometer_dirty(),
@@ -770,6 +775,7 @@ def subplot_tracer_from_fit(
                    if fit.dataset.is_array_free
                    else "Dirty Model Image"
                ),
+               dataset_model=fit.dataset_model,
                lines=lines_over_image_of_fit(image_plane_lines, fit, dirty_model_image),
                line_colors=image_plane_line_colors,
                colormap=colormap, cb_unit=cb_unit_interferometer_dirty())

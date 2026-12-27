@@ -226,6 +226,7 @@ def write_setup(setup: ObservationSetup, directory: Path):
         file_path=directory / "noise_map.fits",
         ext_name="noise_map",
         rows_native=rows_native_from(setup.noise_map),
+        sky_frame=_util.sky_frame_in(setup.noise_map, frame=setup.sky_frame),
     )
     if setup.psf is not None:
         _util.output_array_to_fits(
@@ -234,5 +235,6 @@ def write_setup(setup: ObservationSetup, directory: Path):
             file_path=directory / "psf.fits",
             ext_name="psf",
             rows_native=rows_native_from(setup.psf.kernel),
+            sky_frame=_util.sky_frame_in(setup.psf.kernel, frame=setup.sky_frame),
         )
     output_to_json(setup, directory / "setup.json")

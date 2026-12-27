@@ -79,11 +79,11 @@ def _assert_curve_is_in_frame_of_dataset(panel, dataset_model, reference_line):
     array, lines = panel
     dataset_model = dataset_model or al.DatasetModel()
 
-    # The dataset has an origin of (0.0, 0.0), so that of the image is a shift of its axes.
-    line = al.Grid2DIrregular(lines[0] - np.array(array.mask.origin))
+    # The image is on the axes of the dataset.
+    assert array.mask.origin == (0.0, 0.0)
 
     assert np.array(
-        dataset_model.transformed_grid_from(grid=line).array
+        dataset_model.transformed_grid_from(grid=al.Grid2DIrregular(lines[0])).array
     ) == pytest.approx(reference_line, abs=1.0e-8)
 
 

@@ -1435,4 +1435,21 @@ def test__sparse_operator__lazy_default__two_pixelized_sources_match_dense(
 
     assert fit.sparse_operator is not None
     assert isinstance(fit_dense.inversion, aa.InversionImagingMapping)
-    assert fit.figure_of_merit == pytest.approx(fit_dense.figure_of_merit, rel=1.0e-8)
+
+    # All that enters the evidence agrees to rounding.
+    inversion, dense = fit.inversion, fit_dense.inversion
+
+    assert inversion.curvature_matrix == pytest.approx(
+        dense.curvature_matrix, rel=1.0e-10, abs=1.0e-12
+    )
+    assert fit.chi_squared == pytest.approx(fit_dense.chi_squared, rel=1.0e-10)
+    assert inversion.regularization_term == pytest.approx(
+        dense.regularization_term, rel=1.0e-10
+    )
+    assert inversion.log_det_regularization_matrix_term == pytest.approx(
+        dense.log_det_regularization_matrix_term, rel=1.0e-10
+    )
+
+    # The difference between the levels of the two sources is held at 1.0e-10 of the curvature, so the rounding of the
+    # curvature matrix (1.0e-16) changes `log det(F + H)` by up to 1.0e-6.
+    assert fit.figure_of_merit == pytest.approx(fit_dense.figure_of_merit, abs=1.0e-6)

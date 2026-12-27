@@ -876,6 +876,7 @@ class ShapeSolver(AbstractSolver):
         plane_redshift: Optional[float] = None,
         grid: Optional[aa.type.Grid2DLike] = None,
         xp=None,
+        dataset_model: Optional[aa.DatasetModel] = None,
     ) -> List[aa.ImageRegion]:
         """
         The image-plane regions (the multiple images) a source-plane shape maps to.
@@ -914,6 +915,10 @@ class ShapeSolver(AbstractSolver):
             Unused except for symmetry with the rest of the solver: this is diagnostic /
             visualization code, so it is numpy-only and never jitted. Passing ``jax.numpy``
             raises.
+        dataset_model
+            The ``DatasetModel`` of the fit whose dataset `grid` belongs to. The tracer is in its reference frame, so
+            the images found there are put in the frame of the dataset before they are matched to the pixels of
+            `grid`. ``None`` if both frames are the same.
 
         Returns
         -------
@@ -948,9 +953,12 @@ class ShapeSolver(AbstractSolver):
             ):
                 continue
 
-            region = _image_region_from_triangles(
-                triangles=component.triangles, mask=grid.mask
-            )
+            triangles = component.triangles
+
+            if dataset_model is not None:
+                triangles = dataset_model.coordinates_in_dataset_frame_from(triangles)
+
+            region = _image_region_from_triangles(triangles=triangles, mask=grid.mask)
 
             if region is not None:
                 regions.append(region)
@@ -965,6 +973,7 @@ class ShapeSolver(AbstractSolver):
         shape: Shape,
         plane_redshift: Optional[float] = None,
         grid: Optional[aa.type.Grid2DLike] = None,
+        dataset_model: Optional[aa.DatasetModel] = None,
     ) -> aa.Mapping:
         """
         The ``Mapping`` pairing a source-plane shape with the image-plane regions it maps to.
@@ -983,6 +992,8 @@ class ShapeSolver(AbstractSolver):
             The redshift of the plane `shape` lives in. ``None`` is the tracer's last plane.
         grid
             The image-plane grid the regions are reported on; ``None`` uses the solver's own.
+        dataset_model
+            The ``DatasetModel`` of the fit whose dataset `grid` belongs to, as ``image_regions_from``.
 
         Returns
         -------
@@ -1000,6 +1011,7 @@ class ShapeSolver(AbstractSolver):
                 shape=shape,
                 plane_redshift=plane_redshift,
                 grid=grid,
+                dataset_model=dataset_model,
             ),
             peak_value=None,
         )

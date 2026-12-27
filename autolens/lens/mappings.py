@@ -40,6 +40,7 @@ def source_mapping_from(
     plane_redshift: Optional[float] = None,
     pixel_scale_precision: Optional[float] = None,
     magnification_threshold: float = 0.1,
+    dataset_model: Optional[aa.DatasetModel] = None,
 ) -> aa.Mapping:
     """
     The `Mapping` of a source-plane `Shape` through a tracer, via `ShapeSolver` (engine B).
@@ -67,6 +68,9 @@ def source_mapping_from(
     magnification_threshold
         Images whose magnification does not exceed this are discarded, which removes the
         formally-infinitely-demagnified central image of a singular profile.
+    dataset_model
+        The `DatasetModel` of the fit whose dataset `grid` belongs to. The image regions are
+        then in the frame of the dataset, although the tracer is in the reference frame.
 
     Returns
     -------
@@ -79,7 +83,7 @@ def source_mapping_from(
         plane_redshift = float(tracer.plane_redshifts[plane_index])
 
     solver = ShapeSolver.for_grid(
-        grid=grid,
+        grid=_grid_in_reference_frame_from(grid=grid, dataset_model=dataset_model),
         pixel_scale_precision=pixel_scale_precision,
         magnification_threshold=magnification_threshold,
     )
@@ -88,13 +92,29 @@ def source_mapping_from(
         tracer=tracer,
         shape=shape,
         plane_redshift=plane_redshift,
+        grid=grid,
+        dataset_model=dataset_model,
     )
+
+
+def _grid_in_reference_frame_from(
+    grid: aa.type.Grid2DLike, dataset_model: Optional[aa.DatasetModel]
+) -> aa.type.Grid2DLike:
+    """
+    The image-plane grid of a dataset where the tracer of its fit is evaluated, so that the
+    triangles `ShapeSolver` tiles it with cover the dataset.
+    """
+    if dataset_model is None:
+        return grid
+
+    return dataset_model.transformed_grid_from(grid=grid)
 
 
 def traced_region_from(
     tracer: Tracer,
     region_grid: aa.type.Grid2DLike,
     plane_index: int = -1,
+    dataset_model: Optional[aa.DatasetModel] = None,
 ) -> np.ndarray:
     """
     The source-plane outline of an image-plane region, as the convex hull of its traced
@@ -115,6 +135,10 @@ def traced_region_from(
         `ImageRegion`'s `scaled_coordinates`.
     plane_index
         The plane the coordinates are traced to.
+    dataset_model
+        The `DatasetModel` of the fit the region belongs to. The regions of
+        `mappings_from_fit` are in the frame of the dataset, and the tracer is in the
+        reference frame, so a fit with an offset or rotation needs it.
 
     Returns
     -------
@@ -126,6 +150,9 @@ def traced_region_from(
 
     if not isinstance(region_grid, aa.Grid2DIrregular):
         region_grid = aa.Grid2DIrregular(values=np.asarray(region_grid))
+
+    if dataset_model is not None:
+        region_grid = dataset_model.transformed_grid_from(grid=region_grid)
 
     traced = np.asarray(
         tracer.traced_grid_2d_list_from(grid=region_grid)[plane_index].array
@@ -228,7 +255,9 @@ def mappings_from_fit(
 
     Returns
     -------
-    One `Mapping` per source-plane region: one per clump for engine A, one for engine B.
+    One `Mapping` per source-plane region: one per clump for engine A, one for engine B. The
+    image regions are in the frame of the dataset, and the source regions are in that of the
+    tracer (they differ if the fit's `dataset_model` has an offset, rotation or linear map).
     """
     tracer = fit.tracer_linear_light_profiles_to_light_profiles
 
@@ -257,6 +286,7 @@ def mappings_from_fit(
             plane_index=plane_index,
             pixel_scale_precision=pixel_scale_precision,
             magnification_threshold=magnification_threshold,
+            dataset_model=fit.dataset_model,
         )
     ]
 
@@ -309,6 +339,9 @@ def multiple_image_positions_from(
     This is the quantity spectroscopic follow-up needs: where to point a fibre on each
     lensed image. The brightness is read from the *model* image of the source plane, so
     the positions describe the lens model rather than the noise realisation of the data.
+
+    They are in the frame of the dataset, on the axes its image is plotted on, also if the
+    fit's `dataset_model` offsets or rotates it from the frame of the lens model.
 
     Parameters
     ----------
@@ -450,7 +483,9 @@ def magnifications_from(
             pixel_scale_precision = float(grid.pixel_scale) / 10.0
 
         solver = ShapeSolver.for_grid(
-            grid=grid,
+            grid=_grid_in_reference_frame_from(
+                grid=grid, dataset_model=fit.dataset_model
+            ),
             pixel_scale_precision=pixel_scale_precision,
             magnification_threshold=magnification_threshold,
         )
