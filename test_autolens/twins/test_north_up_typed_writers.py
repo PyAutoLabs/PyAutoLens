@@ -375,3 +375,212 @@ def test__twin_saved_before_setups_kept_the_frame__reloads_without_overrides(
     # A real override is reported.
     twin = reloaded.twin.with_setup(reloaded.twin.setup.with_(exposure_time=10.0))
     assert twin.setup_overrides() == {"exposure_time": 10.0}
+
+
+@pytest.fixture(name="companions")
+def make_companions(north_up_dataset, tmp_path):
+    """
+    A noise map and PSF which are not the same upside down, by how they say they are oriented.
+    """
+    mask = north_up_dataset.mask
+    rng = np.random.default_rng(1)
+    noise_map = rng.uniform(1.0, 2.0, mask.shape_native)
+    kernel = rng.uniform(1.0, 2.0, (3, 3))
+    kernel /= np.sum(kernel)
+
+    kwargs = dict(pixel_scales=mask.pixel_scales)
+
+    # As another tool writes them, with the first row at the south.
+    fits.PrimaryHDU(noise_map[::-1]).writeto(tmp_path / "noise_map.fits")
+    fits.PrimaryHDU(kernel[::-1]).writeto(tmp_path / "psf.fits")
+
+    def loaded(orientation):
+        return {
+            "noise_map": al.Array2D.from_fits(
+                file_path=tmp_path / "noise_map.fits", orientation=orientation, **kwargs
+            ),
+            "psf": al.Convolver(
+                kernel=al.Array2D.from_fits(
+                    file_path=tmp_path / "psf.fits", orientation=orientation, **kwargs
+                )
+            ),
+        }
+
+    return {
+        "native": loaded("native"),
+        "north_up": loaded("north_up"),
+        "plain": {
+            "noise_map": al.Array2D.no_mask(noise_map, **kwargs),
+            "psf": al.Convolver(kernel=al.Array2D.no_mask(kernel, **kwargs)),
+        },
+    }
+
+
+def _values_from(setup, name):
+    return setup.psf.kernel.native.array if name == "psf" else setup.noise_map.native.array
+
+
+@pytest.mark.parametrize("name", ["noise_map", "psf"])
+def test__north_up_setup__noise_map_or_psf_with_unresolved_rows__raises(
+    north_up_dataset, external_dataset, companions, name, recwarn
+):
+    setup = _setup_from(north_up_dataset)
+    new = {name: companions["native"][name]}
+
+    calls = [lambda: setup.with_(**new)]
+    calls.append(lambda: al.twins.ObservationSetup(**{**setup.fields, **new}))
+    if name == "noise_map":
+        calls.append(lambda: setup.dataset_from(data=north_up_dataset.data, **new))
+
+    for call in calls:
+        with pytest.raises(al.exc.OrientationException, match="may be upside down"):
+            call()
+
+    # `Imaging` accepts them, so a dataset can hold one.
+    arrays = {"noise_map": north_up_dataset.noise_map, "psf": north_up_dataset.psf, **new}
+    dataset = al.Imaging(
+        data=north_up_dataset.data.native,
+        noise_map=arrays["noise_map"].native,
+        psf=arrays["psf"],
+        check_noise_map=False,
+    ).apply_mask(north_up_dataset.mask)
+    with pytest.raises(al.exc.OrientationException, match="may be upside down"):
+        _setup_from(dataset)
+
+    assert not [w for w in recwarn if "oriented" in str(w.message)]
+
+    # An observation whose own rows were never resolved has them the same way.
+    replaced = _setup_from(external_dataset).with_(**new)
+    assert replaced.sky_frame == "unknown"
+
+
+@pytest.mark.parametrize("name", ["noise_map", "psf"])
+def test__north_up_setup__noise_map_or_psf_resolved__no_warning(
+    north_up_dataset, companions, name, recwarn
+):
+    setup = _setup_from(north_up_dataset)
+    new = companions["north_up"][name]
+
+    replaced = setup.with_(**{name: new})
+    assert replaced.sky_frame == "north_up"
+
+    expected = companions["plain"][name]
+    expected = expected.kernel if name == "psf" else expected
+    assert _values_from(replaced, name) == pytest.approx(expected.native.array)
+
+    if name == "noise_map":
+        dataset = setup.dataset_from(data=north_up_dataset.data, noise_map=new)
+        inside = ~np.asarray(setup.mask)
+        assert dataset.noise_map.array == pytest.approx(expected.native.array[inside])
+
+    assert not [w for w in recwarn if "oriented" in str(w.message)]
+
+
+def _orientation_warnings_from(call):
+    import warnings
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        result = call()
+
+    record = [w for w in record if "oriented" in str(w.message)]
+    # The warning is shown at the line of the caller.
+    assert all(w.filename == __file__ for w in record)
+    return [str(w.message) for w in record], result
+
+
+def test__north_up_setup__arrays_without_an_orientation__accepted_with_one_warning(
+    north_up_dataset, masked_imaging_7x7, companions, tracer_x2_plane_7x7
+):
+    setup = _setup_from(north_up_dataset)
+    plain = companions["plain"]
+    data = north_up_dataset.data
+
+    # One warning for a call, which names what it is about.
+    messages, replaced = _orientation_warnings_from(lambda: setup.with_(**plain))
+    assert len(messages) == 1
+    assert "noise map and PSF do not say" in messages[0]
+    for name in ("noise_map", "psf"):
+        expected = plain["psf"].kernel if name == "psf" else plain["noise_map"]
+        assert np.array_equal(_values_from(replaced, name), expected.native.array)
+
+    (message,), _ = _orientation_warnings_from(lambda: setup.with_(psf=plain["psf"]))
+    assert "the PSF does not say" in message
+    messages, _ = _orientation_warnings_from(
+        lambda: al.twins.ObservationSetup(**{**setup.fields, **plain})
+    )
+    assert len(messages) == 1
+
+    native = plain["noise_map"].native.array
+    for noise_map in (plain["noise_map"], native, native[~np.asarray(setup.mask)]):
+        (message,), dataset = _orientation_warnings_from(
+            lambda: setup.dataset_from(data=data, noise_map=noise_map)
+        )
+        assert "the noise map does not say" in message
+        assert np.array_equal(dataset.noise_map.native.array, np.where(setup.mask, 0.0, native))
+
+    # None once they are part of the setup. Only such a setup is saved with a note of that.
+    assert "orientation_warned" in al.to_dict(replaced)["arguments"]
+    assert "orientation_warned" not in al.to_dict(setup)["arguments"]
+
+    on_mask = plain["noise_map"].apply_mask(masked_imaging_7x7.mask)
+    messages, replaced = _orientation_warnings_from(
+        lambda: setup.with_(noise_map=on_mask, psf=plain["psf"])
+    )
+    assert len(messages) == 1
+
+    def use_of_the_setup():
+        simulated = al.twins.Twin.baseline(
+            al.twins.ReferenceModel(tracer=tracer_x2_plane_7x7, setup=replaced, provenance={})
+        )
+        simulated = simulated.with_setup(
+            simulated.setup.with_(exposure_time=1000.0, background_sky_level=1.0)
+        )
+        simulated.simulate(seed=1, noise="poisson")
+        al.from_dict(simulated.simulate(seed=1).dict())
+        al.from_dict(al.to_dict(replaced)).dataset_from(data=data)
+
+    assert _orientation_warnings_from(use_of_the_setup)[0] == []
+
+    # None if they are the same upside down, whatever is masked.
+    kwargs = dict(shape_native=(3, 3), pixel_scales=setup.pixel_scales)
+    symmetric = {
+        "noise_map": al.Array2D.no_mask(np.full((7, 7), 2.0), pixel_scales=setup.pixel_scales),
+        "psf": al.Convolver.from_gaussian(sigma=1.0, normalize=True, **kwargs),
+    }
+    assert _orientation_warnings_from(lambda: setup.with_(**symmetric))[0] == []
+
+    # None if the frame of the setup is not known.
+    assert _setup_from(masked_imaging_7x7).sky_frame == "unknown"
+    assert (
+        _orientation_warnings_from(lambda: _setup_from(masked_imaging_7x7).with_(**plain))[0]
+        == []
+    )
+
+
+def test__north_up_fit_with_a_psf_without_an_orientation__read_without_a_warning(
+    north_up_dataset, companions, tracer_x2_plane_7x7, tmp_path
+):
+    """
+    The files of a fit say how the rows of its PSF run, but not in which sky frame it is. It is
+    that of the fit, so the user cannot have paired it wrongly with the setup.
+    """
+    dataset = al.Imaging(
+        data=north_up_dataset.data.native,
+        noise_map=north_up_dataset.noise_map.native,
+        psf=companions["plain"]["psf"],
+        check_noise_map=False,
+    ).apply_mask(north_up_dataset.mask)
+    paths = _fit_paths_from(dataset, tracer_x2_plane_7x7, tmp_path / "fits")
+
+    def read_and_simulate():
+        reference = al.twins.ReferenceModel.from_fit_directory(
+            paths.output_path, lens_id="north_up_7x7"
+        )
+        assert reference.setup.sky_frame == "north_up"
+        reference.output_to(tmp_path / "reference")
+        al.twins.ReferenceModel.from_directory(tmp_path / "reference")
+        al.twins.Twin.baseline(reference).simulate(seed=1).output_to(tmp_path / "twin")
+        al.twins.SimulatedTwin.from_directory(tmp_path / "twin")
+
+    assert _orientation_warnings_from(read_and_simulate)[0] == []

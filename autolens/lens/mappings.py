@@ -76,16 +76,14 @@ def source_mapping_from(
     -------
     The mapping of the shape.
     """
-    if pixel_scale_precision is None:
-        pixel_scale_precision = float(grid.pixel_scale) / 10.0
-
     if plane_redshift is None:
         plane_redshift = float(tracer.plane_redshifts[plane_index])
 
-    solver = ShapeSolver.for_grid(
-        grid=_grid_in_reference_frame_from(grid=grid, dataset_model=dataset_model),
+    solver = _shape_solver_from(
+        grid=grid,
         pixel_scale_precision=pixel_scale_precision,
         magnification_threshold=magnification_threshold,
+        dataset_model=dataset_model,
     )
 
     return solver.mapping_from(
@@ -94,6 +92,26 @@ def source_mapping_from(
         plane_redshift=plane_redshift,
         grid=grid,
         dataset_model=dataset_model,
+    )
+
+
+def _shape_solver_from(
+    grid: aa.type.Grid2DLike,
+    pixel_scale_precision: Optional[float],
+    magnification_threshold: float,
+    dataset_model: Optional[aa.DatasetModel],
+) -> ShapeSolver:
+    """
+    The solver which finds the images of a source-plane shape on `grid`. The parameters are
+    those of `source_mapping_from`.
+    """
+    if pixel_scale_precision is None:
+        pixel_scale_precision = float(grid.pixel_scale) / 10.0
+
+    return ShapeSolver.for_grid(
+        grid=_grid_in_reference_frame_from(grid=grid, dataset_model=dataset_model),
+        pixel_scale_precision=pixel_scale_precision,
+        magnification_threshold=magnification_threshold,
     )
 
 
@@ -340,6 +358,9 @@ def multiple_image_positions_from(
     lensed image. The brightness is read from the *model* image of the source plane, so
     the positions describe the lens model rather than the noise realisation of the data.
 
+    The images of a parametric source are found on the unmasked grid, so one outside the mask of
+    the fit is listed too. There is no model image there, so its position is the pixel at its centre.
+
     They are in the frame of the dataset, on the axes its image is plotted on, also if the
     fit's `dataset_model` offsets or rotates it from the frame of the lens model.
 
@@ -363,6 +384,7 @@ def multiple_image_positions_from(
     as the image regions are (largest image first, mapping by mapping).
     """
     model_image = fit.model_images_of_planes_list[plane_index]
+    mask = np.asarray(fit.mask)
 
     mappings = mappings_from_fit(fit=fit, plane_index=plane_index, **mapping_kwargs)
 
@@ -375,6 +397,11 @@ def multiple_image_positions_from(
 
             if use_centroid:
                 positions.append(region.centroid_from(array=model_image))
+            elif all(mask[tuple(region.pixel_coordinates.T)]):
+                # The model image is zero outside the mask, so no pixel is the brightest.
+                offsets = region.scaled_coordinates - np.asarray(region.centre)
+                nearest = np.argmin(np.sum(offsets**2.0, axis=1))
+                positions.append(tuple(region.scaled_coordinates[nearest]))
             else:
                 positions.append(region.brightest_coordinate_from(array=model_image))
 
@@ -446,8 +473,8 @@ def magnifications_from(
     The two engines measure it differently, because they know different things:
 
     - **Engine B** (parametric) measures it geometrically, as
-      `ShapeSolver.find_magnification(per_image=True)`: the image-plane area the source
-      shape's images cover, divided by the shape's own area. This is the true
+      `ShapeSolver.find_magnification(per_image=True)`: the image-plane area each image of
+      the source shape covers, divided by the shape's own area. This is the true
       magnification of the lens model, independent of the source's surface brightness.
     - **Engine A** (pixelized) has no source-plane *area* to divide by, only a mesh, so it
       measures the flux ratio instead: each image region's summed model flux divided by
@@ -468,7 +495,8 @@ def magnifications_from(
 
     Returns
     -------
-    One magnification per multiple image, ordered as `multiple_image_positions_from` is.
+    One magnification per multiple image, of the same images and in the same order as
+    `multiple_image_positions_from`.
     """
     tracer = fit.tracer_linear_light_profiles_to_light_profiles
 
@@ -479,23 +507,26 @@ def magnifications_from(
         if grid is None:
             grid = fit.mask.derive_grid.all_false
 
-        if pixel_scale_precision is None:
-            pixel_scale_precision = float(grid.pixel_scale) / 10.0
-
-        solver = ShapeSolver.for_grid(
-            grid=_grid_in_reference_frame_from(
-                grid=grid, dataset_model=fit.dataset_model
-            ),
+        solver = _shape_solver_from(
+            grid=grid,
             pixel_scale_precision=pixel_scale_precision,
             magnification_threshold=magnification_threshold,
+            dataset_model=fit.dataset_model,
         )
 
-        return solver.find_magnification(
-            tracer=tracer,
-            shape=shape,
-            plane_redshift=float(tracer.plane_redshifts[plane_index]),
-            per_image=True,
-        )
+        # The magnifications of the images `mappings_from_fit` returns the regions of, in the same
+        # order. `find_magnification(per_image=True)` also has images on no pixel of `grid`, and
+        # sorts by area, which is not always the order of the regions' numbers of pixels.
+        return [
+            magnification
+            for _, magnification in solver._regions_and_magnifications_from(
+                tracer=tracer,
+                shape=shape,
+                plane_redshift=float(tracer.plane_redshifts[plane_index]),
+                grid=grid,
+                dataset_model=fit.dataset_model,
+            )
+        ]
 
     model_image = fit.model_images_of_planes_list[plane_index]
 

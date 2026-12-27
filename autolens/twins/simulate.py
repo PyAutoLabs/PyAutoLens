@@ -252,7 +252,7 @@ class SimulatedTwin(Frozen):
         )
 
         return cls(
-            dataset=setup.dataset_from(data=data, noise_map=noise_map),
+            dataset=setup._dataset_from(data=data, noise_map=noise_map),
             truth=truth,
             seed=twin_json["seed"],
             noise=twin_json["noise"],
@@ -266,7 +266,7 @@ def dataset_via_setup_from(setup: ObservationSetup, data, noise_map) -> aa.Imagi
     ``setup.dataset_from(data, noise_map)``; the reload hook ``SimulatedTwin.dict``
     points ``al.from_dict`` at.
     """
-    return setup.dataset_from(data=data, noise_map=noise_map)
+    return setup._dataset_from(data=data, noise_map=noise_map)
 
 
 def _canonical(obj) -> str:

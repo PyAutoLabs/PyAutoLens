@@ -200,7 +200,7 @@ class Twin(Frozen):
         simulated = simulator.via_tracer_from(
             tracer=copy.deepcopy(self.tracer), grid=self.setup.grid
         )
-        dataset = self.setup.dataset_from(
+        dataset = self.setup._dataset_from(
             data=simulated.data.native.array,
             noise_map=simulated.noise_map.native.array,
         )

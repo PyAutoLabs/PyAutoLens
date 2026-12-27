@@ -922,7 +922,7 @@ class ShapeSolver(AbstractSolver):
 
         Returns
         -------
-        One ``ImageRegion`` per multiple image, ordered by decreasing area.
+        One ``ImageRegion`` per multiple image, ordered by decreasing number of pixels.
         """
         if xp is not None and xp is not np:
             raise ValueError(
@@ -931,6 +931,31 @@ class ShapeSolver(AbstractSolver):
                 "`xp=None` (or `xp=numpy`); use `solve_triangles` for the JAX path."
             )
 
+        return [
+            region
+            for region, _ in self._regions_and_magnifications_from(
+                tracer=tracer,
+                shape=shape,
+                plane_redshift=plane_redshift,
+                grid=grid,
+                dataset_model=dataset_model,
+            )
+        ]
+
+    def _regions_and_magnifications_from(
+        self,
+        tracer: Tracer,
+        shape: Shape,
+        plane_redshift: Optional[float] = None,
+        grid: Optional[aa.type.Grid2DLike] = None,
+        dataset_model: Optional[aa.DatasetModel] = None,
+    ) -> List[Tuple[aa.ImageRegion, float]]:
+        """
+        The ``ImageRegion`` of every multiple image, as ``image_regions_from`` returns them, each
+        with the magnification of that image: the area of its triangles divided by that of the shape.
+
+        The parameters are those of ``image_regions_from``.
+        """
         grid = self._grid_from(grid=grid)
 
         kept_triangles = self.solve_triangles(
@@ -947,10 +972,9 @@ class ShapeSolver(AbstractSolver):
         regions = []
 
         for component in components:
-            if (
-                shape_area > 0.0
-                and component.area / shape_area <= self.magnification_threshold
-            ):
+            magnification = component.area / shape_area if shape_area > 0.0 else np.inf
+
+            if magnification <= self.magnification_threshold:
                 continue
 
             triangles = component.triangles
@@ -961,9 +985,9 @@ class ShapeSolver(AbstractSolver):
             region = _image_region_from_triangles(triangles=triangles, mask=grid.mask)
 
             if region is not None:
-                regions.append(region)
+                regions.append((region, magnification))
 
-        regions.sort(key=lambda region: -len(region.slim_indexes))
+        regions.sort(key=lambda pair: -len(pair[0].slim_indexes))
 
         return regions
 
