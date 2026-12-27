@@ -38,7 +38,6 @@ from autogalaxy.interferometer.fit_interferometer import (
 from autolens.lens.tracer import Tracer
 from autolens.lens.to_inversion import (
     TracerToInversion,
-    _galaxy_image_dict_with_linear_reconstruction,
 )
 
 
@@ -131,7 +130,9 @@ class FitInterferometer(aa.FitInterferometer, AbstractFitInversion):
         Returns the summed image of every ordinary (non-linear) light profile in the tracer, which is Fourier
         transformed to the `profile_visibilities`.
         """
-        return self.tracer.image_2d_from(grid=self.grids.lp, xp=self._xp)
+        return self.image_in_dataset_frame_from(
+            self.tracer.image_2d_from(grid=self.grids.lp, xp=self._xp)
+        )
 
     @cached_property
     def profile_visibilities(self) -> Optional[aa.Visibilities]:
@@ -382,9 +383,9 @@ class FitInterferometer(aa.FitInterferometer, AbstractFitInversion):
             grid=self.grids.lp, xp=self._xp
         )
 
-        return _galaxy_image_dict_with_linear_reconstruction(
+        return self._galaxy_image_dict_with_linear_reconstruction(
             galaxy_image_dict=galaxy_image_dict,
-            linear_images=self.galaxy_linear_obj_data_dict_from(use_operated=False),
+            use_operated=False,
         )
 
     @property
@@ -483,9 +484,9 @@ class FitInterferometer(aa.FitInterferometer, AbstractFitInversion):
             grid=self.grids.lp, transformer=self.dataset.transformer, xp=self._xp
         )
 
-        return _galaxy_image_dict_with_linear_reconstruction(
+        return self._galaxy_image_dict_with_linear_reconstruction(
             galaxy_image_dict=galaxy_model_visibilities_dict,
-            linear_images=self.galaxy_linear_obj_data_dict_from(use_operated=True),
+            use_operated=True,
         )
 
     @property

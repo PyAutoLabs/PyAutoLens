@@ -33,7 +33,6 @@ from autogalaxy.abstract_fit import AbstractFitInversion
 from autolens.lens.tracer import Tracer
 from autolens.lens.to_inversion import (
     TracerToInversion,
-    _galaxy_image_dict_with_linear_reconstruction,
 )
 
 from autolens import exc
@@ -121,17 +120,20 @@ class FitImaging(aa.FitImaging, AbstractFitInversion):
         if len(self.tracer.cls_list_from(cls=ag.LightProfile)) == len(
             self.tracer.cls_list_from(cls=ag.lp_operated.LightProfileOperated)
         ):
-            return self.tracer.image_2d_from(
+            blurred_image = self.tracer.image_2d_from(
                 grid=self.grids.lp,
                 xp=self._xp,
             )
 
-        return self.tracer.blurred_image_2d_from(
-            grid=self.grids.lp,
-            psf=self.dataset.psf,
-            blurring_grid=self.grids.blurring,
-            xp=self._xp,
-        )
+        else:
+            blurred_image = self.tracer.blurred_image_2d_from(
+                grid=self.grids.lp,
+                psf=self.dataset.psf,
+                blurring_grid=self.grids.blurring,
+                xp=self._xp,
+            )
+
+        return self.image_in_dataset_frame_from(blurred_image)
 
     @functools.cached_property
     def profile_subtracted_image(self) -> aa.Array2D:
@@ -237,9 +239,9 @@ class FitImaging(aa.FitImaging, AbstractFitInversion):
             xp=self._xp
         )
 
-        return _galaxy_image_dict_with_linear_reconstruction(
+        return self._galaxy_image_dict_with_linear_reconstruction(
             galaxy_image_dict=galaxy_image_2d_dict,
-            linear_images=self.galaxy_linear_obj_data_dict_from(use_operated=False),
+            use_operated=False,
         )
 
     @cached_property
@@ -264,9 +266,9 @@ class FitImaging(aa.FitImaging, AbstractFitInversion):
             xp=self._xp
         )
 
-        return _galaxy_image_dict_with_linear_reconstruction(
+        return self._galaxy_image_dict_with_linear_reconstruction(
             galaxy_image_dict=galaxy_blurred_image_2d_dict,
-            linear_images=self.galaxy_linear_obj_data_dict_from(use_operated=True),
+            use_operated=True,
         )
 
     @functools.cached_property
@@ -389,8 +391,10 @@ class FitImaging(aa.FitImaging, AbstractFitInversion):
         if self.tracer.has(cls=ag.lp_linear.LightProfileLinear):
             exc.raise_linear_light_profile_in_unmasked()
 
-        return self.tracer.unmasked_blurred_image_2d_from(
-            grid=self.grids.lp, psf=self.dataset.psf
+        return self.image_in_dataset_frame_from(
+            self.tracer.unmasked_blurred_image_2d_from(
+                grid=self.grids.lp, psf=self.dataset.psf
+            )
         )
 
     @property
@@ -405,9 +409,12 @@ class FitImaging(aa.FitImaging, AbstractFitInversion):
         if self.tracer.has(cls=ag.lp_linear.LightProfileLinear):
             exc.raise_linear_light_profile_in_unmasked()
 
-        return self.tracer.unmasked_blurred_image_2d_list_from(
-            grid=self.grids.lp, psf=self.dataset.psf
-        )
+        return [
+            self.image_in_dataset_frame_from(image)
+            for image in self.tracer.unmasked_blurred_image_2d_list_from(
+                grid=self.grids.lp, psf=self.dataset.psf
+            )
+        ]
 
     @property
     def tracer_linear_light_profiles_to_light_profiles(self) -> Tracer:
