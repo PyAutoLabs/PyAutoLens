@@ -58,6 +58,12 @@ MAKERS = {
         r_core=r.uniform(0.01, 0.5),
         r_cut=r.uniform(1, 30),
     ),
+    "dPIEMassSigma0Sph": lambda r: ag.mp.dPIEMassSigma0Sph(
+        centre=_centre(r),
+        sigma_0=r.uniform(100, 400),
+        r_core=r.uniform(0.01, 0.5),
+        r_cut=r.uniform(1, 30),
+    ),
     "dPIEMassB0": lambda r: ag.mp.dPIEMassB0(
         centre=_centre(r),
         ell_comps=_ell(r, 0.3 * r.uniform()),
@@ -70,6 +76,14 @@ MAKERS = {
         ellipticity=r.uniform(0, 0.3),
         angle_pos=r.uniform(0, 180),
         sigma=r.uniform(100, 400),
+        r_core=r.uniform(0.01, 0.5),
+        r_cut=r.uniform(1, 30),
+    ),
+    "dPIEMassSigma0": lambda r: ag.mp.dPIEMassSigma0(
+        centre=_centre(r),
+        ellipticity=r.uniform(0, 0.3),
+        angle_pos=r.uniform(0, 180),
+        sigma_0=r.uniform(100, 400),
         r_core=r.uniform(0.01, 0.5),
         r_cut=r.uniform(1, 30),
     ),
