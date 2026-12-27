@@ -24,6 +24,7 @@ from typing import List, Optional, Union
 import autoarray as aa
 import autogalaxy as ag
 
+from autogalaxy.analysis.adapt_images.adapt_images import cached_file_bytes_from
 from autogalaxy.analysis.result import ResultDataset as AgResultDataset
 
 from autolens.analysis.positions import PositionsLH, physical_separation_from
@@ -350,9 +351,10 @@ class Result(AgResultDataset):
         files_path = self.cache_files_path
         cache_path = files_path / f"{name}.json" if files_path is not None else None
 
-        if cache_path is not None and cache_path.exists():
-            with open(cache_path) as f:
-                return aa.Grid2DIrregular(values=[tuple(p) for p in json.load(f)])
+        # On disk, or in the search's zip, the only store of a finished ``remove_files`` fit.
+        data = cached_file_bytes_from(getattr(self, "paths", None), cache_path)
+        if data is not None:
+            return aa.Grid2DIrregular(values=[tuple(p) for p in json.loads(data)])
 
         positions = self.image_plane_multiple_image_positions(
             plane_redshift=plane_redshift

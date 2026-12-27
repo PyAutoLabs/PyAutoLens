@@ -317,10 +317,11 @@ def test__every_dataset_gets_its_own_images_and_positions(case, remove_files, mo
     assert f"files/{IMAGES_FILE}" not in names
     assert f"files/{POSITIONS_FILE}" not in names
 
-    if not remove_files:
-        _assert_no_recompute(monkeypatch, list(resumed))
-        for child, values, mask in zip(resumed, expected, masks):
-            _assert_same(_images_and_positions(child), values, mask)
+    # The values are read, from the zip when `remove_files` leaves nothing else, and reading extracts nothing.
+    _assert_no_recompute(monkeypatch, list(resumed))
+    for child, values, mask in zip(resumed, expected, masks):
+        _assert_same(_images_and_positions(child), values, mask)
+    assert Path(resumed.paths.output_path).exists() is not remove_files
 
 
 def test__shared_files_of_an_earlier_version_are_not_read():
@@ -371,6 +372,27 @@ def test__hierarchical_factors_shift_every_index_alike():
             )
 
 
+@pytest.mark.parametrize("remove_files", [False, True])
+def test__single_dataset_reads_its_cache(remove_files, monkeypatch):
+    name = f"single_reads_{remove_files}"
+    _clear(name)
+    dataset, info = _datasets("bands_same_mask")[0]
+    model = _graph([(dataset, info)]).model_factors[0].prior_model
+
+    def _single():
+        search = af.Drawer(name=name, path_prefix="graph_result_caches", total_draws=3)
+        search.paths.remove_files = remove_files
+        return search.fit(model=model, analysis=_analysis(dataset))
+
+    result = _single()
+    expected = _images_and_positions(_uncached(result))
+    _assert_same(_images_and_positions(result), expected, dataset.mask)
+
+    resumed = _single()
+    _assert_no_recompute(monkeypatch, [resumed])
+    _assert_same(_images_and_positions(resumed), expected, dataset.mask)
+
+
 def test__single_dataset_keeps_its_cache_location():
     name = "single"
     _clear(name)
@@ -403,7 +425,9 @@ def test__fit_without_output_does_not_cache():
     for dataset in (first, second):
         result = af.Drawer(total_draws=1).fit(model=model, analysis=_analysis(dataset))
         assert result.cache_files_path is None
+        # An earlier run's files, if any.
+        shutil.rmtree(result.paths.output_path, ignore_errors=True)
         images.append(al.galaxy_name_image_dict_via_result_from(result=result)[SOURCE].array)
-        assert not list(Path(result.paths.output_path).rglob(IMAGES_FILE))
+        assert not Path(result.paths.output_path).exists()
 
     assert np.max(np.abs(images[0] - images[1])) > 1.0
