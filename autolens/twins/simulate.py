@@ -190,7 +190,9 @@ class SimulatedTwin(Frozen):
         output_to_json(self.twin.setup, directory / "setup.json")
 
         reference = self.twin.reference
-        if _canonical(reference.setup) != _canonical(self.twin.setup):
+        if _util.json_without_sky_frames(
+            reference.setup
+        ) != _util.json_without_sky_frames(self.twin.setup):
             output_to_json(reference.setup, directory / "reference_setup.json")
         if _canonical(reference.tracer) != _canonical(self.truth):
             output_to_json(reference.tracer, directory / "reference_tracer.json")

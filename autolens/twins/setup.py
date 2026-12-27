@@ -35,6 +35,7 @@ from typing import Optional, Tuple, Union
 import numpy as np
 
 import autoarray as aa
+from autoarray.dataset.imaging.dataset import _mask_in_data_frame_from
 from autonerves.dictable import from_dict, to_dict
 
 from autolens.twins import _util
@@ -145,6 +146,12 @@ class ObservationSetup:
         """
         self.rows_native = bool(rows_native)
         mask = _copy(mask)
+        if not self.rows_native and mask.sky_frame != "unknown":
+            raise aa.exc.OrientationException(
+                f"The mask is in sky frame {mask.sky_frame!r}, but the rows of the "
+                f"observation were never resolved (rows_native=False), so they may run "
+                f"the other way. Load the data and the mask with the same orientation."
+            )
         # The mask is on the observation's grid, so it shares its row order.
         mask.rows_native = self.rows_native
         self.mask = mask
@@ -304,6 +311,12 @@ class ObservationSetup:
 
         Fields that depend on the mask (noise map, array over-sampling) are not
         re-derived: replacing the mask requires replacing them too.
+
+        A new mask must be in the sky frame of the setup, as ``Imaging.apply_mask``
+        requires: one built by the library (e.g. ``Mask2D.circular``) takes the frame, and
+        one of another frame, or whose rows were never resolved, raises an
+        ``OrientationException``. Only if the noise map and PSF are replaced with it does the
+        setup become that of another observation, in the frame of the new mask.
         """
         unknown = set(overrides) - set(_FIELDS)
         if unknown:
@@ -315,6 +328,14 @@ class ObservationSetup:
         if "mask" in overrides:
             fields.pop("pixel_scales")
             fields.pop("origin")
+            mask = overrides["mask"]
+            if "noise_map" in overrides and ("psf" in overrides or self.psf is None):
+                if mask.sky_frame != "unknown" or not mask.rows_native:
+                    fields["rows_native"] = mask.rows_native
+            else:
+                overrides["mask"] = _mask_in_data_frame_from(
+                    mask=mask, data_frame=self.sky_frame
+                )
         fields.update(overrides)
         return ObservationSetup(**fields)
 
@@ -390,6 +411,28 @@ class ObservationSetup:
             header=header,
         )
 
+    def _check_data_frame(self, data):
+        """
+        Raise an ``OrientationException`` if the rows of ``data`` and of the setup may run in
+        opposite directions: one is in a known sky frame and the other was never resolved.
+        """
+        from autoarray.structures.arrays.orientation import (
+            check_mask_frame_for,
+            sky_frame_from,
+        )
+
+        if not isinstance(data, aa.Array2D):
+            return
+
+        check_mask_frame_for(array=data, mask=self.mask)
+
+        if not self.rows_native and sky_frame_from(data) != "unknown":
+            raise aa.exc.OrientationException(
+                f"The data is in sky frame {sky_frame_from(data)!r}, but the rows of the "
+                f"setup were never resolved (rows_native=False). Load the data with the "
+                f"same orientation as the observation the setup was taken from."
+            )
+
     def dataset_from(self, data, noise_map=None) -> aa.Imaging:
         """
         An ``al.Imaging`` of ``data`` observed with this setup: masked with the setup
@@ -399,10 +442,14 @@ class ObservationSetup:
         Parameters
         ----------
         data
-            An ``aa.Array2D`` (masked or native) or an ndarray (native or slim).
+            An ``aa.Array2D`` (masked or native) or an ndarray (native or slim). An
+            ``aa.Array2D`` loaded from a file must be in the sky frame of the setup if
+            that is known (e.g. both loaded with ``orientation="north_up"``), because its
+            rows may run the other way otherwise; it raises an ``OrientationException``.
         noise_map
             Defaults to the setup's observed noise map.
         """
+        self._check_data_frame(data)
         noise_map = self.noise_map if noise_map is None else noise_map
         dataset = aa.Imaging(
             # The data (e.g. a twin simulated on the setup's grid) follows the grid's row order and sky frame.

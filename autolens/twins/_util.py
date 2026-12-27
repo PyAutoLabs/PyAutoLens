@@ -219,6 +219,23 @@ def sha256_of_object(obj) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def json_without_sky_frames(obj) -> str:
+    """
+    The canonical (key-sorted) JSON of an object's ``autonerves.dictable`` dictionary without
+    the sky frames it records, to compare the contents of two setups. The frame changes no
+    pixel, and a setup saved before setups kept it has a mask of unknown frame.
+    """
+
+    def without(value):
+        if isinstance(value, dict):
+            return {k: without(v) for k, v in value.items() if k != "sky_frame"}
+        if isinstance(value, (list, tuple)):
+            return [without(v) for v in value]
+        return value
+
+    return json.dumps(without(to_dict(obj)), sort_keys=True)
+
+
 def sha256_of_arrays(*arrays) -> str:
     """SHA-256 over the raw bytes (and shapes) of several arrays."""
     digest = hashlib.sha256()

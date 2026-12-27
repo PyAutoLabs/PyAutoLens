@@ -5,13 +5,13 @@ and nothing mutates the reference, the tracer or the setup.
 """
 
 import copy
-import json
 from typing import Iterable, Optional
 
 import numpy as np
 
 from autonerves.dictable import to_dict
 
+from autolens.twins import _util
 from autolens.twins._util import Frozen
 from autolens.twins.record import TransformationRecord
 from autolens.twins.reference import ReferenceModel
@@ -103,16 +103,16 @@ class Twin(Frozen):
     def setup_overrides(self) -> dict:
         """
         The setup fields that differ from the reference setup, as dictable
-        dictionaries (empty for a twin observed exactly like its reference).
+        dictionaries (empty for a twin observed exactly like its reference). A field
+        which differs only in its sky frame is not an override.
         """
         reference_fields = self.reference.setup.fields
         overrides = {}
         for name, value in self.setup.fields.items():
-            value_dict = to_dict(value)
-            if json.dumps(value_dict, sort_keys=True) != json.dumps(
-                to_dict(reference_fields[name]), sort_keys=True
+            if _util.json_without_sky_frames(value) != _util.json_without_sky_frames(
+                reference_fields[name]
             ):
-                overrides[name] = value_dict
+                overrides[name] = to_dict(value)
         return overrides
 
     def noise_free_image_2d(self):
@@ -123,7 +123,8 @@ class Twin(Frozen):
         blurring grids of ``setup.dataset_from(...)``: the same forward model a
         ``FitImaging`` of that dataset uses, without any noise draw.
         """
-        dataset = self.setup.dataset_from(data=self.setup.noise_map)
+        # Only the grids are used, so the data can be any values.
+        dataset = self.setup.dataset_from(data=self.setup.noise_map.native.array)
         return self.tracer.blurred_image_2d_from(
             grid=dataset.grids.lp,
             blurring_grid=dataset.grids.blurring,

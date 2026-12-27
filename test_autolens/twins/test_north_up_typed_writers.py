@@ -268,3 +268,110 @@ def test__setup_json_without_rows_native_reloads_native():
     setup_dict["arguments"].pop("rows_native")
 
     assert al.from_dict(setup_dict).rows_native is True
+
+
+def _setup_from(dataset):
+    return al.twins.ObservationSetup.from_dataset(dataset)
+
+
+def test__dataset_from__data_and_setup_whose_rows_may_be_mirrored__raises(
+    external_dataset, north_up_dataset
+):
+    # The same file: loaded "native" its rows are as stored, and loaded "north_up" they are reversed.
+    assert np.array_equal(
+        external_dataset.noise_map.native.array[::-1],
+        north_up_dataset.noise_map.native.array,
+    )
+
+    with pytest.raises(al.exc.OrientationException):
+        _setup_from(north_up_dataset).dataset_from(data=external_dataset.data)
+
+    with pytest.raises(al.exc.OrientationException):
+        _setup_from(external_dataset).dataset_from(data=north_up_dataset.data)
+
+    for dataset in (external_dataset, north_up_dataset):
+        rebuilt = _setup_from(dataset).dataset_from(data=dataset.data)
+        assert rebuilt.sky_frame == dataset.sky_frame
+        assert rows_native_from(rebuilt.data) is rows_native_from(dataset.data)
+        assert np.array_equal(rebuilt.data.array, dataset.data.array)
+
+
+def test__with_mask__frame_must_be_that_of_the_setup(
+    external_dataset, north_up_dataset, masked_imaging_7x7
+):
+    external, north_up, library = [
+        _setup_from(dataset)
+        for dataset in (external_dataset, north_up_dataset, masked_imaging_7x7)
+    ]
+
+    # A north-up mask does not make an observation of unknown frame north-up.
+    for setup in (external, library):
+        with pytest.raises(al.exc.OrientationException):
+            setup.with_(mask=north_up.mask)
+        with pytest.raises(al.exc.OrientationException):
+            setup.with_(mask=north_up.mask, noise_map=north_up.noise_map)
+
+    # The rows of a mask that were never resolved may run the other way.
+    with pytest.raises(al.exc.OrientationException):
+        north_up.with_(mask=external.mask)
+
+    # A mask built by the library follows the setup.
+    assert north_up.with_(mask=library.mask).sky_frame == "north_up"
+    assert library.mask.sky_frame == "unknown"
+    assert external.with_(mask=library.mask).rows_native is False
+
+    # Replaced with the noise map and PSF, it is the setup of another observation.
+    for setup, other in ((external, north_up), (library, north_up), (north_up, external)):
+        replaced = setup.with_(mask=other.mask, noise_map=other.noise_map, psf=other.psf)
+        assert replaced.sky_frame == other.sky_frame
+        assert replaced.rows_native is other.rows_native
+        dataset = replaced.dataset_from(data=np.ones(other.mask.shape_native))
+        assert dataset.sky_frame == other.sky_frame
+        assert rows_native_from(dataset.data) is other.rows_native
+
+    with pytest.raises(al.exc.OrientationException):
+        north_up.with_(rows_native=False)
+
+
+def test__twin_saved_before_setups_kept_the_frame__reloads_without_overrides(
+    north_up_dataset, tracer_x2_plane_7x7, tmp_path
+):
+    import json
+
+    paths = _fit_paths_from(north_up_dataset, tracer_x2_plane_7x7, tmp_path / "fits")
+    reference = al.twins.ReferenceModel.from_fit_directory(
+        paths.output_path, lens_id="north_up_7x7"
+    )
+    simulated = al.twins.Twin.baseline(reference).simulate(seed=1)
+    simulated.output_to(tmp_path / "twin")
+
+    # As it was saved: the masks have no frame, and nor do the FITS files.
+    def without_frames(value):
+        if isinstance(value, dict):
+            if value.get("class_path", "").endswith("Mask2D"):
+                value["arguments"].pop("sky_frame", None)
+            return {key: without_frames(item) for key, item in value.items()}
+        return value
+
+    setup_path = tmp_path / "twin" / "setup.json"
+    setup_dict = without_frames(json.loads(setup_path.read_text()))
+    setup_path.write_text(json.dumps(setup_dict))
+    for name in ("data", "noise_map", "psf", "mask"):
+        with fits.open(tmp_path / "twin" / f"{name}.fits", mode="update") as hdu_list:
+            del hdu_list[0].header["PYFRAME"]
+
+    reloaded = al.twins.SimulatedTwin.from_directory(tmp_path / "twin")
+    assert reloaded.dataset.sky_frame == "unknown"
+    assert reloaded.twin.reference.setup.sky_frame == "north_up"
+    assert np.array_equal(reloaded.dataset.data.array, simulated.dataset.data.array)
+
+    assert reloaded.twin.setup_overrides() == {}
+    reloaded.output_to(tmp_path / "again")
+    assert json.loads((tmp_path / "again" / "twin.json").read_text())["setup_overrides"] == {}
+    assert not (tmp_path / "again" / "reference_setup.json").exists()
+    for name in ("data", "noise_map", "psf", "mask"):
+        assert _frames(tmp_path / "again" / f"{name}.fits") == [None]
+
+    # A real override is reported.
+    twin = reloaded.twin.with_setup(reloaded.twin.setup.with_(exposure_time=10.0))
+    assert twin.setup_overrides() == {"exposure_time": 10.0}
