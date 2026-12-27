@@ -31,9 +31,11 @@ stays unknown.
 A setup in a known frame refuses a noise map or PSF whose rows were never resolved (loaded
 with ``orientation="native"`` from another tool's file), as it does data and masks: it may
 be upside down. One without an orientation (a plain array, or one the library built or
-wrote) is accepted as it is, with a warning if turning it upside down would change it.
+wrote) is accepted as it is, with a warning where the user passes it. Neither applies to an
+array which is the same upside down, such as a round PSF or a constant noise map.
 """
 
+import sys
 import warnings
 from pathlib import Path
 from typing import Dict, Optional, Tuple, Union
@@ -59,6 +61,8 @@ _FIELDS = (
     "background_sky_level",
     "rows_native",
 )
+
+_LIBRARIES = ("autonerves", "autofit", "autoarray", "autogalaxy", "autolens")
 
 
 def _clean_mask(mask: aa.Mask2D) -> aa.Mask2D:
@@ -105,35 +109,12 @@ def _copy(obj):
     return from_dict(to_dict(obj))
 
 
-def _check_companion_rows(companions: Dict[str, Optional[aa.Array2D]], sky_frame: str):
+def _is_changed_by_flip(array, mask: Optional[np.ndarray] = None) -> bool:
     """
-    Raise an ``OrientationException`` if the rows of a noise map or PSF kernel were never
-    resolved and the observation is in a known ``sky_frame``, as ``Imaging.apply_mask`` does
-    for a mask: they may run the other way.
-    """
-    from autoarray.structures.arrays.orientation import (
-        SKY_FRAME_UNKNOWN,
-        rows_native_from,
-    )
-
-    if sky_frame == SKY_FRAME_UNKNOWN:
-        return
-
-    for name, array in companions.items():
-        if not rows_native_from(array):
-            raise aa.exc.OrientationException(
-                f"The setup is in sky frame {sky_frame!r}, but the {name} was loaded with "
-                f"orientation='native' from a file whose row order was never resolved, so it "
-                f"may be upside down. Load it with the same orientation as the observation "
-                f"the setup was taken from (e.g. orientation='north_up')."
-            )
-
-
-def _is_changed_by_flip(values: np.ndarray, mask: Optional[np.ndarray] = None) -> bool:
-    """
-    Whether native ``values`` would be different upside down, in the pixels which are not
+    Whether an ``aa.Array2D`` or native ndarray would be different upside down, in the pixels which are not
     masked. A constant noise map and a round PSF are the same (to a relative ``1e-6``).
     """
+    values = _util.native_values_from(array) if isinstance(array, aa.Array2D) else array
     values = np.asarray(values, dtype="float64")
     inside = np.ones(values.shape, dtype=bool)
     if mask is not None and np.shape(mask) == values.shape:
@@ -149,6 +130,50 @@ def _is_changed_by_flip(values: np.ndarray, mask: Optional[np.ndarray] = None) -
         np.allclose(values, other, rtol=1.0e-6, atol=1.0e-6 * np.max(np.abs(values)))
         for other in (values[0], flipped)
     )
+
+
+def _check_companion_rows(companions: Dict[str, object], mask: aa.Mask2D):
+    """
+    Raise an ``OrientationException`` if the rows of a noise map or PSF kernel were never
+    resolved and the observation (its ``mask``) is in a known sky frame, as
+    ``Imaging.apply_mask`` does for a mask: they may run the other way.
+
+    An array which is the same upside down is accepted.
+    """
+    from autoarray.structures.arrays.orientation import (
+        SKY_FRAME_UNKNOWN,
+        rows_native_from,
+    )
+
+    if mask.sky_frame == SKY_FRAME_UNKNOWN:
+        return
+
+    for name, array in companions.items():
+        if array is None or rows_native_from(array):
+            continue
+
+        if not _is_changed_by_flip(array, mask=None if name == "PSF" else mask):
+            continue
+
+        plain = "al.Array2D(values=noise_map.native.array, mask=<mask of the setup>)"
+        if name == "PSF":
+            plain = (
+                "al.Convolver(kernel=al.Array2D.no_mask("
+                "values=psf.kernel.native.array, pixel_scales=...))"
+            )
+
+        raise aa.exc.OrientationException(
+            f"The setup is in sky frame {mask.sky_frame!r}, but the {name} was loaded with "
+            f"orientation='native' from a file whose row order was never resolved, so it "
+            f"may be upside down.\n\n"
+            f"If its first row is the south, load it with orientation='north_up' instead, and "
+            f"run any model fit which used it again. If you know that its first row is the "
+            f"north, pass a copy without this record: {plain}.\n\n"
+            f"To do so for a model fit on disk, take the arrays from "
+            f"al.twins.ObservationSetup.dataset_from_fit_directory(path) and pass them to "
+            f"al.twins.ObservationSetup(...). A saved setup, reference or twin holding this "
+            f"{name} cannot be opened: make it again from the new setup."
+        )
 
 
 def _names_without_orientation(companions: Dict[str, object], mask: aa.Mask2D) -> list:
@@ -172,20 +197,25 @@ def _names_without_orientation(companions: Dict[str, object], mask: aa.Mask2D) -
         if array is None or sky_frame_from(array) != SKY_FRAME_UNKNOWN:
             continue
 
-        values = (
-            _util.native_values_from(array) if isinstance(array, aa.Array2D) else array
-        )
-        if _is_changed_by_flip(values, mask=None if name == "PSF" else mask):
+        if _is_changed_by_flip(array, mask=None if name == "PSF" else mask):
             names.append(name)
 
     return names
 
 
-def _warn_without_orientation(names: list, sky_frame: str):
+def _warn_without_orientation(companions: Dict[str, object], mask: aa.Mask2D):
     """
-    Give one warning, at the caller of the function which calls this one, about the arrays
-    ``_names_without_orientation`` returns. None if there are none.
+    Give one warning about the arrays ``_names_without_orientation`` returns, at the line which
+    called the method that calls this function.
+
+    There is none if that line is in a PyAuto library: a saved setup, fit or twin is then read,
+    or the twins made the array themselves, and nobody paired it with the setup there.
     """
+    caller = sys._getframe(2).f_globals.get("__name__", "").split(".")[0]
+    if caller in _LIBRARIES:
+        return
+
+    names = _names_without_orientation(companions, mask=mask)
     if len(names) == 0:
         return
 
@@ -195,7 +225,7 @@ def _warn_without_orientation(names: list, sky_frame: str):
         else ("do", "they are", "they were", "They are")
     )
     warnings.warn(
-        f"The setup is in sky frame {sky_frame!r}, but the {' and '.join(names)} {does} not "
+        f"The setup is in sky frame {mask.sky_frame!r}, but the {' and '.join(names)} {does} not "
         f"say how {it} oriented, so nothing can check it. {itself} used as given, with the "
         f"first row at the north. If {was} read from a FITS file whose first row is the south, "
         f"{it} upside down: load the file with orientation='north_up' instead (e.g. with "
@@ -218,7 +248,6 @@ class ObservationSetup:
         exposure_time: Optional[float] = None,
         background_sky_level: Optional[float] = None,
         rows_native: bool = True,
-        orientation_warned: bool = False,
     ):
         """
         How a lens is observed: mask, PSF, observed noise map and sampling.
@@ -234,7 +263,8 @@ class ObservationSetup:
             The observed noise map (standard deviation per pixel) on ``mask``. It is
             the default noise of every twin (ruling R2). If ``mask`` is in a known sky
             frame, a noise map or PSF whose rows were never resolved raises an
-            ``OrientationException``, and one without an orientation gives a warning.
+            ``OrientationException``, and one without an orientation gives a warning,
+            unless it is the same upside down.
         pixel_scales, origin
             Default to the mask's values.
         over_sample_size_lp, over_sample_size_pixelization
@@ -251,9 +281,6 @@ class ObservationSetup:
             twin simulated on the grid share it, and the FITS writers write the
             ``PYROWS`` card only where it is ``True``. Defaults to ``True`` (a setup
             saved before it existed).
-        orientation_warned
-            Whether the warning about a noise map or PSF without an orientation was given
-            already, so that it is not repeated (e.g. when a saved setup is reloaded).
         """
         self.rows_native = bool(rows_native)
         mask = _copy(mask)
@@ -267,18 +294,9 @@ class ObservationSetup:
         mask.rows_native = self.rows_native
         self.mask = mask
 
-        kernel = getattr(psf, "kernel", None)
-        _check_companion_rows(
-            {"noise map": noise_map, "PSF": kernel}, sky_frame=mask.sky_frame
-        )
-        names = _names_without_orientation(
-            {"noise map": noise_map, "PSF": kernel}, mask=mask
-        )
-        if names:
-            if not orientation_warned:
-                _warn_without_orientation(names, sky_frame=mask.sky_frame)
-            # Only set if there is something to warn of, so that nothing else is saved with it.
-            self.orientation_warned = True
+        companions = {"noise map": noise_map, "PSF": getattr(psf, "kernel", None)}
+        _check_companion_rows(companions, mask=mask)
+        _warn_without_orientation(companions, mask=mask)
 
         self.psf = _copy(psf)
         self.noise_map = _copy(noise_map)
@@ -326,7 +344,7 @@ class ObservationSetup:
         """
         from autoarray.structures.arrays.orientation import rows_native_from
 
-        return cls(
+        setup = cls(
             mask=dataset.mask,
             psf=dataset.psf,
             noise_map=dataset.noise_map,
@@ -336,9 +354,15 @@ class ObservationSetup:
             exposure_time=exposure_time,
             background_sky_level=background_sky_level,
             rows_native=rows_native_from(dataset.data),
-            # They are those the data was observed or fitted with, not paired with it here.
-            orientation_warned=True,
         )
+        _warn_without_orientation(
+            {
+                "noise map": dataset.noise_map,
+                "PSF": getattr(dataset.psf, "kernel", None),
+            },
+            mask=setup.mask,
+        )
+        return setup
 
     @staticmethod
     def dataset_from_fit_directory(path: Union[str, Path]) -> aa.Imaging:
@@ -466,15 +490,14 @@ class ObservationSetup:
                     mask=mask, data_frame=self.sky_frame
                 )
         fields.update(overrides)
-        setup = ObservationSetup(**fields, orientation_warned=True)
-        names = _names_without_orientation(
+        setup = ObservationSetup(**fields)
+        _warn_without_orientation(
             {
                 "noise map": overrides.get("noise_map"),
                 "PSF": getattr(overrides.get("psf"), "kernel", None),
             },
             mask=setup.mask,
         )
-        _warn_without_orientation(names, sky_frame=setup.sky_frame)
         return setup
 
     @property
@@ -591,21 +614,13 @@ class ObservationSetup:
             without an orientation (e.g. an ndarray) gives a warning.
         """
         if noise_map is not None and noise_map is not self.noise_map:
-            _check_companion_rows({"noise map": noise_map}, sky_frame=self.sky_frame)
-            values = noise_map
-            if not isinstance(values, aa.Array2D):
-                values = self._native_from(values)
-            names = _names_without_orientation({"noise map": values}, mask=self.mask)
-            _warn_without_orientation(names, sky_frame=self.sky_frame)
-        return self._dataset_from(data=data, noise_map=noise_map)
+            if not isinstance(noise_map, aa.Array2D):
+                noise_map = self._native_from(noise_map)
+            _check_companion_rows({"noise map": noise_map}, mask=self.mask)
+            _warn_without_orientation({"noise map": noise_map}, mask=self.mask)
 
-    def _dataset_from(self, data, noise_map=None) -> aa.Imaging:
-        """
-        ``dataset_from`` without the warning, for a noise map the twins made themselves.
-        """
         self._check_data_frame(data)
         noise_map = self.noise_map if noise_map is None else noise_map
-        _check_companion_rows({"noise map": noise_map}, sky_frame=self.sky_frame)
         dataset = aa.Imaging(
             # The data (e.g. a twin simulated on the setup's grid) follows the grid's row order and sky frame.
             data=self._array_2d_from(

@@ -519,10 +519,19 @@ def test__north_up_setup__arrays_without_an_orientation__accepted_with_one_warni
         assert "the noise map does not say" in message
         assert np.array_equal(dataset.noise_map.native.array, np.where(setup.mask, 0.0, native))
 
-    # None once they are part of the setup. Only such a setup is saved with a note of that.
-    assert "orientation_warned" in al.to_dict(replaced)["arguments"]
-    assert "orientation_warned" not in al.to_dict(setup)["arguments"]
+    # The arrays of a dataset are passed with it.
+    dataset = al.Imaging(
+        data=data.native,
+        noise_map=north_up_dataset.noise_map.native,
+        psf=plain["psf"],
+        check_noise_map=False,
+    ).apply_mask(north_up_dataset.mask)
+    (message,), _ = _orientation_warnings_from(
+        lambda: al.twins.ObservationSetup.from_dataset(dataset)
+    )
+    assert "the PSF does not say" in message
 
+    # None once they are part of the setup.
     on_mask = plain["noise_map"].apply_mask(masked_imaging_7x7.mask)
     messages, replaced = _orientation_warnings_from(
         lambda: setup.with_(noise_map=on_mask, psf=plain["psf"])
@@ -584,3 +593,113 @@ def test__north_up_fit_with_a_psf_without_an_orientation__read_without_a_warning
         al.twins.SimulatedTwin.from_directory(tmp_path / "twin")
 
     assert _orientation_warnings_from(read_and_simulate)[0] == []
+
+
+def _dataset_with_native_companions_from(dataset, directory, noise_map, kernel):
+    """
+    `dataset` with a noise map and PSF loaded with `orientation="native"` from files of another tool.
+    """
+    directory.mkdir()
+    fits.PrimaryHDU(noise_map).writeto(directory / "noise_map.fits")
+    fits.PrimaryHDU(kernel).writeto(directory / "psf.fits")
+    kwargs = dict(orientation="native", pixel_scales=dataset.pixel_scales)
+
+    return al.Imaging(
+        data=dataset.data.native,
+        noise_map=al.Array2D.from_fits(file_path=directory / "noise_map.fits", **kwargs),
+        psf=al.Convolver(
+            kernel=al.Array2D.from_fits(file_path=directory / "psf.fits", **kwargs)
+        ),
+        check_noise_map=False,
+    ).apply_mask(dataset.mask)
+
+
+def test__north_up_observation__unresolved_rows_which_are_the_same_upside_down__accepted(
+    north_up_dataset, tracer_x2_plane_7x7, tmp_path
+):
+    """
+    A round PSF without a WCS can only be loaded with an explicit orientation, and none of them can be wrong.
+    """
+    y, x = np.mgrid[-1:2, -1:2]
+    kernel = np.exp(-(x**2 + y**2) / 3.0)
+    kernel /= np.sum(kernel)
+    # Computed or normalized numerically, it differs in the last digits.
+    kernel[0] *= 1.0 + 1.0e-12
+
+    dataset = _dataset_with_native_companions_from(
+        north_up_dataset, tmp_path / "files", noise_map=np.full((7, 7), 2.0), kernel=kernel
+    )
+
+    def use_of_the_dataset():
+        setup = _setup_from(dataset)
+        assert setup.sky_frame == "north_up"
+        assert setup.with_(psf=dataset.psf).psf.kernel.native.array == pytest.approx(kernel)
+        setup.dataset_from(data=dataset.data, noise_map=dataset.noise_map)
+        al.from_dict(al.to_dict(setup))
+
+        paths = _fit_paths_from(dataset, tracer_x2_plane_7x7, tmp_path / "fits")
+        reference = al.twins.ReferenceModel.from_fit_directory(
+            paths.output_path, lens_id="round_psf"
+        )
+        reference.output_to(tmp_path / "reference")
+        al.twins.ReferenceModel.from_directory(tmp_path / "reference")
+        al.twins.Twin.baseline(reference).simulate(seed=1).output_to(tmp_path / "twin")
+        al.twins.SimulatedTwin.from_directory(tmp_path / "twin")
+
+    assert _orientation_warnings_from(use_of_the_dataset)[0] == []
+
+
+def test__north_up_fit_with_unresolved_companions__opened_as_the_message_says(
+    north_up_dataset, companions, tracer_x2_plane_7x7, tmp_path
+):
+    from autolens.twins.setup import _copy
+
+    plain = companions["plain"]
+    dataset = _dataset_with_native_companions_from(
+        north_up_dataset,
+        tmp_path / "files",
+        noise_map=plain["noise_map"].native.array,
+        kernel=plain["psf"].kernel.native.array,
+    )
+    paths = _fit_paths_from(dataset, tracer_x2_plane_7x7, tmp_path / "fits")
+
+    with pytest.raises(al.exc.OrientationException, match="dataset_from_fit_directory"):
+        al.twins.ReferenceModel.from_fit_directory(paths.output_path, lens_id="lens")
+
+    # A setup which an earlier version saved from this fit cannot be opened either.
+    setup = _setup_from(north_up_dataset)
+    setup.psf = _copy(dataset.psf)
+    with pytest.raises(al.exc.OrientationException, match="make it again"):
+        al.from_dict(al.to_dict(setup))
+
+    dataset = al.twins.ObservationSetup.dataset_from_fit_directory(paths.output_path)
+    noise_map, psf = dataset.noise_map, dataset.psf
+    pixel_scales = dataset.pixel_scales
+
+    messages, setup = _orientation_warnings_from(
+        lambda: al.twins.ObservationSetup(
+            mask=dataset.mask,
+            noise_map=al.Array2D(values=noise_map.native.array, mask=dataset.mask),
+            psf=al.Convolver(
+                kernel=al.Array2D.no_mask(
+                    values=psf.kernel.native.array, pixel_scales=pixel_scales
+                )
+            ),
+            over_sample_size_lp=dataset.grids.lp.over_sample_size,
+            over_sample_size_pixelization=dataset.grids.pixelization.over_sample_size,
+        )
+    )
+    assert len(messages) == 1
+
+    reference = al.twins.ReferenceModel(
+        tracer=tracer_x2_plane_7x7, setup=setup, provenance={"lens_id": "lens"}
+    )
+    simulated = al.twins.Twin.baseline(reference).simulate(seed=1)
+    simulated.output_to(tmp_path / "twin")
+    reloaded = al.twins.SimulatedTwin.from_directory(tmp_path / "twin")
+
+    assert np.array_equal(reloaded.dataset.data.array, simulated.dataset.data.array)
+    assert np.array_equal(reloaded.dataset.noise_map.array, dataset.noise_map.array)
+    assert np.array_equal(
+        reloaded.dataset.psf.kernel.native.array, dataset.psf.kernel.native.array
+    )
