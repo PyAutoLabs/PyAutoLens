@@ -116,6 +116,21 @@ def test__evidence_terms__match_hand_computed_dense_formulation(interferometer_7
     assert np.isfinite(evidence)
 
 
+@pytest.mark.filterwarnings("error::DeprecationWarning")
+def test__regularization_matrix__dense_block_diagonal(interferometer_7):
+    fit = fit_from(interferometer_7, use_sparse_operator=False)
+
+    matrix = fit.regularization_matrix
+    src, dpsi = fit.src_regularization_matrix, fit.dpsi_regularization_matrix
+    n = src.shape[0]
+
+    assert type(matrix) is np.ndarray
+    assert matrix.shape == (n + dpsi.shape[0],) * 2
+    np.testing.assert_array_equal(matrix[:n, :n], src)
+    np.testing.assert_array_equal(matrix[n:, n:], dpsi)
+    assert not matrix[:n, n:].any() and not matrix[n:, :n].any()
+
+
 def test__evidence__source_log_det_is_that_of_an_ordinary_fit(interferometer_7):
     fit = fit_from(interferometer_7, use_sparse_operator=False)
     fit.log_evidence

@@ -16,7 +16,7 @@ https://github.com/caoxiaoyue/potential_correction_paper.
 from typing import Optional
 
 import numpy as np
-from scipy.sparse import block_diag
+from scipy.sparse import block_diag, coo_matrix
 from scipy.spatial import Delaunay
 
 import autoarray as aa
@@ -504,8 +504,13 @@ class FitDpsiSrcImaging:
     @property
     def regularization_matrix(self):
         if not hasattr(self, "reg_mat"):
+            # A sparse matrix among the inputs keeps the output one. For dense inputs only, SciPy warns that it will
+            # return a sparse array instead.
             self.reg_mat = block_diag(
-                [self.src_regularization_matrix, self.dpsi_regularization_matrix]
+                [
+                    coo_matrix(self.src_regularization_matrix),
+                    self.dpsi_regularization_matrix,
+                ]
             )
         return self.reg_mat
 
