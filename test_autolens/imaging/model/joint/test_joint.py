@@ -347,44 +347,62 @@ def test__one_dataset__jax__equals_analysis_imaging():
     assert _rel(value, expected) <= 1.0e-8
 
 
-@pytest.mark.parametrize(
-    "kind",
-    ["one_band", "colour", "rectangular", "rectangular_colour", "light_and_mass_bands"],
-)
-def test__jax__three_exposures__equal_numpy_and_do_not_retrace(kind):
+JAX_KINDS = [
+    "one_band",
+    "colour",
+    "rectangular",
+    "rectangular_colour",
+    "light_and_mass_bands",
+]
+
+
+@pytest.fixture(name="jax_subprocess", scope="module")
+def make_jax_subprocess():
     """
-    Run in a subprocess: `register_model` registers `Galaxy` and the profiles as pytrees, which JAX cannot undo and
-    which breaks the `PointSolver` tests run after it (see `test_analysis_point_gradient_mode.py`).
+    Every kind of `test__jax__three_exposures__in_this_process`, run by one subprocess: starting it costs as much as the
+    checks of a kind.
+
+    They need a subprocess because `register_model` registers `Galaxy` and the profiles as pytrees, which JAX cannot
+    undo and which breaks the `PointSolver` tests run after it (see `test_analysis_point_gradient_mode.py`).
     """
     pytest.importorskip("jax")
 
-    result = subprocess.run(
+    return subprocess.run(
         [
             sys.executable,
             "-c",
-            f"import sys, pytest; sys.exit(pytest.main(['-q', '-p', 'no:cacheprovider', "
+            f"import sys, pytest; sys.exit(pytest.main(['-q', '-rA', '-p', 'no:cacheprovider', "
             f"{__file__ + '::test__jax__three_exposures__in_this_process'!r}]))",
         ],
         capture_output=True,
         text=True,
-        env={**os.environ, "PYAUTO_TEST_JOINT_JAX": kind},
+        env={**os.environ, "PYAUTO_TEST_JOINT_JAX": "1"},
     )
 
-    assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
-    assert "1 passed" in result.stdout
+
+@pytest.mark.parametrize("kind", JAX_KINDS)
+def test__jax__three_exposures__equal_numpy_and_do_not_retrace(kind, jax_subprocess):
+    passed = [
+        line
+        for line in jax_subprocess.stdout.splitlines()
+        if line.startswith("PASSED ") and line.endswith(f"[{kind}]")
+    ]
+
+    assert len(passed) == 1, (
+        jax_subprocess.stdout[-4000:] + jax_subprocess.stderr[-4000:]
+    )
 
 
 @pytest.mark.skipif(
     "PYAUTO_TEST_JOINT_JAX" not in os.environ,
     reason="run in a subprocess by test__jax__three_exposures__equal_numpy_and_do_not_retrace",
 )
-def test__jax__three_exposures__in_this_process():
+@pytest.mark.parametrize("kind", JAX_KINDS)
+def test__jax__three_exposures__in_this_process(kind):
     jax = pytest.importorskip("jax")
     import jax.numpy as jnp
 
     from autofit.jax.pytrees import enable_pytrees, register_model
-
-    kind = os.environ["PYAUTO_TEST_JOINT_JAX"]
 
     if "rectangular" in kind:
         base = _base_model(
@@ -414,16 +432,21 @@ def test__jax__three_exposures__in_this_process():
 
     traces = []
 
-    def fit_from(vector):
+    def fit_and_value_from(vector):
         traces.append(1)
-        return analysis.fit_from(model.instance_from_vector(vector=vector, xp=jnp))
+        instance = model.instance_from_vector(vector=vector, xp=jnp)
+        return (
+            analysis.fit_from(instance),
+            analysis.log_likelihood_function(instance),
+        )
 
-    jitted = jax.jit(fit_from)
+    # One program for both, whose calculations are the same, takes half as long to compile as one for each.
+    jitted = jax.jit(fit_and_value_from)
 
     vector = np.asarray(model.physical_values_from_prior_medians)
 
     # The whole fit crosses the `jax.jit` boundary, then is evaluated outside of it.
-    fit = jitted(jnp.asarray(vector))
+    fit, value = jitted(jnp.asarray(vector))
     jitted(jnp.asarray(vector * 1.01))
 
     assert len(traces) == 1
@@ -432,11 +455,6 @@ def test__jax__three_exposures__in_this_process():
     expected = analysis_np.log_likelihood_function(
         model.instance_from_vector(vector=vector)
     )
-    value = jax.jit(
-        lambda v: analysis.log_likelihood_function(
-            model.instance_from_vector(vector=v, xp=jnp)
-        )
-    )(jnp.asarray(vector))
 
     assert _rel(value, expected) <= 1.0e-6
     assert _rel(fit.log_evidence, expected) <= 1.0e-6
