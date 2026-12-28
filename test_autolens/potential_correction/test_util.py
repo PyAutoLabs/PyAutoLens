@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 from scipy.sparse import csr_matrix
 
+import autoarray as aa
 import autolens as al
 from autolens.potential_correction import util as pc_util
 
@@ -231,7 +232,7 @@ def test__source_constant_mode_from__two_free_levels__raises():
         constant_mode_blocks=((0, 2), (2, 3)),
     )
 
-    with pytest.raises(al.exc.InversionException, match="2 pixelizations"):
+    with pytest.raises(aa.exc.PixelizationException, match="2 pixelizations"):
         pc_util.source_constant_mode_from(inversion=inversion)
 
     # Only one of them is free.

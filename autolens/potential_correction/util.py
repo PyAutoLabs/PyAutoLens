@@ -236,9 +236,11 @@ def source_constant_mode_from(inversion) -> np.ndarray:
     (`dense_util.source_constant_mode_from` can only use the rounded entries of the matrix). Parameters without such a
     scheme, for example those of a linear light profile, are not in the mode.
 
-    Raises an `InversionException` if the levels of two or more meshes are free (the lens galaxy has a pixelization too).
-    Uniform sources give the same image whichever mesh they are on, so the data cannot tell the levels apart, and the
-    evidence of the joint system is not defined.
+    Raises an `autoarray.exc.PixelizationException` if the levels of two or more meshes are free (the lens galaxy has a
+    pixelization too). Uniform sources give the same image whichever mesh they are on, so the data cannot tell the
+    levels apart, and the evidence of the joint system is not defined. This follows from the composition of the model,
+    so a search must stop: the exception is neither the `InversionException` which the analyses turn into a very low
+    likelihood nor a `FitException`, which makes a search sample the model again.
     """
     in_mode = np.zeros(inversion.regularization_matrix.shape[0], dtype=bool)
     free_levels = 0
@@ -249,7 +251,7 @@ def source_constant_mode_from(inversion) -> np.ndarray:
         free_levels += int(np.any(in_mode[block]))
 
     if free_levels > 1:
-        raise exc.InversionException(
+        raise exc.PixelizationException(
             f"A potential correction fit reconstructs one source, but its inversion has {free_levels} "
             f"pixelizations whose regularization leaves the overall level free (e.g. Constant or "
             f"Adapt), which the data cannot tell apart. Remove the pixelization of the lens galaxy, "

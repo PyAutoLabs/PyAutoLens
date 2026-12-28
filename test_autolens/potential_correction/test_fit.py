@@ -3,6 +3,7 @@ import pytest
 from scipy.sparse import csr_matrix
 
 import autoarray as aa
+import autofit as af
 import autolens as al
 from autolens.potential_correction.fit import FitDpsiImaging, FitDpsiSrcImaging
 from autolens.potential_correction.pixelization import DpsiLinearObj
@@ -227,46 +228,101 @@ def test__fit_dpsi_src_imaging__source_log_det_is_that_of_an_ordinary_fit(
     assert float(result["evidence"]) == pytest.approx(evidence, abs=1.0e-6)
 
 
-def test__fit_dpsi_src_imaging__lens_has_a_pixelization_too__clear_error(
-    masked_imaging_7x7,
-):
+def _analysis_with_lens_pixelization_from(kind, masked_imaging, interferometer):
     pixelization = al.Pixelization(
         mesh=al.mesh.RectangularUniform(shape=(3, 3)),
         regularization=al.reg.Constant(coefficient=1.0),
     )
-    lens = al.Galaxy(
-        redshift=0.5,
-        mass=al.mp.IsothermalSph(centre=(0.0, 0.0), einstein_radius=1.0),
-        pixelization=pixelization,
-    )
-    dpsi_pixelization = al.pc.DpsiPixelization(
-        mesh=al.pc.RegularDpsiMesh(factor=1),
-        regularization=aa.reg.CurvatureMask(coefficient=1.0),
+    kwargs = dict(
+        lens_start=al.Galaxy(
+            redshift=0.5,
+            mass=al.mp.IsothermalSph(centre=(0.0, 0.0), einstein_radius=1.0),
+            pixelization=pixelization,
+        ),
+        settings_inversion=al.Settings(use_positive_only_solver=False),
     )
     source_start = al.pc.AnalyticSrcFactory(
         source_galaxy=al.Galaxy(redshift=1.0, bulge=al.lp.SersicSph())
     )
-    settings = al.Settings(use_positive_only_solver=False)
 
-    fit = al.pc.FitDpsiSrcImaging(
-        masked_imaging=masked_imaging_7x7,
-        lens_start=lens,
-        source_start=source_start,
-        dpsi_pixelization=dpsi_pixelization,
-        src_pixelization=pixelization,
-        settings_inversion=settings,
-    )
-    with pytest.raises(al.exc.InversionException, match="2 pixelizations"):
-        fit.log_evidence
+    if kind == "imaging":
+        return al.pc.DpsiSrcInvAnalysis(
+            masked_imaging=masked_imaging, source_start=source_start, **kwargs
+        )
+    if kind == "imaging_iterative":
+        return al.pc.IterDpsiSrcInvAnalysis(
+            masked_imaging=masked_imaging, n_iter=2, **kwargs
+        )
+    if kind == "interferometer":
+        return al.pc.DpsiSrcInvInterferometerAnalysis(
+            dataset=interferometer,
+            source_start=source_start,
+            use_sparse_operator=False,
+            **kwargs,
+        )
 
-    # A search is given the likelihood of a failed inversion.
-    analysis = al.pc.DpsiSrcInvAnalysis(
-        masked_imaging=masked_imaging_7x7,
-        lens_start=lens,
-        source_start=source_start,
-        settings_inversion=settings,
+    jnp = pytest.importorskip("jax.numpy")
+
+    if kind == "imaging_iterative_jax":
+        return al.pc.IterDpsiSrcInvAnalysis(
+            masked_imaging=masked_imaging, n_iter=2, xp=jnp, **kwargs
+        )
+
+    dataset = interferometer.apply_sparse_operator()
+
+    if kind == "interferometer_jax":
+        return al.pc.DpsiSrcInvInterferometerAnalysis(
+            dataset=dataset, source_start=source_start, **kwargs
+        )
+    return al.pc.IterDpsiSrcInvInterferometerAnalysis(
+        dataset=dataset, n_iter=2, **kwargs
     )
-    instance = al.pc.DpsiSrcPixelization(
-        dpsi_pixelization=dpsi_pixelization, src_pixelization=pixelization
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "imaging",
+        "imaging_iterative",
+        "imaging_iterative_jax",
+        "interferometer",
+        "interferometer_jax",
+        "interferometer_iterative_jax",
+    ],
+)
+def test__analysis__lens_has_a_pixelization_too__stops_the_search(
+    kind, masked_imaging_7x7, interferometer_7
+):
+    """
+    The evidence is not defined for any parameters of such a model, so it is neither given the likelihood of a failed
+    inversion nor sampled again.
+    """
+    from autofit.non_linear.fitness import Fitness
+
+    analysis = _analysis_with_lens_pixelization_from(
+        kind, masked_imaging=masked_imaging_7x7, interferometer=interferometer_7
     )
-    assert analysis.log_likelihood_function(instance=instance) == -1.0e8
+    model = af.Model(
+        al.pc.DpsiSrcPixelization,
+        dpsi_pixelization=af.Model(
+            al.pc.DpsiPixelization,
+            mesh=af.Model(al.pc.RegularDpsiMesh, factor=1),
+            regularization=af.Model(
+                aa.reg.CurvatureMask,
+                coefficient=af.UniformPrior(lower_limit=0.5, upper_limit=1.5),
+            ),
+        ),
+        src_pixelization=al.Pixelization(
+            mesh=al.mesh.RectangularUniform(shape=(3, 3)),
+            regularization=al.reg.Constant(coefficient=1.0),
+        ),
+    )
+
+    with pytest.raises(aa.exc.PixelizationException, match="2 pixelizations"):
+        analysis.log_likelihood_function(instance=model.instance_from_prior_medians())
+
+    # What a search calls: it samples the model again if a `FitException` is raised.
+    fitness = Fitness(model=model, analysis=analysis, paths=None)
+
+    with pytest.raises(aa.exc.PixelizationException, match="2 pixelizations"):
+        fitness([1.0])
