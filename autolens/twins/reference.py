@@ -15,7 +15,7 @@ from autonerves.dictable import from_json, output_to_json
 
 from autolens.twins import _util
 from autolens.twins._util import Frozen
-from autolens.twins.setup import ObservationSetup
+from autolens.twins.setup import ObservationSetup, ReadingSavedFiles
 
 PROVENANCE_DEFAULTS = {
     "lens_id": None,
@@ -206,9 +206,11 @@ class ReferenceModel(Frozen):
         directory = Path(directory)
         with open(directory / "provenance.json") as f:
             provenance = json.load(f)
+        with ReadingSavedFiles():
+            setup = from_json(file_path=directory / "setup" / "setup.json")
         return cls(
             tracer=from_json(file_path=directory / "tracer.json"),
-            setup=from_json(file_path=directory / "setup" / "setup.json"),
+            setup=setup,
             provenance=provenance,
         )
 

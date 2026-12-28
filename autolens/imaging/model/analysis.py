@@ -19,11 +19,8 @@ import autoarray as aa
 import autofit as af
 import autogalaxy as ag
 
-from autonerves.fitsable import hdu_list_for_output_from
-from autoarray.structures.arrays.orientation import stamp_sky_frames
-
-from autogalaxy.analysis.analysis.dataset import dataset_sky_frame_list_from
 from autogalaxy.analysis.setup_util import SETUP_DEFAULT
+from autogalaxy.imaging.model.analysis import dataset_hdu_list_from
 
 from autolens.analysis.analysis.dataset import AnalysisDataset
 from autolens.analysis.analysis.setup import raise_if_setup_unresolved
@@ -265,7 +262,7 @@ class AnalysisImaging(AnalysisDataset):
     def save_attributes(self, paths: af.AbstractPaths):
         """
         Before the non-linear search begins, output the imaging ``dataset.fits``
-        to the ``image`` folder. The write is unconditional (it is not gated on any
+        to the ``image`` folder (see ``dataset_hdu_list_from``). The write is unconditional (it is not gated on any
         visualization setting) but is skipped if the file already exists, so a resumed
         search does not rewrite it.
 
@@ -275,52 +272,9 @@ class AnalysisImaging(AnalysisDataset):
         """
         super().save_attributes(paths=paths)
 
-        image_list = [
-            self.dataset.data.native_for_fits,
-            self.dataset.noise_map.native_for_fits,
-            self.dataset.psf.kernel.native_for_fits,
-            self.dataset.grids.lp.over_sample_size.native_for_fits.astype("float"),
-            self.dataset.grids.pixelization.over_sample_size.native_for_fits.astype(
-                "float"
-            ),
-        ]
-
-        hdu_list = hdu_list_for_output_from(
-            values_list=[image_list[0].mask.astype("float")] + image_list,
-            ext_name_list=[
-                "mask",
-                "data",
-                "noise_map",
-                "psf",
-                "over_sample_size_lp",
-                "over_sample_size_pixelization",
-            ],
-            header_dict=self.dataset.mask.header_dict,
-            rows_native=self._dataset_rows_native_list(),
+        self._save_dataset_fits(
+            paths=paths, hdu_list=dataset_hdu_list_from(self.dataset)
         )
-        # Each HDU records a known sky frame (``PYFRAME``), restored by the aggregator; none for an unknown frame.
-        stamp_sky_frames(hdu_list, dataset_sky_frame_list_from(self.dataset))
-
-        self._save_dataset_fits(paths=paths, hdu_list=hdu_list)
-
-    def _dataset_rows_native_list(self):
-        """
-        The row order (``PYROWS``) of each HDU of ``dataset.fits``: mask, data, noise-map and PSF from their own
-        provenance, and the over-sampling arrays (built on the data's grid) following the data. An array loaded
-        with ``orientation="native"`` from another tool's file is written without the card.
-        """
-        from autoarray.structures.arrays.orientation import rows_native_from
-
-        data_rows_native = rows_native_from(self.dataset.data)
-
-        return [
-            rows_native_from(self.dataset.mask),
-            data_rows_native,
-            rows_native_from(self.dataset.noise_map),
-            rows_native_from(self.dataset.psf.kernel),
-            data_rows_native,
-            data_rows_native,
-        ]
 
     @staticmethod
     def _register_fit_imaging_pytrees() -> None:

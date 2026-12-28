@@ -114,3 +114,12 @@ def test__evidence_terms__match_hand_computed_dense_formulation(interferometer_7
         rel=1e-10,
     )
     assert np.isfinite(evidence)
+
+
+def test__evidence__source_log_det_is_that_of_an_ordinary_fit(interferometer_7):
+    fit = fit_from(interferometer_7, use_sparse_operator=False)
+    fit.log_evidence
+
+    assert 2.0 * fit.log_det_reg_term_src == pytest.approx(
+        fit.src_fit.inversion.log_det_regularization_matrix_term, abs=1.0e-8
+    )

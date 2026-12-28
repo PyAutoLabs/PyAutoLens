@@ -294,7 +294,8 @@ class IterFitDpsiSrcImaging:
             else None
         )
         self._src_regularization = self.src_pixelization.regularization
-        self.src_reg_mat = pc_util.source_regularization_matrix_from(
+        self.src_reg_mat = src_fit.inversion.regularization_matrix
+        self.src_constant_mode = pc_util.source_constant_mode_from(
             inversion=src_fit.inversion
         )
         self.src_map_mat = src_fit.inversion.operated_mapping_matrix
@@ -641,6 +642,7 @@ class IterFitDpsiSrcImaging:
                 src_reg_matrix=self.src_reg_mat,
                 dpsi_reg_matrix=self.dpsi_regularization_matrix,
                 xp=xp,
+                src_constant_mode=self.src_constant_mode,
             )
         )
 

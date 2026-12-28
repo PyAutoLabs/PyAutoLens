@@ -1482,6 +1482,46 @@ def test__aggregator__rebuilds_the_max_likelihood_joint_fit(
         assert _rel(fit.source_reconstruction_dict[band], reconstruction) <= 1.0e-8
 
 
+def test__aggregator__dataset_without_psf(tmp_path, monkeypatch):
+    model = _joint_model(_base_model(kind="parametric"), total=2)
+
+    dataset = _imaging()
+    without_psf = al.Imaging(data=dataset.data, noise_map=dataset.noise_map)
+
+    analysis = _joint_analysis([dataset, without_psf], adapt=False)
+
+    result, aggregator = _search_output(tmp_path, monkeypatch, analysis, model)
+
+    ((fit,),) = al.agg.FitImagingJointAgg(
+        aggregator=aggregator
+    ).max_log_likelihood_gen_from()
+
+    assert fit.dataset_list[0].psf is not None
+    assert fit.dataset_list[1].psf is None
+    assert fit.log_likelihood == pytest.approx(
+        result.max_log_likelihood_fit.log_likelihood, rel=1.0e-8
+    )
+
+
+@pytest.mark.parametrize("kind", ["pixelized", "linear", "parametric"])
+def test__modify_before_fit__dataset_without_psf__linear_model_raises(kind):
+    model = _joint_model(_base_model(kind=kind), total=2)
+
+    dataset = _imaging()
+    without_psf = al.Imaging(data=dataset.data, noise_map=dataset.noise_map)
+
+    _joint_analysis([dataset, dataset]).modify_before_fit(paths=None, model=model)
+
+    analysis = _joint_analysis([dataset, without_psf])
+
+    if kind == "parametric":
+        analysis.modify_before_fit(paths=None, model=model)
+        return
+
+    with pytest.raises(al.exc.AnalysisException, match="dataset 1.*without a PSF"):
+        analysis.modify_before_fit(paths=None, model=model)
+
+
 def test__aggregator__fit_which_is_not_joint_raises():
     fit = SimpleNamespace(
         children=[], instance=af.ModelInstance(), value=lambda name: None

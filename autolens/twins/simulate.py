@@ -17,7 +17,7 @@ from autonerves.dictable import from_dict, from_json, output_to_json, to_dict
 from autolens.twins import _util
 from autolens.twins._util import Frozen
 from autolens.twins.reference import ReferenceModel
-from autolens.twins.setup import ObservationSetup
+from autolens.twins.setup import ObservationSetup, ReadingSavedFiles
 from autolens.twins.twin import Twin
 
 logger = logging.getLogger(__name__)
@@ -211,9 +211,14 @@ class SimulatedTwin(Frozen):
         reference setup); otherwise it is rebuilt from the embedded provenance, the
         stored reference tracer (or the truth tracer, when they are the same) and
         the stored reference setup (or the twin setup).
-        """
-        directory = Path(directory)
 
+        A twin saved with a noise map or PSF whose rows were never resolved gives a warning.
+        """
+        with ReadingSavedFiles():
+            return cls._from_directory(Path(directory))
+
+    @classmethod
+    def _from_directory(cls, directory: Path) -> "SimulatedTwin":
         with open(directory / "twin.json") as f:
             twin_json = json.load(f)
 
@@ -246,7 +251,9 @@ class SimulatedTwin(Frozen):
             pixel_scales=setup.mask.pixel_scales,
             origin=setup.mask.origin,
             header=aa.Header.from_row_card(
-                hdu_header=header_obj_from(file_path=directory / "noise_map.fits", hdu=0),
+                hdu_header=header_obj_from(
+                    file_path=directory / "noise_map.fits", hdu=0
+                ),
                 restore_sky_frame=True,
             ),
         )
@@ -266,7 +273,8 @@ def dataset_via_setup_from(setup: ObservationSetup, data, noise_map) -> aa.Imagi
     ``setup.dataset_from(data, noise_map)``; the reload hook ``SimulatedTwin.dict``
     points ``al.from_dict`` at.
     """
-    return setup.dataset_from(data=data, noise_map=noise_map)
+    with ReadingSavedFiles():
+        return setup.dataset_from(data=data, noise_map=noise_map)
 
 
 def _canonical(obj) -> str:

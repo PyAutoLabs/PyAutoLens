@@ -313,7 +313,8 @@ class IterFitDpsiSrcInterferometer:
             else None
         )
         self._src_regularization = self.src_pixelization.regularization
-        self.src_reg_mat = pc_util.source_regularization_matrix_from(
+        self.src_reg_mat = src_fit.inversion.regularization_matrix
+        self.src_constant_mode = pc_util.source_constant_mode_from(
             inversion=src_fit.inversion
         )
 
@@ -441,6 +442,16 @@ class IterFitDpsiSrcInterferometer:
         reg = 0.5 * float(x @ (R @ x))
         return chi2 + reg, chi2, reg
 
+    @property
+    def _src_eigenvalues(self) -> int:
+        """
+        The number of non-zero eigenvalues of the source regularization
+        matrix: one less than its size if it leaves the level of the source
+        free. A strength multiplier enters its (pseudo-)determinant this many
+        times.
+        """
+        return self.src_reg_mat.shape[0] - int(np.any(self.src_constant_mode))
+
     def _effective_regularization(self):
         """The block-diagonal regularization at the current strength scales."""
         a_s, a_d = self.reg_scales
@@ -460,7 +471,9 @@ class IterFitDpsiSrcInterferometer:
         R_s = dense_util.as_dense(self.src_reg_mat)
         R_d = np.asarray(self.dpsi_regularization_matrix)
         n_d = R_d.shape[0]
-        logdet_Rs = pc_util.log_det_mat(R_s, sparse=False)
+        logdet_Rs = pc_util.log_det_source_from(
+            src_reg_matrix=R_s, src_constant_mode=self.src_constant_mode, sparse=False
+        )
         try:
             logdet_Rd = pc_util.log_det_mat(R_d, sparse=False)
         except np.linalg.LinAlgError:
@@ -471,23 +484,27 @@ class IterFitDpsiSrcInterferometer:
         for a_s in candidates * self.reg_scales[0]:
             for a_d in candidates * self.reg_scales[1]:
                 R = dense_util.dense_block_diag_from(a_s * R_s, a_d * R_d)
-                curve = F + R
+                source_level = dense_util.source_level_from(
+                    F, R, self.src_constant_mode
+                )
                 try:
-                    L_chol = np.linalg.cholesky(curve)
+                    L_chol = np.linalg.cholesky(source_level.matrix)
                 except np.linalg.LinAlgError:
                     continue
                 from scipy.linalg import cho_solve
 
-                x = cho_solve((L_chol, True), D)
+                x = source_level.solution_from(
+                    cho_solve((L_chol, True), source_level.data_vector_from(D))
+                )
                 logdet_curve = 2.0 * float(np.sum(np.log(np.diag(L_chol))))
                 chi2 = (
                     self.data_weighted_norm
                     - 2.0 * float(x[:n_s] @ D[:n_s])
                     + float(x[:n_s] @ (F[:n_s, :n_s] @ x[:n_s]))
                 )
-                reg_pen = float(x @ (R @ x))
+                reg_pen = float(source_level.regularization_term_from(x, R))
                 evidence = 0.5 * (
-                    (n_s * np.log(a_s) + logdet_Rs)
+                    (self._src_eigenvalues * np.log(a_s) + logdet_Rs)
                     + (n_d * np.log(a_d) + logdet_Rd)
                     - logdet_curve
                     - chi2
@@ -715,15 +732,14 @@ class IterFitDpsiSrcInterferometer:
             - 2.0 * float(s_vec @ D[:n_s_split])
             + float(s_vec @ (F[:n_s_split, :n_s_split] @ s_vec))
         )
-        reg_val = float(x @ (R @ x))
+        source_level = dense_util.source_level_from(F, R, self.src_constant_mode)
+        reg_val = float(source_level.regularization_term_from(x, R))
 
         a_s, a_d = self.reg_scales
-        n_src = self.src_reg_mat.shape[0]
         n_dpsi = np.asarray(self.dpsi_regularization_matrix).shape[0]
-        logdet_Rs = (
-            pc_util.log_det_mat(self.src_reg_mat, sparse=True)
-            + n_src * np.log(a_s)
-        )
+        logdet_Rs = pc_util.log_det_source_from(
+            src_reg_matrix=self.src_reg_mat, src_constant_mode=self.src_constant_mode
+        ) + self._src_eigenvalues * np.log(a_s)
         try:
             sign, logdet_Rd = np.linalg.slogdet(
                 np.asarray(self.dpsi_regularization_matrix)
@@ -738,7 +754,7 @@ class IterFitDpsiSrcInterferometer:
             )
         logdet_Rd = logdet_Rd + n_dpsi * np.log(a_d)
 
-        sign, logdet_H = np.linalg.slogdet(F + R)
+        sign, logdet_H = np.linalg.slogdet(source_level.matrix)
         if sign != 1:
             raise np.linalg.LinAlgError(
                 "The curvature+regularization matrix is not positive definite."

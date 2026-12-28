@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 from scipy.sparse import csr_matrix
 
+import autoarray as aa
 import autolens as al
 from autolens.potential_correction import util as pc_util
 
@@ -192,48 +193,54 @@ def test__arc_mask_from__keeps_large_islands_drops_small_ones():
     assert not mask[5, 10]
 
 
-def test__source_regularization_matrix_from__adds_jitter_only_where_the_level_is_free():
-    """
-    The evidences use the ordinary determinant of the source matrix, which is zero for a smoothness matrix whose rows sum
-    to zero. Its value must not depend on whether the regularization scheme adds a diagonal jitter itself.
-    """
+def test__source_constant_mode_from__only_pixels_whose_scheme_leaves_the_level_free():
     from types import SimpleNamespace
 
-    smooth = 1.0e-6 * np.array([[1.0, -1.0, 0.0], [-1.0, 2.0, -1.0], [0.0, -1.0, 1.0]])
-
-    free = SimpleNamespace(
-        regularization_matrix=smooth,
-        regularization_row_sums=np.zeros(3),
-        constant_mode_blocks=((0, 3),),
-        _xp=np,
-    )
-    matrix = pc_util.source_regularization_matrix_from(inversion=free)
-
-    assert matrix == pytest.approx(smooth + 1.0e-8 * np.eye(3), rel=1.0e-12)
-    assert np.isfinite(np.linalg.slogdet(matrix)[1])
-
-    held = SimpleNamespace(
-        regularization_matrix=smooth + 1.0e-8 * np.eye(3),
-        regularization_row_sums=np.full(3, 1.0e-8),
-        constant_mode_blocks=((0, 3),),
-        _xp=np,
+    inversion = SimpleNamespace(
+        regularization_matrix=np.zeros((5, 5)),
+        regularization_row_sums=np.array([0.0, 0.0, 0.0, 0.0, 2.0]),
+        constant_mode_blocks=((1, 4),),
     )
 
-    assert (
-        pc_util.source_regularization_matrix_from(inversion=held)
-        == held.regularization_matrix
-    ).all()
+    # The first parameter has no smoothness scheme and the last is a pixel without neighbors.
+    assert pc_util.source_constant_mode_from(inversion=inversion).tolist() == [
+        False,
+        True,
+        True,
+        True,
+        False,
+    ]
 
-    # A linear light profile before the source has a row sum of zero too, but is not regularized.
-    matrix = np.zeros((4, 4))
-    matrix[1:, 1:] = smooth
-    with_light = SimpleNamespace(
-        regularization_matrix=matrix,
-        regularization_row_sums=np.zeros(4),
-        constant_mode_blocks=((1, 3),),
-        _xp=np,
+    # A constraint on the level too weak to be seen in the rounded matrix.
+    inversion.regularization_row_sums = np.full(5, 1.0e-30)
+    assert not pc_util.source_constant_mode_from(inversion=inversion).any()
+
+    kernel = SimpleNamespace(
+        regularization_matrix=np.eye(5),
+        regularization_row_sums=None,
+        constant_mode_blocks=(),
+    )
+    assert not pc_util.source_constant_mode_from(inversion=kernel).any()
+
+
+def test__source_constant_mode_from__two_free_levels__raises():
+    from types import SimpleNamespace
+
+    inversion = SimpleNamespace(
+        regularization_matrix=np.zeros((5, 5)),
+        regularization_row_sums=np.zeros(5),
+        constant_mode_blocks=((0, 2), (2, 3)),
     )
 
-    assert np.diag(
-        pc_util.source_regularization_matrix_from(inversion=with_light) - matrix
-    ) == pytest.approx([0.0, 1.0e-8, 1.0e-8, 1.0e-8], rel=1.0e-6)
+    with pytest.raises(aa.exc.PixelizationException, match="2 pixelizations"):
+        pc_util.source_constant_mode_from(inversion=inversion)
+
+    # Only one of them is free.
+    inversion.regularization_row_sums = np.array([0.1, 0.1, 0.0, 0.0, 0.0])
+    assert pc_util.source_constant_mode_from(inversion=inversion).tolist() == [
+        False,
+        False,
+        True,
+        True,
+        True,
+    ]
