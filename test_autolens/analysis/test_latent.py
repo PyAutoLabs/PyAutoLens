@@ -802,12 +802,14 @@ def test_latent_keys_enabled_drops_unknown_with_warning(caplog):
     assert any("never_registered_latent" in rec.message for rec in caplog.records)
 
 
-def test_latent_keys_enabled__library_config_enables_no_latent_of_another_library(caplog):
+def test_latent_keys_enabled_drops_pyautogalaxy_latent_without_warning(caplog):
     # The entries of PyAutoGalaxy's `latent.yaml` are merged into the config.
-    with caplog.at_level(logging.WARNING, logger=_latent_module.__name__):
-        enabled = latent_keys_enabled()
+    caplog.set_level(logging.WARNING)
+    enabled = latent_keys_enabled(
+        yaml_config={"total_galaxy_0_flux": True, "total_lens_flux": True}
+    )
 
-    assert enabled
+    assert enabled == ["total_lens_flux"]
     assert not caplog.records
 
 

@@ -27,6 +27,7 @@ import autoarray as aa
 import autofit as af
 from autonerves import conf
 from autogalaxy.imaging.model.latent import (
+    LATENT_FUNCTIONS as GALAXY_LATENT_FUNCTIONS,
     ab_mag_via_flux_from,
     flux_mujy_via_ab_mag_from,
 )
@@ -539,6 +540,10 @@ def latent_keys_enabled(yaml_config: Optional[Dict[str, bool]] = None) -> List[s
     Unknown keys (present in the yaml but not in :data:`LATENT_FUNCTIONS`)
     are dropped with a logger warning rather than raising — yaml carries
     forward-compat entries for latents that ship in later releases.
+
+    The entries of PyAutoGalaxy's ``latent.yaml`` are merged into the same
+    config. Its latents belong to its own analyses, which read the same
+    entries, so they are dropped here without a warning.
     """
     if yaml_config is None:
         yaml_config = dict(conf.instance["latent"])
@@ -548,6 +553,8 @@ def latent_keys_enabled(yaml_config: Optional[Dict[str, bool]] = None) -> List[s
         if not on:
             continue
         if key not in LATENT_FUNCTIONS:
+            if key in GALAXY_LATENT_FUNCTIONS:
+                continue
             logger.warning(
                 "latent.yaml lists '%s' but no such latent is registered; "
                 "dropping. Known latents: %s",

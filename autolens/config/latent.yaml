@@ -74,7 +74,3 @@ mass_sheet_frame_lambda0: false
 # inside the `theta_ap` of its `MassSheetFrame`, in angular units (arcsec^2).
 # NaN if the lens has no frame. Does NOT require `magzero`.
 mass_sheet_frame_m_ap_physical: false
-
-# PyAutoGalaxy's latent of a galaxy fit. Its own `latent.yaml` turns it on, and the entries of every library's file are
-# merged, so it is turned off here: a lens fit has no such latent, and warns of an entry which it does not know.
-total_galaxy_0_flux: false
