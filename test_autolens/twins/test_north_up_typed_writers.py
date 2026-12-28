@@ -5,6 +5,8 @@ the row order of every array they write, and the twins persist it, so an observa
 library-built observation keeps it.
 """
 
+import warnings
+
 import numpy as np
 import pytest
 from astropy.io import fits
@@ -652,8 +654,6 @@ def test__north_up_observation__unresolved_rows_which_are_the_same_upside_down__
 def test__north_up_fit_with_unresolved_companions__opened_as_the_message_says(
     north_up_dataset, companions, tracer_x2_plane_7x7, tmp_path
 ):
-    from autolens.twins.setup import _copy
-
     plain = companions["plain"]
     dataset = _dataset_with_native_companions_from(
         north_up_dataset,
@@ -665,12 +665,6 @@ def test__north_up_fit_with_unresolved_companions__opened_as_the_message_says(
 
     with pytest.raises(al.exc.OrientationException, match="dataset_from_fit_directory"):
         al.twins.ReferenceModel.from_fit_directory(paths.output_path, lens_id="lens")
-
-    # A setup which an earlier version saved from this fit cannot be opened either.
-    setup = _setup_from(north_up_dataset)
-    setup.psf = _copy(dataset.psf)
-    with pytest.raises(al.exc.OrientationException, match="make it again"):
-        al.from_dict(al.to_dict(setup))
 
     dataset = al.twins.ObservationSetup.dataset_from_fit_directory(paths.output_path)
     noise_map, psf = dataset.noise_map, dataset.psf
@@ -703,6 +697,99 @@ def test__north_up_fit_with_unresolved_companions__opened_as_the_message_says(
     assert np.array_equal(
         reloaded.dataset.psf.kernel.native.array, dataset.psf.kernel.native.array
     )
+
+
+def _saved_file_warnings_from(call):
+    messages = []
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        result = call()
+    for warning in record:
+        if "orient" in str(warning.message):
+            # Shown at the line of the caller.
+            assert warning.filename == __file__
+            messages.append(str(warning.message))
+    return messages, result
+
+
+@pytest.mark.parametrize("fit_exists", [True, False])
+def test__saved_with_unresolved_companions__opened_with_one_warning(
+    north_up_dataset, companions, tracer_x2_plane_7x7, tmp_path, monkeypatch, fit_exists
+):
+    """
+    A setup, reference or twin which was saved before a noise map or PSF with unresolved rows was refused can be
+    opened and used. New setups with the same arrays are refused.
+    """
+    import shutil
+
+    from autolens.twins import setup as setup_module
+
+    plain = companions["plain"]
+    dataset = _dataset_with_native_companions_from(
+        north_up_dataset,
+        tmp_path / "files",
+        noise_map=plain["noise_map"].native.array,
+        kernel=plain["psf"].kernel.native.array,
+    )
+    paths = _fit_paths_from(dataset, tracer_x2_plane_7x7, tmp_path / "fits")
+
+    # As an earlier version saved them.
+    with monkeypatch.context() as earlier:
+        earlier.setattr(setup_module, "_check_companion_rows", lambda *args, **kwargs: None)
+        reference = al.twins.ReferenceModel.from_fit_directory(paths.output_path, lens_id="lens")
+        simulated = al.twins.Twin.baseline(reference).simulate(seed=1)
+        reference.output_to(tmp_path / "reference")
+        simulated.output_to(tmp_path / "twin")
+        al.output_to_json(reference.setup, tmp_path / "setup.json")
+        twin_dict = simulated.dict()
+
+    if not fit_exists:
+        shutil.rmtree(paths.output_path)
+
+    def assert_opened(call):
+        messages, result = _saved_file_warnings_from(call)
+        assert len(messages) == 1
+        assert "its noise map and PSF were loaded with orientation='native'" in messages[0]
+        return result
+
+    setup = assert_opened(lambda: al.from_json(tmp_path / "setup.json"))
+    assert_opened(lambda: al.twins.ReferenceModel.from_directory(tmp_path / "reference"))
+    reloaded = assert_opened(lambda: al.twins.SimulatedTwin.from_directory(tmp_path / "twin"))
+
+    assert np.array_equal(reloaded.dataset.data.array, simulated.dataset.data.array)
+    assert np.array_equal(reloaded.dataset.noise_map.array, simulated.dataset.noise_map.array)
+    for name in ("noise_map", "psf"):
+        assert np.array_equal(
+            _values_from(reloaded.twin.setup, name), _values_from(simulated.twin.setup, name)
+        )
+    assert reloaded.twin.setup_overrides() == {}
+
+    messages, from_dict = _saved_file_warnings_from(lambda: al.from_dict(twin_dict))
+    assert len(messages) >= 1
+    assert np.array_equal(from_dict.dataset.data.array, simulated.dataset.data.array)
+
+    # What was opened can be used, without another warning.
+    def use():
+        twin = reloaded.twin.with_setup(
+            reloaded.twin.setup.with_(exposure_time=1000.0, background_sky_level=1.0)
+        )
+        twin.simulate(seed=1, noise="poisson")
+        return twin.simulate(seed=1)
+
+    messages, again = _saved_file_warnings_from(use)
+    assert messages == []
+    assert np.array_equal(again.dataset.data.array, simulated.dataset.data.array)
+
+    # New ones are refused as before, also after the files were read.
+    for call in (
+        lambda: al.twins.ObservationSetup.from_dataset(dataset),
+        lambda: al.twins.ObservationSetup(**setup.fields),
+        lambda: _setup_from(north_up_dataset).with_(psf=dataset.psf),
+        lambda: setup.with_(psf=dataset.psf),
+        lambda: setup.dataset_from(data=north_up_dataset.data, noise_map=dataset.noise_map),
+    ):
+        with pytest.raises(al.exc.OrientationException, match="may be upside down"):
+            call()
 
 
 @pytest.mark.parametrize("scaled", [1.0e8, np.inf])

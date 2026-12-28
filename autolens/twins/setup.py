@@ -33,10 +33,16 @@ with ``orientation="native"`` from another tool's file), as it does data and mas
 be upside down. One without an orientation (a plain array, or one the library built or
 wrote) is accepted as it is, with a warning where the user passes it. Neither applies to an
 array which is the same upside down, such as a round PSF or a constant noise map.
+
+A setup, reference or twin which was saved with such a noise map or PSF, before they were
+refused, can still be opened (``ReadingSavedFiles``). It gives a warning instead.
 """
 
+import contextlib
+import os
 import sys
 import warnings
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Dict, Optional, Tuple, Union
 
@@ -140,18 +146,94 @@ def _is_changed_by_flip(name: str, array, mask: np.ndarray) -> bool:
     )
 
 
+def _calling_package(depth: int) -> Optional[str]:
+    """
+    The package with the line which called the function ``depth - 1`` levels above the caller of this one, or
+    ``None`` if there is none (the function is what a thread runs) or its module has no name.
+    """
+    try:
+        name = sys._getframe(depth + 1).f_globals.get("__name__")
+    except ValueError:
+        return None
+
+    return name.split(".")[0] if isinstance(name, str) else None
+
+
+# The names of the noise map and PSF with unresolved rows which were accepted since saved files began to be read,
+# or `None` if none are being read, in which case they are refused.
+_ACCEPTED: ContextVar = ContextVar("accepted_companions", default=None)
+
+
+class _AcceptingUnresolvedRows:
+    """
+    A block in which a noise map or PSF with unresolved rows is accepted. ``names`` are those which were.
+    """
+
+    def __enter__(self):
+        self.names = {}
+        self._token = _ACCEPTED.set(self.names)
+        return self
+
+    def __exit__(self, *exception):
+        _ACCEPTED.reset(self._token)
+
+
+class ReadingSavedFiles:
+    """
+    A block in which a saved setup, reference or twin is read: a noise map or PSF whose rows were never resolved is
+    accepted.
+
+    An earlier version could save one, and the work done with it should stay available. There is one warning, at
+    the line outside the PyAuto libraries which reads the files. The outermost block gives it.
+    """
+
+    def __enter__(self):
+        self._block = None
+        if _ACCEPTED.get() is None:
+            self._block = _AcceptingUnresolvedRows().__enter__()
+        return self
+
+    def __exit__(self, exception_type, exception, traceback):
+        if self._block is None:
+            return
+
+        self._block.__exit__()
+        names = self._block.names
+        if exception_type is not None or len(names) == 0:
+            return
+
+        was, it = ("was", "it") if len(names) == 1 else ("were", "they")
+        warnings.warn(
+            f"This saved setup, reference or twin is in sky frame 'north_up', but its {' and '.join(names)} "
+            f"{was} loaded with orientation='native' from a file whose row order was never resolved, so "
+            f"{it} may be upside down. It is opened as it was saved. A new setup with the same arrays is "
+            f"refused: if the first row of the file is the south, load it with orientation='north_up' and "
+            f"make the setup and its twins again.",
+            skip_file_prefixes=_library_paths(),
+        )
+
+
+def _library_paths() -> Tuple[str, ...]:
+    """The folders of the PyAuto libraries which are imported."""
+    files = [getattr(sys.modules.get(name), "__file__", None) for name in _LIBRARIES]
+    return tuple(str(Path(file).parent) + os.sep for file in files if file)
+
+
 def _check_companion_rows(companions: Dict[str, object], mask: aa.Mask2D):
     """
     Raise an ``OrientationException`` if the rows of a noise map or PSF kernel were never
     resolved and the observation (its ``mask``) is in a known sky frame, as
     ``Imaging.apply_mask`` does for a mask: they may run the other way.
 
-    An array which is the same upside down is accepted.
+    An array which is the same upside down is accepted, and so is every array while saved
+    files are read (``ReadingSavedFiles``).
     """
     from autoarray.structures.arrays.orientation import (
         SKY_FRAME_UNKNOWN,
         rows_native_from,
     )
+
+    accepted = _ACCEPTED.get()
 
     if mask.sky_frame == SKY_FRAME_UNKNOWN:
         return
@@ -161,6 +243,10 @@ def _check_companion_rows(companions: Dict[str, object], mask: aa.Mask2D):
             continue
 
         if not _is_changed_by_flip(name, array, mask=mask):
+            continue
+
+        if accepted is not None:
+            accepted[name] = True
             continue
 
         plain = "al.Array2D(values=noise_map.native.array, mask=<mask of the setup>)"
@@ -179,8 +265,7 @@ def _check_companion_rows(companions: Dict[str, object], mask: aa.Mask2D):
             f"north, pass a copy without this record: {plain}.\n\n"
             f"To do so for a model fit on disk, take the arrays from "
             f"al.twins.ObservationSetup.dataset_from_fit_directory(path) and pass them to "
-            f"al.twins.ObservationSetup(...). A saved setup, reference or twin holding this "
-            f"{name} cannot be opened: make it again from the new setup."
+            f"al.twins.ObservationSetup(...)."
         )
 
 
@@ -219,13 +304,7 @@ def _warn_without_orientation(companions: Dict[str, object], mask: aa.Mask2D):
     There is none if that line is in a PyAuto library: a saved setup, fit or twin is then read,
     or the twins made the array themselves, and nobody paired it with the setup there.
     """
-    try:
-        caller = sys._getframe(2).f_globals.get("__name__")
-    except ValueError:
-        # Nothing called it: the method is what a thread runs.
-        caller = None
-
-    if isinstance(caller, str) and caller.split(".")[0] in _LIBRARIES:
+    if _calling_package(depth=2) in _LIBRARIES:
         return
 
     names = _names_without_orientation(companions, mask=mask)
@@ -277,7 +356,8 @@ class ObservationSetup:
             the default noise of every twin (ruling R2). If ``mask`` is in a known sky
             frame, a noise map or PSF whose rows were never resolved raises an
             ``OrientationException``, and one without an orientation gives a warning,
-            unless it is the same upside down.
+            unless it is the same upside down. A saved setup which holds one can be opened,
+            with a warning.
         pixel_scales, origin
             Default to the mask's values.
         over_sample_size_lp, over_sample_size_pixelization
@@ -308,7 +388,10 @@ class ObservationSetup:
         self.mask = mask
 
         companions = {"noise map": noise_map, "PSF": getattr(psf, "kernel", None)}
-        _check_companion_rows(companions, mask=mask)
+        # `al.from_dict` and `al.from_json` call this from these packages.
+        is_read = _calling_package(depth=1) in ("autonerves", "autofit")
+        with ReadingSavedFiles() if is_read else contextlib.nullcontext():
+            _check_companion_rows(companions, mask=mask)
         _warn_without_orientation(companions, mask=mask)
 
         self.psf = _copy(psf)
@@ -486,7 +569,8 @@ class ObservationSetup:
         ``OrientationException``. Only if the noise map and PSF are replaced with it does the
         setup become that of another observation, in the frame of the new mask.
 
-        A new noise map or PSF is checked against that frame as in the constructor.
+        A new noise map or PSF is checked against that frame as in the constructor. Those the
+        setup holds already are not checked again.
         """
         unknown = set(overrides) - set(_FIELDS)
         if unknown:
@@ -507,14 +591,14 @@ class ObservationSetup:
                     mask=mask, data_frame=self.sky_frame
                 )
         fields.update(overrides)
-        setup = ObservationSetup(**fields)
-        _warn_without_orientation(
-            {
-                "noise map": overrides.get("noise_map"),
-                "PSF": getattr(overrides.get("psf"), "kernel", None),
-            },
-            mask=setup.mask,
-        )
+        with _AcceptingUnresolvedRows():
+            setup = ObservationSetup(**fields)
+        companions = {
+            "noise map": overrides.get("noise_map"),
+            "PSF": getattr(overrides.get("psf"), "kernel", None),
+        }
+        _check_companion_rows(companions, mask=setup.mask)
+        _warn_without_orientation(companions, mask=setup.mask)
         return setup
 
     @property
