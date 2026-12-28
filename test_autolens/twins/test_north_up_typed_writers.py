@@ -745,7 +745,7 @@ def test__north_up_setup__noise_map_with_a_scaled_pixel__other_pixels_are_compar
         assert "the noise map does not say" in message
 
     # The same upside down, with the scaled pixel.
-    symmetric = noise_map + noise_map[::-1]
+    symmetric = np.maximum(noise_map, noise_map[::-1])
     dataset = _dataset_with_native_companions_from(
         north_up_dataset, tmp_path / "symmetric", noise_map=symmetric, kernel=kernel
     )
@@ -774,9 +774,12 @@ def test__north_up_setup__warning__caller_without_a_module_name(
     if module_name == "missing":
         del names["__name__"]
 
-    with pytest.warns(UserWarning, match="the noise map does not say"):
-        exec(compile(code, __file__, "exec"), names)
+    messages, _ = _orientation_warnings_from(
+        lambda: exec(compile(code, __file__, "exec"), names)
+    )
 
+    # Python itself shows no warning at a line of a module whose name is None.
+    assert len(messages) == (0 if module_name is None else 1)
     assert names["replaced"].sky_frame == "north_up"
 
 
