@@ -758,3 +758,49 @@ def test__north_up_setup__noise_map_with_a_scaled_pixel__other_pixels_are_compar
     messages, used = _orientation_warnings_from(use_of_the_dataset)
     assert messages == []
     assert used.noise_map.native[3, 3] == scaled
+
+
+@pytest.mark.parametrize("module_name", [None, 3, "missing"])
+def test__north_up_setup__warning__caller_without_a_module_name(
+    north_up_dataset, companions, module_name
+):
+    """The inspection of the caller is only for the warning, so it cannot stop a call."""
+    code = "replaced = setup.with_(noise_map=noise_map)"
+    names = {
+        "setup": _setup_from(north_up_dataset),
+        "noise_map": companions["plain"]["noise_map"],
+        "__name__": module_name,
+    }
+    if module_name == "missing":
+        del names["__name__"]
+
+    with pytest.warns(UserWarning, match="the noise map does not say"):
+        exec(compile(code, __file__, "exec"), names)
+
+    assert names["replaced"].sky_frame == "north_up"
+
+
+def test__north_up_setup__warning__call_without_a_caller(
+    north_up_dataset, companions, monkeypatch
+):
+    """A thread which runs the method itself has no line which called it."""
+    import sys
+    import _thread
+    import time
+    import warnings
+
+    setup = _setup_from(north_up_dataset)
+    errors = []
+    monkeypatch.setattr(sys, "unraisablehook", lambda args: errors.append(args.exc_value))
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        _thread.start_new_thread(
+            setup.with_, (), {"noise_map": companions["plain"]["noise_map"]}
+        )
+        end = time.monotonic() + 30.0
+        while not record and not errors and time.monotonic() < end:
+            time.sleep(0.01)
+
+    assert errors == []
+    assert "the noise map does not say" in str(record[0].message)

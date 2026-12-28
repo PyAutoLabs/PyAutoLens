@@ -219,8 +219,13 @@ def _warn_without_orientation(companions: Dict[str, object], mask: aa.Mask2D):
     There is none if that line is in a PyAuto library: a saved setup, fit or twin is then read,
     or the twins made the array themselves, and nobody paired it with the setup there.
     """
-    caller = sys._getframe(2).f_globals.get("__name__", "").split(".")[0]
-    if caller in _LIBRARIES:
+    try:
+        caller = sys._getframe(2).f_globals.get("__name__")
+    except ValueError:
+        # Nothing called it: the method is what a thread runs.
+        caller = None
+
+    if isinstance(caller, str) and caller.split(".")[0] in _LIBRARIES:
         return
 
     names = _names_without_orientation(companions, mask=mask)
