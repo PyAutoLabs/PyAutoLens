@@ -703,3 +703,58 @@ def test__north_up_fit_with_unresolved_companions__opened_as_the_message_says(
     assert np.array_equal(
         reloaded.dataset.psf.kernel.native.array, dataset.psf.kernel.native.array
     )
+
+
+@pytest.mark.parametrize("scaled", [1.0e8, np.inf])
+def test__north_up_setup__noise_map_with_a_scaled_pixel__other_pixels_are_compared(
+    north_up_dataset, companions, tracer_x2_plane_7x7, scaled, tmp_path
+):
+    """
+    `apply_noise_scaling` gives pixels a noise of 1e8, and other tools use inf. Neither may hide that the noise in the
+    other pixels is upside down.
+    """
+    noise_map = np.array(companions["plain"]["noise_map"].native.array)
+    noise_map[3, 3] = scaled
+    kernel = np.full((3, 3), 1.0 / 9.0)
+
+    setup = _setup_from(north_up_dataset)
+    assert not setup.mask[3, 3]
+    data = north_up_dataset.data
+
+    dataset = _dataset_with_native_companions_from(
+        north_up_dataset, tmp_path / "files", noise_map=noise_map, kernel=kernel
+    )
+    paths = _fit_paths_from(dataset, tracer_x2_plane_7x7, tmp_path / "fits")
+    unresolved = dataset.noise_map
+
+    for call in (
+        lambda: _setup_from(dataset),
+        lambda: setup.with_(noise_map=unresolved),
+        lambda: al.twins.ObservationSetup(**{**setup.fields, "noise_map": unresolved}),
+        lambda: setup.dataset_from(data=data, noise_map=unresolved),
+        lambda: al.twins.ReferenceModel.from_fit_directory(paths.output_path, lens_id="lens"),
+    ):
+        with pytest.raises(al.exc.OrientationException, match="noise map was loaded"):
+            call()
+
+    for call in (
+        lambda: setup.with_(noise_map=al.Array2D.no_mask(noise_map, pixel_scales=0.1)),
+        lambda: setup.dataset_from(data=data, noise_map=noise_map),
+    ):
+        (message,), _ = _orientation_warnings_from(call)
+        assert "the noise map does not say" in message
+
+    # The same upside down, with the scaled pixel.
+    symmetric = noise_map + noise_map[::-1]
+    dataset = _dataset_with_native_companions_from(
+        north_up_dataset, tmp_path / "symmetric", noise_map=symmetric, kernel=kernel
+    )
+
+    def use_of_the_dataset():
+        _setup_from(dataset)
+        setup.dataset_from(data=data, noise_map=dataset.noise_map)
+        return setup.dataset_from(data=data, noise_map=symmetric)
+
+    messages, used = _orientation_warnings_from(use_of_the_dataset)
+    assert messages == []
+    assert used.noise_map.native[3, 3] == scaled

@@ -109,15 +109,21 @@ def _copy(obj):
     return from_dict(to_dict(obj))
 
 
-def _is_changed_by_flip(array, mask: Optional[np.ndarray] = None) -> bool:
+def _is_changed_by_flip(name: str, array, mask: np.ndarray) -> bool:
     """
-    Whether an ``aa.Array2D`` or native ndarray would be different upside down, in the pixels which are not
-    masked. A constant noise map and a round PSF are the same (to a relative ``1e-6``).
+    Whether a noise map or PSF kernel (by its ``name``; an ``aa.Array2D`` or native ndarray) would be different
+    upside down. A constant noise map and a round PSF are the same (to a relative ``1e-6``).
+
+    The pixels of a noise map which are not masked are compared one by one, because a few of them may be scaled to
+    huge values (``1e8``, ``inf``). Those of a PSF are compared to its peak, because its faint wings are only known
+    to rounding.
     """
+    is_psf = name == "PSF"
+
     values = _util.native_values_from(array) if isinstance(array, aa.Array2D) else array
     values = np.asarray(values, dtype="float64")
     inside = np.ones(values.shape, dtype=bool)
-    if mask is not None and np.shape(mask) == values.shape:
+    if not is_psf and np.shape(mask) == values.shape:
         inside = ~np.asarray(mask, dtype=bool)
 
     flipped = values[::-1][inside]
@@ -126,8 +132,10 @@ def _is_changed_by_flip(array, mask: Optional[np.ndarray] = None) -> bool:
     if values.size == 0:
         return False
 
+    atol = 1.0e-6 * np.max(np.abs(values)) if is_psf else 0.0
+
     return not any(
-        np.allclose(values, other, rtol=1.0e-6, atol=1.0e-6 * np.max(np.abs(values)))
+        np.allclose(values, other, rtol=1.0e-6, atol=atol, equal_nan=not is_psf)
         for other in (values[0], flipped)
     )
 
@@ -152,7 +160,7 @@ def _check_companion_rows(companions: Dict[str, object], mask: aa.Mask2D):
         if array is None or rows_native_from(array):
             continue
 
-        if not _is_changed_by_flip(array, mask=None if name == "PSF" else mask):
+        if not _is_changed_by_flip(name, array, mask=mask):
             continue
 
         plain = "al.Array2D(values=noise_map.native.array, mask=<mask of the setup>)"
@@ -197,7 +205,7 @@ def _names_without_orientation(companions: Dict[str, object], mask: aa.Mask2D) -
         if array is None or sky_frame_from(array) != SKY_FRAME_UNKNOWN:
             continue
 
-        if _is_changed_by_flip(array, mask=None if name == "PSF" else mask):
+        if _is_changed_by_flip(name, array, mask=mask):
             names.append(name)
 
     return names
