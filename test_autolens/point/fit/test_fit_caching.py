@@ -400,7 +400,7 @@ def _check_jax():
 
         # A fit built outside a trace and first read inside one keeps no traced value.
         eager_fit = analysis.fit_from(model.instance_from_vector(list(vector)))
-        jax.jit(lambda _: _memoised_steps(eager_fit))(0.0)
+        jax.eval_shape(lambda _: _memoised_steps(eager_fit), 0.0)
         for f in _component_fits(eager_fit):
             for value in f._fit_cache.values.values():
                 assert not al.point.fit.abstract._contains_tracer(value), config
