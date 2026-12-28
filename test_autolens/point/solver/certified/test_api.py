@@ -2,6 +2,10 @@
 The public API of ``CertifiedPointSolver``: construction, the start-scale rule, ``fallback()``, pytrees, agreement
 with ``PointSolver``, the traced path (jit and vmap over sources), the image-position gradient and the flagged-solve
 warning.
+
+A test which needs a solver of its own, with nothing traced yet, turns the local refinement off (``refine_levels=0``):
+it is nearly half of what is traced and compiled, no solve of this file has a cell for it, and the module's solver has
+it on.
 """
 
 import logging
@@ -110,7 +114,7 @@ def test__small_datasets_env_does_not_shrink_the_lattice(monkeypatch, concrete):
         L.lattice((0.0, 0.0), (6.0, 6.0), 0.4)
 
         solver = al.CertifiedPointSolver.for_limits_and_scale(
-            y_min=-6.0, y_max=6.0, x_min=-6.0, x_max=6.0
+            y_min=-6.0, y_max=6.0, x_min=-6.0, x_max=6.0, refine_levels=0
         )
         result = solver.solve_result(
             tracer=isothermal_shear_tracer(), source_plane_coordinate=SOURCES[0]
@@ -304,7 +308,7 @@ def test__first_use_inside_a_trace_does_not_leak_tracers(solver):
     """Regression: the bound tables built lazily inside an outer jit used to cache tracers for later solves."""
     S._TABLE_OBJECTS.clear()
     fresh = al.CertifiedPointSolver.for_limits_and_scale(
-        y_min=-3.0, y_max=3.0, x_min=-3.0, x_max=3.0
+        y_min=-3.0, y_max=3.0, x_min=-3.0, x_max=3.0, refine_levels=0
     )
 
     flag = jax.jit(
@@ -355,7 +359,7 @@ def test__flagged_concrete_solve_logs_its_causes(monkeypatch, caplog):
     tiny = dict(K=2, K_newton=2, cut_C=2, cut_Cr=2, faint_C=2)
     monkeypatch.setitem(SE.SLOT_RULES, "R7", lambda scale, n_edpie: tiny)
     solver = al.CertifiedPointSolver.for_limits_and_scale(
-        y_min=-3.0, y_max=3.0, x_min=-3.0, x_max=3.0
+        y_min=-3.0, y_max=3.0, x_min=-3.0, x_max=3.0, refine_levels=0
     )
 
     with caplog.at_level(logging.WARNING, logger=S.__name__):
@@ -379,7 +383,7 @@ def test__traced_solve_fails_closed_when_flagged(monkeypatch):
     tiny = dict(K=2, K_newton=2, cut_C=2, cut_Cr=2, faint_C=2)
     monkeypatch.setitem(SE.SLOT_RULES, "R7", lambda scale, n_edpie: tiny)
     small = al.CertifiedPointSolver.for_limits_and_scale(
-        y_min=-3.0, y_max=3.0, x_min=-3.0, x_max=3.0
+        y_min=-3.0, y_max=3.0, x_min=-3.0, x_max=3.0, refine_levels=0
     )
 
     def both(b):
