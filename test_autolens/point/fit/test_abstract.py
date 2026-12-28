@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -174,3 +176,73 @@ def test__steps_are_memoised_inside_a_trace_when_the_galaxy_class_is_not_registe
         return fit.signed_magnifications_at_positions.array
 
     jax.make_jaxpr(f)(1.6)
+
+
+@pytest.mark.parametrize(
+    "attribute",
+    [
+        {0: 1.0, "unit": 2.0},
+        {al.Galaxy(redshift=0.5): 1.0, al.Galaxy(redshift=1.0): 2.0},
+        np,
+    ],
+    ids=["dict_with_unsortable_keys", "dict_keyed_by_objects", "module"],
+)
+def test__tracer_is_traced__profile_with_an_attribute_jax_cannot_flatten(attribute):
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+
+    class UserMass(al.mp.IsothermalSph):
+        def __init__(self, centre=(0.0, 0.0), einstein_radius=1.0):
+            super().__init__(centre=centre, einstein_radius=einstein_radius)
+            # The last attribute, which the search opens first.
+            self.table = attribute
+
+    def fit_from(einstein_radius):
+        return al.FitPositionsSource(
+            name="point_0",
+            data=al.Grid2DIrregular([(0.0, 1.0), (0.0, 2.0)]),
+            noise_map=al.ArrayIrregular([0.5, 1.0]),
+            tracer=al.Tracer(
+                galaxies=[
+                    al.Galaxy(
+                        redshift=0.5, mass=UserMass(einstein_radius=einstein_radius)
+                    ),
+                    al.Galaxy(redshift=1.0, point_0=al.ps.Point(centre=(0.1, 0.1))),
+                ]
+            ),
+            solver=None,
+            xp=jnp,
+        )
+
+    fit_outside = fit_from(1.6)
+
+    def f(einstein_radius):
+        fit = fit_from(einstein_radius)
+
+        assert _tracer_is_traced(fit)
+        assert not _tracer_is_traced(fit_outside)
+
+        return fit.log_likelihood
+
+    assert float(jax.jit(f)(1.6)) == pytest.approx(
+        float(fit_outside.log_likelihood), rel=1.0e-10
+    )
+
+
+def test__tracer_is_traced__passes_over_an_object_which_raises_when_opened():
+    jax = pytest.importorskip("jax")
+
+    class RaisesWhenOpened:
+        @property
+        def __dict__(self):
+            raise RuntimeError("cannot be opened")
+
+    def f(value):
+        for item, expected in ((value, True), (1.0, False)):
+            # In both orders, so that the object is opened before the other item is found.
+            for items in ([item, RaisesWhenOpened()], [RaisesWhenOpened(), item]):
+                fit = SimpleNamespace(tracer={0: items, "unit": None})
+                assert _tracer_is_traced(fit) is expected
+        return value
+
+    jax.make_jaxpr(f)(1.0)

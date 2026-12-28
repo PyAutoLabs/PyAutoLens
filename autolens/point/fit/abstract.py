@@ -26,6 +26,7 @@ use ``ag.LensCalc.from_tracer(tracer=...).magnification_2d_via_hessian_from(grid
 from abc import ABC
 import functools
 import sys
+import types
 import numpy as np
 from typing import Optional, Tuple
 
@@ -123,9 +124,14 @@ def _memoised(fit, key, compute):
 
     A traced value is stored only when the fit itself was built inside a trace (its tracer holds tracers). A fit
     built outside a trace and first read inside one (e.g. closed over by a jitted function) recomputes on every
-    read instead, as before the memo existed, so such a fit never keeps a tracer that outlives its trace. (A fit
-    built inside a trace whose memoised property is first read inside a further transform nested in that trace
-    would store the inner tracer; no point-fit code path does this.)
+    read instead, as before the memo existed, so such a fit never keeps a tracer that outlives its trace.
+
+    Limit: a fit built inside a trace must have its properties first read in that same trace. If the first read is
+    inside a further transform nested in it (e.g. `jax.jit(f)`, where `f` builds the fit and then calls
+    `jax.checkpoint(lambda x: x * fit.log_likelihood)`), the memo stores the inner tracer, and a later read outside
+    the nested transform raises JAX's `UnexpectedTracerError`. Reading the property once before the nested transform
+    avoids this. It applies whether or not the model's classes are registered with JAX. No point-fit code path does
+    this.
     """
     cache = _fit_cache_of(fit)
     try:
@@ -147,23 +153,56 @@ def _tracer_is_traced(fit) -> bool:
     Whether the fit's tracer (its galaxies and their profiles) holds a JAX tracer, i.e. the fit was built from
     traced model parameters inside a trace.
 
-    `tree_leaves` opens the classes registered with JAX as pytrees and returns an instance of any other class whole.
-    The model's classes are registered by a JAX `Fitness`, but not when the likelihood is put in `jax.jit` directly, so
-    the attributes of an instance it returned are searched too.
+    The model's classes are registered with JAX as pytrees by a JAX `Fitness`, but not when the likelihood is put in
+    `jax.jit` directly, so instances of unregistered classes are searched too (see `_children_from`). Nothing raises
+    for an object which cannot be opened: it is passed over, and at worst the steps are computed again on every read.
     """
     import jax
 
     pending = [getattr(fit, "tracer", None)]
-    seen = set()
+    # Keyed by id, and holds the objects themselves so that no id is used again during the search.
+    seen = {}
     while pending:
-        for leaf in jax.tree_util.tree_leaves(pending.pop()):
-            if isinstance(leaf, jax.core.Tracer):
-                return True
-            attributes = getattr(leaf, "__dict__", None)
-            if attributes and not isinstance(leaf, type) and id(leaf) not in seen:
-                seen.add(id(leaf))
-                pending.append(list(attributes.values()))
+        value = pending.pop()
+        if issubclass(type(value), jax.core.Tracer):
+            return True
+        if type(value) in _TYPES_WITHOUT_TRACERS or id(value) in seen:
+            continue
+        seen[id(value)] = value
+        try:
+            pending.extend(_children_from(value))
+        except Exception:
+            continue
     return False
+
+
+_TYPES_WITHOUT_TRACERS = frozenset(
+    (type(None), bool, int, float, complex, str, bytes, np.ndarray, types.ModuleType)
+)
+
+
+def _children_from(value) -> list:
+    """
+    The objects one level inside `value`: the items of a container, the children of an instance of a class registered
+    with JAX as a pytree, or the attributes of any other instance.
+
+    A dict is opened here and not by JAX, which sorts its keys and raises if they cannot be sorted (e.g. an `int` and a
+    `str`).
+    """
+    import jax
+
+    if isinstance(value, dict):
+        return list(value.values())
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    if isinstance(value, type):
+        return []
+
+    children = jax.tree_util.tree_leaves(value, is_leaf=lambda x: x is not value)
+
+    if len(children) == 1 and children[0] is value:
+        return list(getattr(value, "__dict__", {}).values())
+    return children
 
 
 def _cached_property(func):
