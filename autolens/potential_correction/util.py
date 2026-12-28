@@ -12,7 +12,6 @@ https://github.com/caoxiaoyue/potential_correction_paper.
 """
 
 import numpy as np
-from scipy import ndimage
 from scipy.sparse import csr_matrix, csc_matrix, diags, vstack
 from scipy.sparse.linalg import splu
 
@@ -379,6 +378,8 @@ def arc_mask_from(
     the original's ``skimage`` behaviour) to avoid a scikit-image dependency.
     """
     bool_map = snr_map > threshold
+
+    from scipy import ndimage
 
     labels, _ = ndimage.label(bool_map, structure=np.ones((3, 3), dtype=int))
     label_sizes = np.bincount(labels.ravel())
