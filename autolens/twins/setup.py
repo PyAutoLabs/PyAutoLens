@@ -570,7 +570,8 @@ class ObservationSetup:
         setup become that of another observation, in the frame of the new mask.
 
         A new noise map or PSF is checked against that frame as in the constructor. Those the
-        setup holds already are not checked again.
+        setup holds already are not checked again, unless a new mask includes other pixels of
+        the noise map.
         """
         unknown = set(overrides) - set(_FIELDS)
         if unknown:
@@ -599,6 +600,14 @@ class ObservationSetup:
         }
         _check_companion_rows(companions, mask=setup.mask)
         _warn_without_orientation(companions, mask=setup.mask)
+
+        if (
+            "mask" in overrides
+            and "noise_map" not in overrides
+            and not _is_changed_by_flip("noise map", self.noise_map, mask=self.mask)
+        ):
+            # A noise map which was the same upside down in the old mask may not be in the new one.
+            _check_companion_rows({"noise map": self.noise_map}, mask=setup.mask)
         return setup
 
     @property

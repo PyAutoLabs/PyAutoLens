@@ -792,6 +792,34 @@ def test__saved_with_unresolved_companions__opened_with_one_warning(
             call()
 
 
+def test__with_mask__noise_map_not_the_same_upside_down_in_the_new_mask__raises(
+    north_up_dataset, tmp_path
+):
+    # Only the middle row is the same upside down.
+    values = np.arange(1.0, 50.0).reshape(7, 7)
+    values[3] = 2.0
+    fits.PrimaryHDU(values).writeto(tmp_path / "noise_map.fits")
+
+    setup = _setup_from(north_up_dataset)
+    kwargs = dict(pixel_scales=setup.pixel_scales)
+    noise_map = al.Array2D.from_fits(
+        file_path=tmp_path / "noise_map.fits", orientation="native", **kwargs
+    )
+
+    def mask_from(rows):
+        mask = np.full((7, 7), True)
+        mask[rows, 2:5] = False
+        return al.Mask2D(mask=mask, sky_frame="north_up", **kwargs)
+
+    setup = al.twins.ObservationSetup(
+        mask=mask_from(slice(3, 4)), noise_map=noise_map, psf=setup.psf
+    )
+    assert setup.with_(mask=mask_from(slice(3, 4))).sky_frame == "north_up"
+
+    with pytest.raises(al.exc.OrientationException, match="may be upside down"):
+        setup.with_(mask=mask_from(slice(2, 5)))
+
+
 @pytest.mark.parametrize("scaled", [1.0e8, np.inf])
 def test__north_up_setup__noise_map_with_a_scaled_pixel__other_pixels_are_compared(
     north_up_dataset, companions, tracer_x2_plane_7x7, scaled, tmp_path
