@@ -3,6 +3,7 @@ import pytest
 
 import autogalaxy as ag
 import autolens as al
+from autolens.point.fit.abstract import _tracer_is_traced
 
 
 def test__magnifications_at_positions__multi_plane_calculation(gal_x1_mp):
@@ -126,3 +127,50 @@ def test__signed_magnifications_at_positions__mixed_parity__jax():
     assert np.asarray(fit.signed_magnifications_at_positions.array) == pytest.approx(
         fit_np.signed_magnifications_at_positions.array, 1.0e-8
     )
+
+
+def test__steps_are_memoised_inside_a_trace_when_the_galaxy_class_is_not_registered_with_jax():
+    """
+    A likelihood put in `jax.jit` directly, without a `Fitness` which registers the model's classes with JAX: the fit
+    must still find that its tracer is traced, or each read of the solve (3 to 8 per likelihood) solves again.
+    """
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+
+    class UnregisteredGalaxy(al.Galaxy):
+        """A class no other test can have registered."""
+
+    def fit_from(einstein_radius):
+        return al.FitPositionsSource(
+            name="point_0",
+            data=al.Grid2DIrregular([(0.0, 1.0), (0.0, 2.0)]),
+            noise_map=al.ArrayIrregular([0.5, 1.0]),
+            tracer=al.Tracer(
+                galaxies=[
+                    UnregisteredGalaxy(
+                        redshift=0.5,
+                        mass=al.mp.IsothermalSph(einstein_radius=einstein_radius),
+                    ),
+                    al.Galaxy(redshift=1.0, point_0=al.ps.Point(centre=(0.1, 0.1))),
+                ]
+            ),
+            solver=None,
+            xp=jnp,
+        )
+
+    fit_outside = fit_from(1.6)
+
+    def f(einstein_radius):
+        fit = fit_from(einstein_radius)
+
+        assert (
+            fit.signed_magnifications_at_positions
+            is fit.signed_magnifications_at_positions
+        )
+
+        # A fit built outside the trace has no tracer to find.
+        assert not _tracer_is_traced(fit_outside)
+
+        return fit.signed_magnifications_at_positions.array
+
+    jax.make_jaxpr(f)(1.6)

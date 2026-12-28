@@ -146,15 +146,24 @@ def _tracer_is_traced(fit) -> bool:
     """
     Whether the fit's tracer (its galaxies and their profiles) holds a JAX tracer, i.e. the fit was built from
     traced model parameters inside a trace.
+
+    `tree_leaves` opens the classes registered with JAX as pytrees and returns an instance of any other class whole.
+    The model's classes are registered by a JAX `Fitness`, but not when the likelihood is put in `jax.jit` directly, so
+    the attributes of an instance it returned are searched too.
     """
     import jax
 
-    tracer = getattr(fit, "tracer", None)
-    if tracer is None:
-        return False
-    return any(
-        isinstance(leaf, jax.core.Tracer) for leaf in jax.tree_util.tree_leaves(tracer)
-    )
+    pending = [getattr(fit, "tracer", None)]
+    seen = set()
+    while pending:
+        for leaf in jax.tree_util.tree_leaves(pending.pop()):
+            if isinstance(leaf, jax.core.Tracer):
+                return True
+            attributes = getattr(leaf, "__dict__", None)
+            if attributes and not isinstance(leaf, type) and id(leaf) not in seen:
+                seen.add(id(leaf))
+                pending.append(list(attributes.values()))
+    return False
 
 
 def _cached_property(func):
