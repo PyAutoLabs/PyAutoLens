@@ -176,9 +176,12 @@ def test__simulate_interferometer_data_and_fit__linear_light_profiles_agree_with
 
     tracer_linear = al.Tracer(galaxies=[lens_galaxy_linear, source_galaxy_linear])
 
+    # The profiles are nearly degenerate given two visibilities, so their exact intensities are only recovered if the
+    # value added to the diagonal of the curvature matrix is tiny compared to it.
     fit_linear = al.FitInterferometer(
         dataset=dataset,
         tracer=tracer_linear,
+        settings=al.Settings(no_regularization_add_to_curvature_diag_value=1.0e-8),
     )
 
     assert fit_linear.inversion.reconstruction == pytest.approx(
@@ -277,11 +280,15 @@ def test__simulate_interferometer_data_and_fit__linear_light_profiles_and_pixeli
 
     # The regression values are of the dense mapping-matrix route, so the lazy sparse operator (on by
     # default) is switched off: on this near-degenerate 2-visibility dataset the positive-only
-    # reconstruction of the sparse route differs beyond the tolerance.
+    # reconstruction of the sparse route differs beyond the tolerance. The values are also of a tiny fixed value on
+    # the diagonal of the curvature matrix.
     fit_linear = al.FitInterferometer(
         dataset=dataset,
         tracer=tracer_linear,
-        settings=al.Settings(lazy_sparse_operator="off"),
+        settings=al.Settings(
+            lazy_sparse_operator="off",
+            no_regularization_add_to_curvature_diag_value=1.0e-8,
+        ),
     )
 
     assert fit_linear.inversion.reconstruction == pytest.approx(
