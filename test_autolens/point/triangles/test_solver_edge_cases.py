@@ -42,7 +42,9 @@ def _tracer(lens_galaxy, source_plane_coordinate):
     return al.Tracer(galaxies=[lens_galaxy, source])
 
 
-def test__source_outside_tiled_region__returns_empty_grid(solver_grid, lens_galaxy):
+def test__source_outside_tiled_region__returns_empty_grid(
+    solver_grid, lens_galaxy, caplog
+):
     """
     No image is a legitimate answer, so the solver returns a correctly-shaped empty grid rather
     than raising `AxisError` from the `axis=1` reductions.
@@ -59,6 +61,7 @@ def test__source_outside_tiled_region__returns_empty_grid(solver_grid, lens_gala
 
     assert len(result) == 0
     assert np.asarray(result.array).shape == (0, 2)
+    assert "found no images" in caplog.text
 
 
 def test__source_outside_tiled_region__warns(solver_grid, lens_galaxy, caplog):
@@ -173,7 +176,7 @@ def test__precision_fine_enough__still_solves(solver_grid, lens_galaxy):
 @pytest.mark.parametrize("use_jax", [False, True])
 @pytest.mark.parametrize("remove_infinities", [None, False, True])
 def test__numpy_override_controls_default_padding(
-    solver_grid, lens_galaxy, use_jax, remove_infinities
+    solver_grid, lens_galaxy, use_jax, remove_infinities, caplog
 ):
     """An explicit NumPy call strips rejected rows unless padding is requested.
 
@@ -198,5 +201,7 @@ def test__numpy_override_controls_default_padding(
     if remove_infinities is False:
         assert len(result) > 0
         assert np.isinf(result).all()
+        assert "found no images" not in caplog.text
     else:
         assert result.shape == (0, 2)
+        assert "found no images" in caplog.text
