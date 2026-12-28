@@ -96,7 +96,10 @@ def _analysis(fit_positions_cls=al.FitPositionsSourceSolved):
     if fit_positions_cls is not al.FitPositionsSourceSolved:
         solver = al.PointSolver.for_grid(
             grid=al.Grid2D.uniform(shape_native=(100, 100), pixel_scales=0.2),
-            pixel_scale_precision=1e-3,
+            # Two halvings of the triangles, which find the dataset's 4 images. Every halving is a step of the traced
+            # program, so a finer precision multiplies the cost of the check. Forward and reverse mode differentiate
+            # the same images whatever the precision.
+            pixel_scale_precision=0.05,
             magnification_threshold=0.1,
             neighbor_degree=1,
         )

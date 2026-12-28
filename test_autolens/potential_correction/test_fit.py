@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
-from scipy.sparse import csr_matrix
+from scipy.linalg import block_diag as dense_block_diag
+from scipy.sparse import csr_matrix, isspmatrix
 
 import autoarray as aa
 import autofit as af
@@ -114,6 +115,7 @@ def test__dpsi_linear_obj__works_for_mask_and_kernel_regularizations():
     assert np.isfinite(matrix_kernel).all()
 
 
+@pytest.mark.filterwarnings("error:`block_diag` is switching:DeprecationWarning")
 def test__fit_dpsi_src_imaging__end_to_end_evidence_is_finite(masked_imaging_7x7):
     lens = al.Galaxy(
         redshift=0.5,
@@ -153,6 +155,13 @@ def test__fit_dpsi_src_imaging__end_to_end_evidence_is_finite(masked_imaging_7x7
     assert fit.best_fit_source.shape == (n_src,)
     assert fit.best_fit_dpsi.shape == (n_dpsi,)
     assert fit.mapping_matrix.shape[1] == n_src + n_dpsi
+
+    matrix = fit.regularization_matrix
+    assert isspmatrix(matrix)
+    np.testing.assert_array_equal(
+        matrix.toarray(),
+        dense_block_diag(fit.src_regularization_matrix, fit.dpsi_regularization_matrix),
+    )
 
 
 def test__fit_dpsi_imaging__end_to_end_evidence_is_finite(masked_imaging_7x7):

@@ -23,6 +23,7 @@ The JAX checks run in subprocesses, as in `test_analysis_point_gradient_mode.py`
 nodes a JAX `Fitness` registers).
 """
 
+import functools
 import logging
 import os
 import subprocess
@@ -144,9 +145,11 @@ def _cluster_model(n=2):
     return model
 
 
-def _certified():
+@functools.lru_cache(maxsize=None)
+def _certified(**kwargs):
+    """One solver for every check of a process: it keeps its traced solves, each of which takes seconds to trace."""
     return al.CertifiedPointSolver.for_grid(
-        grid=al.Grid2D.uniform(shape_native=(100, 100), pixel_scales=0.06)
+        grid=al.Grid2D.uniform(shape_native=(100, 100), pixel_scales=0.06), **kwargs
     )
 
 
@@ -384,35 +387,56 @@ def _compare(fit_positions_cls, solver, n=2, solved=True, gradient=False, expect
 
     vector = jnp.asarray(alone.global_prior_model.physical_values_from_prior_medians)
 
-    used = {}
+    # One program per graph gives both the log likelihoods and the gradient: each program is seconds of tracing.
+    a, used_a, grad_a = _evaluate(alone, vector, gradient=gradient)
+    b, used_b, grad_b = _evaluate(shared, vector, gradient=gradient)
 
-    def per_factor(graph, key):
-        def f(v):
-            values, used[key] = _log_likelihoods(graph, v, jnp)
-            return values
-
-        return np.asarray(jax.jit(f)(vector))
-
-    a = per_factor(alone, "alone")
-    b = per_factor(shared, "shared")
-
-    assert used == {"alone": False, "shared": expect_shared}, used
-    assert np.all(np.isfinite(a)), a
+    assert (used_a, used_b) == ([False] * n, [expect_shared] * n), (used_a, used_b)
+    assert len(a) == n and np.all(np.isfinite(a)), a
     np.testing.assert_allclose(b, a, rtol=1e-10, atol=0)
 
     if gradient:
-
-        def total(graph):
-            return lambda v: graph.log_likelihood_function(
-                graph.global_prior_model.instance_from_vector(vector=v, xp=jnp)
-            )
-
-        grad_a = np.asarray(jax.jit(jax.jacfwd(total(alone)))(vector))
-        grad_b = np.asarray(jax.jit(jax.jacfwd(total(shared)))(vector))
         assert np.all(np.isfinite(grad_a)), grad_a
+        assert np.any(grad_a != 0.0), grad_a
         np.testing.assert_allclose(
             grad_b, grad_a, rtol=1e-8, atol=1e-8 * np.max(np.abs(grad_a))
         )
+
+
+def _evaluate(graph, vector, gradient):
+    """
+    The log likelihood of every factor in one evaluation of `graph.log_likelihood_function`, whether each factor was
+    passed a shared state, and the forward-mode gradient of the graph's log likelihood (`None` if not `gradient`).
+    """
+    import jax
+    import jax.numpy as jnp
+
+    values, used = [], []
+    original = al.AnalysisPoint.log_likelihood_function
+
+    def recorded(analysis, instance, shared=None):
+        value = original(analysis, instance, shared=shared)
+        values.append(value)
+        used.append(shared is not None)
+        return value
+
+    def total(v):
+        values.clear()
+        used.clear()
+        instance = graph.global_prior_model.instance_from_vector(vector=v, xp=jnp)
+        log_likelihood = graph.log_likelihood_function(instance)
+        return log_likelihood, (log_likelihood, jnp.stack(values))
+
+    al.AnalysisPoint.log_likelihood_function = recorded
+    try:
+        function = jax.jacfwd(total, has_aux=True) if gradient else total
+        grad, (log_likelihood, log_likelihoods) = jax.jit(function)(vector)
+    finally:
+        al.AnalysisPoint.log_likelihood_function = original
+
+    np.testing.assert_allclose(log_likelihood, np.sum(log_likelihoods), rtol=1e-12)
+
+    return np.asarray(log_likelihoods), list(used), np.asarray(grad) if gradient else None
 
 
 def _check_source_plane():
@@ -456,9 +480,12 @@ def _check_image_plane_gradient():
 
 
 def _check_image_plane():
-    # the fallback-settings graph shares too
     _compare(al.FitPositionsImagePairAll, _certified(), solved=False)
-    _compare(al.FitPositionsImagePairRepeatSolved, _certified(), fallback=True)
+    # the fallback-settings graph shares too. No solve here has a cell for the local refinement, which is nearly half
+    # of what is traced for a solver
+    _compare(
+        al.FitPositionsImagePairRepeatSolved, _certified(refine_levels=0), fallback=True
+    )
     print("JAX_OK image_plane")
 
 
@@ -597,8 +624,8 @@ def _compare_mixed(names):
     print(names, float(value), expected)
 
 
-# Nearly all of a check's time is JAX tracing in Python, which no compile cache saves, and the checks are independent,
-# so they are spread over four subprocesses that run at the same time.
+# Nearly all of a check's time is JAX tracing in Python, which no compile cache saves, so the checks are spread over
+# three subprocesses that run at the same time. The image-plane checks are in one, because they share a solver.
 JAX_CHECKS = {
     "source_plane": _check_source_plane,
     "cluster": _check_cluster,
@@ -609,10 +636,9 @@ JAX_CHECKS = {
     "mixed": _check_mixed,
 }
 JAX_PROCESSES = [
-    ("image_plane_gradient",),
+    ("image_plane_gradient", "image_plane"),
     ("cluster",),
-    ("image_plane", "source_plane", "seeded", "fallback"),
-    ("mixed",),
+    ("source_plane", "seeded", "fallback", "mixed"),
 ]
 
 

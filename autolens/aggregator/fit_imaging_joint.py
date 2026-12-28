@@ -17,6 +17,8 @@ Two public objects are provided:
   these lists.
 """
 
+from __future__ import annotations
+
 from types import SimpleNamespace
 from typing import List, Optional
 

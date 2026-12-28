@@ -59,19 +59,29 @@ def _dataset(positions=POSITIONS):
 
 
 _SOLVERS = {}
+_FALLBACKS = {}
 
 
 def _certified(use="eager"):
     """
     One solver per slot rules in force and `use`, shared by the checks: tracing and compiling the solve is nearly all
     of their cost, and a solver keeps its compiled solves, which depend on nothing else a check changes. The slot rules
-    are read when a solve is compiled, so a solver is never shared between different rules.
+    are read when a solve is compiled, so a solver is never shared between different rules. The fallback solver reads
+    only its own rule, "R7B", so the solvers of one "R7B" rule share their fallback solver as well.
+
+    The local refinement is off: it is nearly half of a solve's tracing, and a solve flagged because its slots
+    overflowed, as every flag here is, is not refined (`test_refine.py` checks the refinement).
     """
-    key = (use, *(str(SE.SLOT_RULES[name](0.4, 0)) for name in ("R7", "R7B")))
+    rules = {name: str(SE.SLOT_RULES[name](0.4, 0)) for name in ("R7", "R7B")}
+    key = (use, *rules.values())
     if key not in _SOLVERS:
-        _SOLVERS[key] = al.CertifiedPointSolver.for_grid(
-            grid=al.Grid2D.uniform(shape_native=(100, 100), pixel_scales=0.05)
+        solver = al.CertifiedPointSolver.for_grid(
+            grid=al.Grid2D.uniform(shape_native=(100, 100), pixel_scales=0.05),
+            refine_levels=0,
         )
+        solver.fallback()
+        solver._fallback = _FALLBACKS.setdefault(rules["R7B"], solver._fallback)
+        _SOLVERS[key] = solver
     return _SOLVERS[key]
 
 

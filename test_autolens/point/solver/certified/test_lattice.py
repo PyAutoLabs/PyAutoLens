@@ -9,10 +9,12 @@ import pytest
 from autolens.point.solver.certified import lattice as L
 
 
-def _in_any_triangle_all(V, P):
-    """The reference: every point against every triangle, with the same orientation tests."""
+def _in_any_triangle_all(V, P, n_block=250):
+    """
+    The reference: every point against every triangle, with the same orientation tests. The blocks of triangles and
+    points are small enough to stay in the processor's cache, and a point is left out once a triangle holds it.
+    """
     V = np.asarray(V, float)
-    a, b, c = V[:, 0], V[:, 1], V[:, 2]
     out = np.zeros(len(P), bool)
 
     def cr(u, v, p):
@@ -20,12 +22,17 @@ def _in_any_triangle_all(V, P):
             v[None, :, 1] - u[None, :, 1]
         ) * (p[:, None, 0] - u[None, :, 0])
 
-    for i in range(0, len(P), 1000):
-        p = P[i : i + 1000]
-        s1, s2, s3 = cr(a, b, p), cr(b, c, p), cr(c, a, p)
-        out[i : i + 1000] = (
-            ((s1 >= 0) & (s2 >= 0) & (s3 >= 0)) | ((s1 <= 0) & (s2 <= 0) & (s3 <= 0))
-        ).any(1)
+    for j in range(0, len(V), n_block):
+        a, b, c = np.moveaxis(V[j : j + n_block], 1, 0)
+        remaining = np.flatnonzero(~out)
+        for i in range(0, len(remaining), n_block):
+            index = remaining[i : i + n_block]
+            p = P[index]
+            s1, s2, s3 = cr(a, b, p), cr(b, c, p), cr(c, a, p)
+            out[index] = (
+                ((s1 >= 0) & (s2 >= 0) & (s3 >= 0))
+                | ((s1 <= 0) & (s2 <= 0) & (s3 <= 0))
+            ).any(1)
     return out
 
 

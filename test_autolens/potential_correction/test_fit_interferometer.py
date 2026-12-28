@@ -2,6 +2,7 @@ import importlib.util
 
 import numpy as np
 import pytest
+from scipy.sparse import csr_matrix
 
 import autoarray as aa
 import autolens as al
@@ -114,6 +115,37 @@ def test__evidence_terms__match_hand_computed_dense_formulation(interferometer_7
         rel=1e-10,
     )
     assert np.isfinite(evidence)
+
+
+@pytest.mark.filterwarnings("error::DeprecationWarning")
+def test__regularization_matrix__dense_block_diagonal(interferometer_7):
+    fit = fit_from(interferometer_7, use_sparse_operator=False)
+
+    matrix = fit.regularization_matrix
+    src, dpsi = fit.src_regularization_matrix, fit.dpsi_regularization_matrix
+    n = src.shape[0]
+
+    assert type(matrix) is np.ndarray
+    assert matrix.shape == (n + dpsi.shape[0],) * 2
+    np.testing.assert_array_equal(matrix[:n, :n], src)
+    np.testing.assert_array_equal(matrix[n:, n:], dpsi)
+    assert not matrix[:n, n:].any() and not matrix[n:, :n].any()
+
+
+@pytest.mark.parametrize("name", ["src_reg_mat", "dpsi_reg_mat"])
+def test__regularization_matrix__sparse_block(interferometer_7, name):
+    fit_dense = fit_from(interferometer_7, use_sparse_operator=False)
+    evidence = fit_dense.log_evidence
+
+    fit = fit_from(interferometer_7, use_sparse_operator=False)
+    fit.do_source_inversion()
+    setattr(fit, name, csr_matrix(getattr(fit_dense, name)))
+
+    assert type(fit.regularization_matrix) is np.ndarray
+    np.testing.assert_array_equal(
+        fit.regularization_matrix, fit_dense.regularization_matrix
+    )
+    assert fit.log_evidence == pytest.approx(evidence, rel=1.0e-10)
 
 
 def test__evidence__source_log_det_is_that_of_an_ordinary_fit(interferometer_7):

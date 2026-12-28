@@ -29,7 +29,7 @@ JVAS B1938+666 detections (Powell et al. 2025; Vegetti et al. 2026).
 from typing import Optional
 
 import numpy as np
-from scipy.sparse import block_diag, coo_matrix
+from scipy.sparse import coo_matrix
 
 import autoarray as aa
 from autoarray.inversion.mappers import mapper_util
@@ -315,10 +315,8 @@ class FitDpsiSrcInterferometer:
     @property
     def regularization_matrix(self):
         if not hasattr(self, "reg_mat"):
-            self.reg_mat = np.asarray(
-                block_diag(
-                    [self.src_regularization_matrix, self.dpsi_regularization_matrix]
-                ).toarray()
+            self.reg_mat = dense_util.dense_block_diag_from(
+                self.src_regularization_matrix, self.dpsi_regularization_matrix
             )
         return self.reg_mat
 

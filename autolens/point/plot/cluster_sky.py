@@ -1,7 +1,6 @@
 """Shared sky coordinates, family markers and intensity stretch for cluster figures."""
 
 import numpy as np
-from matplotlib.colors import AsinhNorm, to_hex
 
 from autoarray.plot.utils import _arcsec_labels, apply_extent, apply_labels
 
@@ -16,6 +15,9 @@ def family_style(record):
     """Bright and dark colours and marker for one family on image and white backgrounds."""
     if record.k < len(_FAMILY_ACCENTS):
         return _FAMILY_ACCENTS[record.k]
+
+    from matplotlib.colors import to_hex
+
     color = to_hex(record.color)
     return color, color, record.marker
 
@@ -33,6 +35,8 @@ def indexed_family_style(family_index):
 
 def draw_cluster_image(ax, image):
     """Display the native raster with row zero at the largest y coordinate."""
+    from matplotlib.colors import AsinhNorm
+
     pixels = np.asarray(image.native)
     finite = pixels[np.isfinite(pixels)]
     high = max(float(np.percentile(finite, 99.95)), 1.0e-9) if finite.size else 1.0
