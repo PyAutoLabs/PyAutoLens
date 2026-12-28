@@ -17,17 +17,20 @@ warning per process if enabled without ``magzero`` (rather than raising,
 which would kill the post-fit metric write of an otherwise-converged
 search).
 """
+import functools
 import importlib
 import logging
+from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 import numpy as np
+import yaml
 
 import autoarray as aa
 import autofit as af
+import autogalaxy as ag
 from autonerves import conf
 from autogalaxy.imaging.model.latent import (
-    LATENT_FUNCTIONS as GALAXY_LATENT_FUNCTIONS,
     ab_mag_via_flux_from,
     flux_mujy_via_ab_mag_from,
 )
@@ -528,6 +531,15 @@ LATENT_FUNCTIONS: Dict[str, Callable] = {
 }
 
 
+@functools.lru_cache(maxsize=None)
+def _galaxy_default_latents() -> frozenset:
+    """
+    The latents which the ``latent.yaml`` shipped with PyAutoGalaxy turns on.
+    """
+    path = Path(ag.__file__).parent / "config" / "latent.yaml"
+    return frozenset(key for key, on in yaml.safe_load(path.read_text()).items() if on)
+
+
 def latent_keys_enabled(yaml_config: Optional[Dict[str, bool]] = None) -> List[str]:
     """
     Return the ordered list of enabled latent keys.
@@ -542,8 +554,9 @@ def latent_keys_enabled(yaml_config: Optional[Dict[str, bool]] = None) -> List[s
     forward-compat entries for latents that ship in later releases.
 
     The entries of PyAutoGalaxy's ``latent.yaml`` are merged into the same
-    config. Its latents belong to its own analyses, which read the same
-    entries, so they are dropped here without a warning.
+    config. A latent which that file turns on is dropped here without a
+    warning, because no user asked for it. Any other latent of PyAutoGalaxy
+    was turned on by the user, who is warned that a lens fit does not have it.
     """
     if yaml_config is None:
         yaml_config = dict(conf.instance["latent"])
@@ -553,7 +566,7 @@ def latent_keys_enabled(yaml_config: Optional[Dict[str, bool]] = None) -> List[s
         if not on:
             continue
         if key not in LATENT_FUNCTIONS:
-            if key in GALAXY_LATENT_FUNCTIONS:
+            if key in _galaxy_default_latents():
                 continue
             logger.warning(
                 "latent.yaml lists '%s' but no such latent is registered; "
