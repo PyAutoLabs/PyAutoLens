@@ -13,7 +13,7 @@ before -- including near-caustic sources.
 Every test skips on the NumPy-only (no ``[optional]`` extras) CI leg.
 """
 
-import importlib
+import importlib.util
 
 import numpy as np
 import pytest
@@ -109,19 +109,41 @@ else:
         monkeypatch.setattr(AbstractSolver, "_plane_grid", plane_grid)
         return rows
 
-    def _solve(solver, einstein_radius, source):
-        return np.asarray(
-            jax.jit(
-                lambda e, s: solver.solve(
-                    _tracer(e, (s[0], s[1])), source_plane_coordinate=(s[0], s[1])
-                ).array
-            )(einstein_radius, jnp.array(source))
+    def _solve_from():
+        """
+        A compiled solve of `_tracer(source=source)`, called with any `source`. The source is a traced input, so one
+        compiled solve does for every source. It is compiled here, with the step-0 table in force now.
+        """
+        solver = _solver()
+        register_tracer_classes(_tracer())
+
+        def solve(einstein_radius, source):
+            return solver.solve(
+                _tracer(einstein_radius, (source[0], source[1])),
+                source_plane_coordinate=(source[0], source[1]),
+            ).array
+
+        einstein_radius = jnp.array(1.6)
+        compiled = (
+            jax.jit(solve).lower(einstein_radius, jnp.array(SOURCES[0])).compile()
         )
+        return lambda source: np.asarray(compiled(einstein_radius, jnp.array(source)))
 
     def _finite_sorted(positions):
         positions = positions[np.all(np.isfinite(positions), axis=1)]
         return positions[np.lexsort((positions[:, 1], positions[:, 0]))]
 
+    @pytest.fixture(name="solve", scope="module")
+    def make_solve():
+        return _solve_from()
+
+    @pytest.fixture(name="flat_solve", scope="module")
+    def make_flat_solve():
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            monkeypatch.setattr(
+                AbstractSolver, "_initial_triangles", _flat_initial_triangles
+            )
+            return _solve_from()
 
 
 def test__step_0_deflects_the_unique_lattice_vertices(monkeypatch):
@@ -160,16 +182,10 @@ def test__changing_the_geometry_changes_the_step_0_table(monkeypatch):
 
 
 @pytest.mark.parametrize("source", SOURCES)
-def test__positions_match_the_flat_table(source, monkeypatch):
+def test__positions_match_the_flat_table(source, solve, flat_solve):
     """Identical image counts and positions to <= 1e-10 against the pre-phase-3 flat table."""
-    solver = _solver()
-    register_tracer_classes(_tracer())
-
-    static = _finite_sorted(_solve(solver, 1.6, source))
-
-    jax.clear_caches()
-    monkeypatch.setattr(AbstractSolver, "_initial_triangles", _flat_initial_triangles)
-    flat = _finite_sorted(_solve(solver, 1.6, source))
+    static = _finite_sorted(solve(source))
+    flat = _finite_sorted(flat_solve(source))
 
     assert static.shape == flat.shape
     assert static.shape[0] > 0
@@ -177,11 +193,8 @@ def test__positions_match_the_flat_table(source, monkeypatch):
 
 
 @pytest.mark.parametrize("source", [(0.07, 0.07), (0.0, 0.015), (0.3, -0.2)])
-def test__positions_match_numpy(source):
-    solver = _solver()
-    register_tracer_classes(_tracer())
-
-    positions = _finite_sorted(_solve(solver, 1.6, source))
+def test__positions_match_numpy(source, solve):
+    positions = _finite_sorted(solve(source))
 
     solver_np = al.PointSolver.for_grid(
         grid=al.Grid2D.uniform(shape_native=(100, 100), pixel_scales=0.2),
@@ -223,7 +236,6 @@ def test__log_likelihood_and_grad_match_the_flat_table(monkeypatch):
 
     value, grad = _log_likelihood_and_grad(solver)
 
-    jax.clear_caches()
     monkeypatch.setattr(AbstractSolver, "_initial_triangles", _flat_initial_triangles)
     value_flat, grad_flat = _log_likelihood_and_grad(solver)
 
@@ -233,7 +245,7 @@ def test__log_likelihood_and_grad_match_the_flat_table(monkeypatch):
     assert grad == pytest.approx(grad_flat, rel=1e-10)
 
 
-def test__vmap_matches_scalar_solves():
+def test__vmap_matches_scalar_solves(solve):
     solver = _solver()
     register_tracer_classes(_tracer())
 
@@ -250,13 +262,13 @@ def test__vmap_matches_scalar_solves():
     )
 
     for i, source in enumerate(np.asarray(sources)):
-        scalar = _finite_sorted(_solve(solver, 1.6, tuple(source)))
+        scalar = _finite_sorted(solve(source))
         np.testing.assert_allclose(
             _finite_sorted(batched[i]), scalar, rtol=0.0, atol=1e-10
         )
 
 
-def test__source_on_a_step_0_vertex_returns_the_two_true_images():
+def test__source_on_a_step_0_vertex_returns_the_two_true_images(solve):
     """
     Pinned tie regression (human gate decision, 2026-09-24: PASS).
 
@@ -293,7 +305,7 @@ def test__source_on_a_step_0_vertex_returns_the_two_true_images():
     )[0]
     source = tuple(float(value) for value in vertex - deflection)
 
-    positions = _finite_sorted(_solve(solver, 1.6, source))
+    positions = _finite_sorted(solve(source))
 
     true_images = np.array([vertex, (0.41013634, 0.89463539)])
     assert positions.shape == (2, 2)

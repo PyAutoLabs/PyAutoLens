@@ -139,12 +139,26 @@ CASES = {
 
 @pytest.fixture(name="under_jit", scope="module")
 def make_under_jit(solver):
-    """One compiled function for every traced case: (solve_result.refused, solve positions)."""
+    """
+    One compiled function for every traced case: (solve_result.refused, solve positions). The result is the one `solve`
+    makes for itself, so that the program holds one solve and not two.
+    """
 
     def refused_and_positions(values):
         tracer = _domain_tracer(*values)
-        result = solver.solve_result(tracer=tracer, source_plane_coordinate=SOURCE)
-        positions = solver.solve(tracer=tracer, source_plane_coordinate=SOURCE).array
+        results = []
+
+        def recorded(**kwargs):
+            results.append(type(solver).solve_result(solver, **kwargs))
+            return results[-1]
+
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            monkeypatch.setattr(solver, "solve_result", recorded)
+            positions = solver.solve(
+                tracer=tracer, source_plane_coordinate=SOURCE
+            ).array
+
+        (result,) = results
         return result.refused, positions
 
     return jax.jit(refused_and_positions)
