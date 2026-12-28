@@ -742,14 +742,14 @@ def test__simulate_imaging_data_and_fit__linear_light_profiles_and_pixelization_
     assert fit_linear.inversion.reconstruction[0:3] == pytest.approx(
         np.array(
             [
-                1.00179524e+02,  2.48833515e-01,  9.28972080e-01
+                1.00179573e+02,  2.48155062e-01,  9.29480328e-01
             ]
         ),
         1.0e-4,
     )
 
-    # `AdaptSplit` adds no jitter to `H` (PyAutoArray#792; was -181.3320938047, which `jitter=1.0e-8` gives).
-    assert fit_linear.figure_of_merit == pytest.approx(-183.2198897648, 1.0e-4)
+    # `AdaptSplit` counts rays smoothly (PyAutoArray#802; was -183.2198897648, which `smooth_counts=False` gives).
+    assert fit_linear.figure_of_merit == pytest.approx(-189.5768884887, 1.0e-4)
 
     lens_galaxy_image = lens_galaxy.blurred_image_2d_from(
         grid=masked_dataset.grids.lp,
@@ -765,15 +765,15 @@ def test__simulate_imaging_data_and_fit__linear_light_profiles_and_pixelization_
     )
 
     assert fit_linear.galaxy_model_image_dict[source_galaxy_pix][0] == pytest.approx(
-            0.1579572359, 1.0e-4
+            0.1579414189, 1.0e-4
     )
 
     assert fit_linear.model_images_of_planes_list[1][0] == pytest.approx(
-        0.157957235866697, 1.0e-4
+        0.157941418946, 1.0e-4
     )
 
     assert fit_linear.subtracted_images_of_planes_list[1][0] == pytest.approx(
-        0.180065151300, 1.0e-4
+        0.180023598175, 1.0e-4
     )
 
 
@@ -790,14 +790,14 @@ def test__simulate_imaging_data_and_fit__linear_light_profiles_and_pixelization_
     assert fit_linear.inversion.reconstruction[0:2] == pytest.approx(
         np.array(
             [
-                99.9796865598131,
-                0.7557985549100
+                99.9796866570790,
+                0.7558039170090
             ]
         ),
         1.0e-4,
     )
-    # `AdaptSplit` adds no jitter to `H` (PyAutoArray#792; was -181.4578158736, which `jitter=1.0e-8` gives).
-    assert fit_linear.figure_of_merit == pytest.approx(-183.3456123393, 1.0e-4)
+    # `AdaptSplit` counts rays smoothly (PyAutoArray#802; was -183.3456123393, which `smooth_counts=False` gives).
+    assert fit_linear.figure_of_merit == pytest.approx(-189.7026168138, 1.0e-4)
 
 
 def test__fit_figure_of_merit__mge_mass_model(
