@@ -16,6 +16,7 @@ Compact  The kept triangles are compacted into K static slots (``select_top``, s
          than K kept raises ``search_overflow``: never a silent truncation.
 Levels   ``lax.scan`` over identical shapes: every slot is split into 4 children, the 3 edge midpoints per parent
          are deflected, and keep / cut / compact repeat. The scan stops when the side is at most ``stop_scale``.
+         Most slots are empty, so a level first runs on K // FEW of them, and on all K only if those are too few.
 
 The proven-faint classes (``faint_cells``, ``faint_core_cells``) prove that every point of a cell has
 ``|mu| < mu_faint``; the finish uses them so that such a cell does not raise the flag.
@@ -79,6 +80,10 @@ def slot_rule_p7_fallback(scale, n_edpie):
         {"cut_C": 512} if d["K"] == 512 else {}
     )
 
+
+# A level first runs on K // FEW slots, and on all K only if those are too few for a source. Ordinary models have 3 to
+# 30 live cells of 128.
+FEW = 4
 
 SLOT_RULES = {"R7": slot_rule_p7, "R7B": slot_rule_p7_fallback}
 
@@ -382,7 +387,9 @@ def cut_exclude(
     return fin & ex
 
 
-def compacted_cut(plan, params, sing, sel, V, T, g, s, beta, ratio, dfp, tr, nr, keep):
+def compacted_cut(
+    plan, params, sing, sel, V, T, g, s, beta, ratio, dfp, tr, nr, keep, slots=None
+):
     """
     (cut (M,) bool, cut_overflow bool, n_candidates int) for cells V/T (M,3,2) with keep mask (M,).
 
@@ -390,10 +397,10 @@ def compacted_cut(plan, params, sing, sel, V, T, g, s, beta, ratio, dfp, tr, nr,
     (SIS, zero-core dPIE, and for SIE-coded cells the radial pre-test); (2) of those, the SIE-coded cells not yet
     excluded (at most cut_C, nearest to their centre first) get the directional SIE test. Results are scattered
     back. More than cut_Cr kept cells or more than cut_C SIE candidates sets cut_overflow (the untested cells stay
-    kept, which is sound; reported, not part of the flag).
+    kept, which is sound; reported, not part of the flag). ``slots`` replaces cut_Cr.
     """
     M = keep.shape[0]
-    Cr = min(plan.cut_Cr or plan.K, M)
+    Cr = min(slots or plan.cut_Cr or plan.K, M)
     vr, ir = lax.top_k(jnp.where(keep, 0.0, -jnp.inf), Cr)
     vR = jnp.isfinite(vr)
     gat = lambda d_, ix: {k_: v_[ix] for k_, v_ in d_.items() if k_ != "excl"}
@@ -737,14 +744,16 @@ def core_cut_exclude(params, bounds, core, V, T, s, beta, ratio, dfp):
     return fin & ex
 
 
-def keep_rule_core_cut(plan, params, bounds, sing, core, V, T, s, beta, ratio, dfp, keep):
+def keep_rule_core_cut(
+    plan, params, bounds, sing, core, V, T, s, beta, ratio, dfp, keep, slots=None
+):
     """
     The keep rule's cored test: at most faint_C kept cells nearest a candidate centre (zero-core or cored) are
     gathered and the cored radial test (core_cut_exclude) runs on them. Returns (discard (M,) bool, n_core_cut).
-    Untested cells are not discarded.
+    Untested cells are not discarded. ``slots`` replaces faint_C.
     """
     M = keep.shape[0]
-    Cf = min(plan.faint_C or 4 * plan.K, M)
+    Cf = min(slots or plan.faint_C or 4 * plan.K, M)
     g = V.mean(1)
     R = s / SQRT3
     cand_d = jnp.full((M,), jnp.inf)
@@ -833,7 +842,11 @@ def search(plan, params, bounds, betas, ratios, finish_fn):
     core = core_setup(params)
     p6 = core is not None
 
-    def per_source(beta, ratio):
+    K_few = max(K // FEW, 1)
+
+    def per_source(beta_live, ratio_live):
+        # the search only chooses cells, so it carries no derivative; the finish takes the live beta and ratio
+        beta, ratio = lax.stop_gradient(beta_live), lax.stop_gradient(ratio_live)
         dfp = bounds.delta_fp(params, plan.half, ratio, n_prof)
         T0 = (verts - ratio * A0)[idx]  # (N0,3,2)
         eps0 = ratio * E0 + dfp
@@ -871,14 +884,22 @@ def search(plan, params, bounds, betas, ratios, finish_fn):
             ncand0,
         )
 
-        def level(carry, s):
+        def level_of(carry, s, n):
+            """
+            One level on n slots: ``(the next carry, the level's counts), short``. The live cells come first, so
+            with n < K the result is that of all K slots unless ``short``: more than n cells were live, or more
+            than n of their children reached the tests beside a galaxy centre.
+            """
+            slots = None if n == K else n
             V, T, valid, ovf, npass_max, n_ovf_levels, _, _, covf, ncand_max = carry
+            short = valid.sum() > n
+            V, T, valid = V[:n], T[:n], valid[:n]
             a, b, c = V[:, 0], V[:, 1], V[:, 2]
-            mids = jnp.concatenate([(a + b) / 2, (b + c) / 2, (c + a) / 2])  # (3K, 2)
+            mids = jnp.concatenate([(a + b) / 2, (b + c) / 2, (c + a) / 2])  # (3n, 2)
             Tm = mids - ratio * deflections(params, mids)
-            tab, tbc, tca = Tm[:K], Tm[K : 2 * K], Tm[2 * K :]
+            tab, tbc, tca = Tm[:n], Tm[n : 2 * n], Tm[2 * n :]
             ta, tb, tc = T[:, 0], T[:, 1], T[:, 2]
-            mab, mbc, mca = mids[:K], mids[K : 2 * K], mids[2 * K :]
+            mab, mbc, mca = mids[:n], mids[n : 2 * n], mids[2 * n :]
             CV = jnp.concatenate(
                 [
                     jnp.stack(q, 1)
@@ -902,17 +923,18 @@ def search(plan, params, bounds, betas, ratios, finish_fn):
             dist = tri_distance(CT, beta)
             fin = jnp.all(jnp.isfinite(CT.reshape(CT.shape[0], -1)), 1)
             keep = cvalid & ((~fin) | ~(dist > eps))
+            short = short | (keep.sum() > n)
             score = jnp.where(fin & jnp.isfinite(eps), dist / eps, -1.0)
             if sing is not None:
                 cut, co, nc = compacted_cut(
-                    plan, params, sing, sel, CV, CT, gC, s, beta, ratio, dfp, tr, nr, keep
+                    plan, params, sing, sel, CV, CT, gC, s, beta, ratio, dfp, tr, nr, keep, slots
                 )
             else:
                 cut, co, nc = jnp.zeros_like(keep), jnp.zeros((), bool), jnp.int32(0)
             keep = keep & ~cut
             if p6:
                 dsc, ncc = keep_rule_core_cut(
-                    plan, params, bounds, sing, core, CV, CT, s, beta, ratio, dfp, keep
+                    plan, params, bounds, sing, core, CV, CT, s, beta, ratio, dfp, keep, slots
                 )
                 keep = keep & ~dsc
             else:
@@ -931,7 +953,20 @@ def search(plan, params, bounds, betas, ratios, finish_fn):
                 covf | co,
                 jnp.maximum(ncand_max, nc),
             )
-            return out, (npass, cut.sum(), ncc, nfk)
+            return (out, (npass, cut.sum(), ncc, nfk)), short
+
+        def level(carry, s):
+            # A loop of at most one pass, not a ``lax.cond``: under ``vmap`` a cond runs both branches for every
+            # model, but this loop runs only if K_few slots are short for some model of the batch. The pass
+            # replaces the cells it read, or XLA would see that it never changes and move it in front of the loop.
+            def all_slots(state):
+                _, cells, _ = state
+                out, _ = level_of(cells, s, K)
+                return jnp.zeros((), bool), out[0], out
+
+            out, short = level_of(carry, s, K_few)
+            state = (short & (K_few < K), carry, out)
+            return lax.while_loop(lambda state: state[0], all_slots, state)[2]
 
         carry, ys = lax.scan(level, carry, sides)
         V, T, valid, ovf, npass_max, n_ovf_levels, fscore, fcut, cut_ovf, ncand_max = carry
@@ -950,7 +985,7 @@ def search(plan, params, bounds, betas, ratios, finish_fn):
         need = valid & ~fcut
         n_need = need.sum()
         indn, vn, _, novf = select_top(need, fscore, plan.K_newton)
-        fin_out = finish_fn(beta, ratio, V[indn], vn, dfp)
+        fin_out = finish_fn(beta_live, ratio_live, V[indn], vn, dfp)
         return (
             fin_out
             | extra
