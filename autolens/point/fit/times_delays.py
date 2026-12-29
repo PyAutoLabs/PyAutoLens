@@ -22,6 +22,7 @@ from typing import Optional
 import autoarray as aa
 import autogalaxy as ag
 
+from autolens import exc
 from autolens.point.fit.abstract import AbstractFitPoint, _cached_property
 from autolens.lens.tracer import Tracer
 
@@ -97,12 +98,16 @@ class FitTimeDelays(AbstractFitPoint):
         which is fitted, which may not be the last plane.
         """
         if len(self.tracer.planes) > 2:
+            plane_j = self.tracer.extract_plane_index_of_profile(profile_name=self.name)
+
+            if plane_j is None:
+                raise exc.PointExtractionException(
+                    f"The time delays of a tracer with more than two planes depend on the plane of the point source, "
+                    f"but no galaxy of the tracer has a point source named {self.name}."
+                )
+
             return self.tracer.time_delays_from(
-                grid=self.positions,
-                xp=self._xp,
-                plane_j=self.tracer.extract_plane_index_of_profile(
-                    profile_name=self.name
-                ),
+                grid=self.positions, xp=self._xp, plane_j=plane_j
             )
         return self.tracer.time_delays_from(grid=self.positions, xp=self._xp)
 

@@ -210,3 +210,21 @@ def test__analysis_point__time_delays_of_two_sources_in_different_planes(
         assert analysis.log_likelihood_function(instance=instance) == pytest.approx(
             fit.positions.log_likelihood + fit.time_delays.log_likelihood, rel=1.0e-12
         )
+
+
+def test__fit_time_delays__no_plane_for_the_point_source_of_a_multi_plane_tracer__raises():
+    tracer = al.Tracer(
+        galaxies=[al.Galaxy(redshift=redshift) for redshift in (0.3, 0.8, 2.0)]
+    )
+
+    fit = al.FitTimeDelays(
+        name="point_0",
+        data=al.ArrayIrregular([0.0, 1.0]),
+        noise_map=al.ArrayIrregular([1.0, 1.0]),
+        tracer=tracer,
+        positions=al.Grid2DIrregular([(1.4, 0.3), (-0.9, -0.5)]),
+        profile=al.ps.Point(centre=(0.1, 0.0)),
+    )
+
+    with pytest.raises(al.exc.PointExtractionException, match="named point_0"):
+        fit.log_likelihood
