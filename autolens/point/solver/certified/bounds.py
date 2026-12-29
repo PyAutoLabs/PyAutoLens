@@ -579,8 +579,12 @@ class Bounds:
         return tot
 
     # --- eps over triangles ---
-    def eps_parts(self, params, g, V, s, excl=None):
+    def eps_parts(self, params, g, V, s, excl=None, spread=0.0):
         """Unscaled (tot, noise), each (N,), for equilateral triangles V (N,3,2) with centroids g, side s.
+
+        spread: every distance range [d, D] is widened by it on both sides. Each term is a monotone envelope of its
+        range, so the result bounds, up to rounding, that of every triangle of side s with its centroid within
+        spread of g (V is then not used).
 
         excl: optional dict family -> (N,) int, the index (within that family) of one profile to leave out per
         triangle (-1: none). Then also returns (tot_rest, noise_rest), the sums without that profile (used by the
@@ -608,9 +612,9 @@ class Bounds:
                 (g[None, :, 0] - c[:, None, 0]) ** 2
                 + (g[None, :, 1] - c[:, None, 1]) ** 2
             )
-            d = jnp.maximum(dist - R, 0.0)
-            D = dist + R
-            rv = jnp.abs(dist - R)
+            d = jnp.maximum(dist - (R + spread), 0.0)
+            D = dist + (R + spread)
+            rv = d if spread else jnp.abs(dist - R)
             return d, D, rv
 
         p = params["sis"]

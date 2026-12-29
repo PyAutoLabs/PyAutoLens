@@ -36,7 +36,15 @@ from jax import lax
 
 from .finish import DEDUP, finish
 from .kernels import deflections
-from .search import children_of, core_setup, keep_cells, select_top, singular_setup
+from .search import (
+    children_of,
+    chunk_size,
+    core_setup,
+    keep_cells,
+    pooled,
+    select_top,
+    singular_setup,
+)
 
 CELLS_MIN = 64  # pool slots of a batch of up to 8 sources
 CELLS_PER_SOURCE = 8  # pool slots per source above that
@@ -121,6 +129,17 @@ def refine(plan, params_live, params, bounds, lammin, betas, ratios, out, refuse
         certified = f["image_certified"][0]
         return f["unresolved_mask"][0], certified, f["newton_x"][0], f["mu_all"][0]
 
+    def live_only(fn, mask, V, k):
+        """fn(cell, source) on the cells where mask is set; zeros (False) elsewhere."""
+        res = pooled(
+            lambda c, _: jax.vmap(fn)(*c),
+            mask[None],
+            (V[None], k[None]),
+            beta0[:1],
+            chunk_size(S),
+        )
+        return jax.tree_util.tree_map(lambda a: a[0], res)
+
     todo = (out0["n_unresolved"] > 0) & ~out0["overflow"] & ~refused
     rows = jnp.where(
         out0["image_valid"][..., None], out0["images"], jnp.inf
@@ -152,11 +171,13 @@ def refine(plan, params_live, params, bounds, lammin, betas, ratios, out, refuse
             _count(c["live"], c["src"], S) > 0, c["level"] + 1, c["levels"]
         )
         V, k = children_of(c["V"]), jnp.tile(c["src"], 4)
-        kept = jnp.tile(c["live"], 4) & jax.vmap(keep_one, (0, 0, None))(V, k, side)
+        kept = live_only(
+            lambda V, k: keep_one(V, k, side), jnp.tile(c["live"], 4), V, k
+        )
         ind, valid, failed = _pool(kept, k, c["failed"], S, C)
         V, k = V[ind], k[ind]
-        unresolved, certified, x, mu = jax.vmap(finish_one, (0, 0, 0, None))(
-            V, valid, k, side
+        unresolved, certified, x, mu = live_only(
+            lambda V, k: finish_one(V, jnp.asarray(True), k, side), valid, V, k
         )
         # the certified images: those on an existing row confirm it, the others take the source's next free rows
         on_row = certified[:, None] & _close(x[:, None], rows[k])

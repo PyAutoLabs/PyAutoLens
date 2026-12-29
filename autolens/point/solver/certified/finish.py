@@ -35,6 +35,7 @@ from .search import (
     core_setup,
     faint_cells,
     faint_core_cells,
+    pooled,
     select_top,
     singular_setup,
 )
@@ -65,32 +66,25 @@ def _zero_core_centres(params):
     return jnp.concatenate(zc)
 
 
-def finish(
-    plan, params_live, params, bounds, lammin, beta, ratio, V, valid, dfp, side=None
-):
+def cell_tests(plan, params, bounds, V, beta, ratio, dfp, side):
     """
-    The finish for one source on the K_newton cells V (K,3,2) with mask valid (K,). params: stop-gradiented;
-    params_live: the live parameters (implicit-function step only). side: the side of the cells, which may be traced
-    (the local refinement of ``refine``, without the repair); None for the search's final cells.
+    Newton and the ball test on the cells V (K,3,2) of side ``side``, each with its own source beta (K,2), distance
+    ratio (K,) and rounding term dfp (K,). params: stop-gradiented. Returns per cell the Newton point x, the Jacobian J
+    there and its determinant, the residual and the step, and whether it converged, stayed near the cell and passed
+    the ball test.
     """
-    K = V.shape[0]
-    if side is None:
-        s_stop = float(plan.sides[-1])
-        max_step = 2.0 * max(s_stop, 1e-4)
-    else:
-        s_stop = side
-        max_step = 2.0 * jnp.maximum(side, 1e-4)
+    max_step = 2.0 * jnp.maximum(side, 1e-4)
     cent = V.mean(1)
 
-    def F(x, p):
-        return x - ratio * deflections(p, x[None])[0] - beta
+    def newton(x0, beta, ratio):
+        def F(x):
+            return x - ratio * deflections(params, x[None])[0] - beta
 
-    def jac_and_val(x, p):
-        return jax.jacfwd(lambda z: (lambda v: (v, v))(F(z, p)), has_aux=True)(x)
+        def jac_and_val(x):
+            return jax.jacfwd(lambda z: (lambda v: (v, v))(F(z)), has_aux=True)(x)
 
-    def newton(x0):
         def body(_, x):
-            J, r = jac_and_val(x, params)
+            J, r = jac_and_val(x)
             det = J[0, 0] * J[1, 1] - J[0, 1] * J[1, 0]
             det = jnp.where(det == 0, 1e-300, det)
             dx = -jnp.stack(
@@ -105,7 +99,7 @@ def finish(
             return jnp.where(jnp.all(jnp.isfinite(xn)), xn, x)
 
         x = lax.fori_loop(0, plan.n_newton, body, x0)
-        J, r = jac_and_val(x, params)
+        J, r = jac_and_val(x)
         det = J[0, 0] * J[1, 1] - J[0, 1] * J[1, 0]
         dets = jnp.where(det == 0, 1e-300, det)
         dx = jnp.stack(
@@ -118,7 +112,7 @@ def finish(
         step = jnp.sqrt((dx * dx).sum())
         return x, J, det, res, step
 
-    x, J, det, res, step = jax.vmap(newton)(cent)
+    x, J, det, res, step = jax.vmap(newton)(cent, beta, ratio)
     conv = (
         jnp.isfinite(res)
         & (res < RES_TOL)
@@ -126,8 +120,7 @@ def finish(
         & jnp.isfinite(det)
         & (det != 0)
     )
-    near = jnp.sqrt(((x - cent) ** 2).sum(1)) <= 2.0 * s_stop
-    good = valid & conv & near
+    near = jnp.sqrt(((x - cent) ** 2).sum(1)) <= 2.0 * side
     # ball test: rho the largest distance from x to the cell's vertices (the cell lies in the ball), A = J(x)^-1,
     # K_B = r sum_p M_up_p(|x - c_p| - rho), kappa = ||A|| K_B rho
     rho = jnp.maximum(jnp.sqrt(((V - x[:, None, :]) ** 2).sum(-1)).max(1), 1e-12)
@@ -155,24 +148,124 @@ def finish(
         & (kappa < 1)
         & (normA * (res + n_pt) + kappa * rho <= rho)
     )
+    return dict(
+        x=x, J=J, det=det, res=res, step=step, conv=conv, near=near, ball_ok=ball_ok
+    )
+
+
+def faint_test(plan, params, bounds, lammin, V, ratio):
+    """(K,) bool: the cells V (K,3,2), each with its own distance ratio (K,), PROVEN faint (|mu| < mu_faint at every
+    point) by the zero-core or the cored class."""
+    faint = jnp.zeros(V.shape[0], bool)
+    if plan.mu_faint > 0:
+        sing, core = singular_setup(params, bounds), core_setup(params)
+        one = lambda test: jax.vmap(lambda V, r: test(V[None], r)[0])(V, ratio)
+        if sing is not None:
+            faint = one(
+                lambda V, r: faint_cells(params, bounds, sing, V, r, plan.mu_faint)
+            )
+        if core is not None:
+
+            def cored(V, r):
+                g = V.mean(1)
+                rho = jnp.sqrt(((V - g[:, None]) ** 2).sum(-1)).max(1)
+                return faint_core_cells(
+                    params, bounds, core, lammin, g, rho, r, plan.mu_faint
+                )
+
+            faint = faint | one(cored)
+    return faint
+
+
+def finish_batch(
+    plan, params_live, params, bounds, lammin, betas, ratios, V, valid, dfps
+):
+    """
+    ``finish`` on the K_newton final cells V (S,K,3,2), valid (S,K), of each of the S sources of a search. Newton, the
+    ball test and the faint proofs run only on the cells that need them, all sources together (``pooled``).
+    """
+    beta0, ratio0 = lax.stop_gradient(betas), lax.stop_gradient(ratios)
+    sources = dict(beta=beta0, ratio=ratio0, dfp=dfps)
+    side = float(plan.sides[-1])
+    cells = pooled(
+        lambda c, q: cell_tests(
+            plan, params, bounds, c, q["beta"], q["ratio"], q["dfp"], side
+        ),
+        valid,
+        V,
+        sources,
+    )
+    faint = pooled(
+        lambda c, q: faint_test(plan, params, bounds, lammin, c, q["ratio"]),
+        valid & ~cells["ball_ok"],
+        V,
+        sources,
+    )
+    return jax.vmap(
+        lambda beta, ratio, V, valid, dfp, cells, faint: finish(
+            plan,
+            params_live,
+            params,
+            bounds,
+            lammin,
+            beta,
+            ratio,
+            V,
+            valid,
+            dfp,
+            cells=cells | dict(faint=faint),
+        )
+    )(betas, ratios, V, valid, dfps, cells, faint)
+
+
+def finish(
+    plan,
+    params_live,
+    params,
+    bounds,
+    lammin,
+    beta,
+    ratio,
+    V,
+    valid,
+    dfp,
+    side=None,
+    cells=None,
+):
+    """
+    The finish for one source on the K_newton cells V (K,3,2) with mask valid (K,). params: stop-gradiented;
+    params_live: the live parameters (implicit-function step only). side: the side of the cells, which may be traced
+    (the local refinement of ``refine``, without the repair); None for the search's final cells. cells: the outputs of
+    ``cell_tests`` and, as "faint", of ``faint_test`` where they are already known (``finish_batch``); None to run
+    them here on every cell.
+    """
+    K = V.shape[0]
+    s_stop = float(plan.sides[-1]) if side is None else side
+    cent = V.mean(1)
+
+    def F(x, p):
+        return x - ratio * deflections(p, x[None])[0] - beta
+
+    if cells is None:
+        ratio_k = jnp.broadcast_to(lax.stop_gradient(ratio), (K,))
+        cells = cell_tests(
+            plan,
+            params,
+            bounds,
+            V,
+            jnp.broadcast_to(lax.stop_gradient(beta), (K, 2)),
+            ratio_k,
+            jnp.broadcast_to(dfp, (K,)),
+            s_stop,
+        )
+        cells["faint"] = faint_test(plan, params, bounds, lammin, V, ratio_k)
+    x, J, det, res, step, conv, near, ball_ok = (
+        cells[k] for k in ("x", "J", "det", "res", "step", "conv", "near", "ball_ok")
+    )
+    good = valid & conv & near
     unres_raw = valid & ~ball_ok
     # proven-faint cells (every point has |mu| < mu_faint) do not raise the flag
-    sing_f = singular_setup(params, bounds)
-    if sing_f is not None and plan.mu_faint > 0:
-        faint = faint_cells(params, bounds, sing_f, V, ratio, plan.mu_faint) & valid
-    else:
-        faint = jnp.zeros_like(valid)
-    if plan.mu_faint > 0:
-        core_f = core_setup(params)
-        if core_f is not None:
-            gV = V.mean(1)
-            rV = jnp.sqrt(((V - gV[:, None]) ** 2).sum(-1)).max(1)
-            faint = faint | (
-                faint_core_cells(
-                    params, bounds, core_f, lammin, gV, rV, ratio, plan.mu_faint
-                )
-                & valid
-            )
+    faint = cells["faint"] & valid
     unres = unres_raw & ~faint
     # x = c_p solves the IMPLEMENTED map (alpha_p(c_p) = 0) but is not a point of the exact map; an NFW centre is
     # the cusp, where the magnification is not reliable: an uncertified Newton point there is never returned and

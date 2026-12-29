@@ -62,6 +62,7 @@ class _Plan:
         self.n_levels = int(math.ceil(math.log2(scale / self.s_stop))) + 1
         verts, idx, V0, side0, n_pts = L.lattice(self.box_centre, self.box_half, scale)
         self.verts_np, self.idx_np, self.V0_np, self.side0 = verts, idx, V0, side0
+        self.group_g, self.group_of, self.group_spread = L.groups(V0, 2.0 * side0)
         self.coverage_points = n_pts
         self.sides = side0 / 2.0 ** np.arange(self.n_levels)
         self.half = (
@@ -535,7 +536,7 @@ class CertifiedPointSolver:
 
         from . import adapters
         from . import bounds as B
-        from .finish import finish
+        from .finish import finish_batch
         from .refine import refine
         from .search import search
 
@@ -545,13 +546,20 @@ class CertifiedPointSolver:
         def impl(params_live, betas, ratios):
             params = jax.tree_util.tree_map(lax.stop_gradient, params_live)
 
-            def finish_fn(beta, ratio, V, valid, dfp):
-                return finish(
-                    plan, params_live, params, bnd, lammin, beta, ratio, V, valid, dfp
+            betas, ratios = jnp.asarray(betas), jnp.asarray(ratios)
+
+            def finish_fn(V, valid, dfps):
+                return finish_batch(
+                    plan, params_live, params, bnd, lammin, betas, ratios, V, valid, dfps
                 )
 
             out = search(
-                plan, params, bnd, jnp.asarray(betas), jnp.asarray(ratios), finish_fn
+                plan,
+                params,
+                bnd,
+                lax.stop_gradient(betas),
+                lax.stop_gradient(ratios),
+                finish_fn,
             )
             out["slots_K"] = jnp.full(out["overflow"].shape, plan.K, jnp.int32)
             refused = ~adapters.domain_ok(
@@ -565,8 +573,8 @@ class CertifiedPointSolver:
                     params,
                     bnd,
                     lammin,
-                    jnp.asarray(betas),
-                    jnp.asarray(ratios),
+                    betas,
+                    ratios,
                     out,
                     refused,
                 )
