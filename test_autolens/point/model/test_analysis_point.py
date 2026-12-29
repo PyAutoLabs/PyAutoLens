@@ -404,11 +404,15 @@ def test__fit_from__jit__every_flux_and_time_delay_class(tmp_path):
     )
 
     assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
-    assert result.stdout.count("JIT_OK") == 3, result.stdout
+    assert result.stdout.count("JIT_OK") == 4, result.stdout
 
 
-def _check_fit_from_jit(point, **kwargs):
-    """`jax.jit(analysis.fit_from)` returns a fit whose components equal those of the call without `jit`."""
+def _check_fit_from_jit(point, total_planes=2, **kwargs):
+    """
+    `jax.jit(analysis.fit_from)` returns a fit whose components equal those of the call without `jit`.
+
+    With four planes there is a deflector in front of the point source and another behind it.
+    """
     import jax
     from autofit.jax import register_model
 
@@ -423,12 +427,18 @@ def _check_fit_from_jit(point, **kwargs):
     )
     mass = af.Model(al.mp.IsothermalSph, centre=(0.0, 0.0))
     mass.einstein_radius = af.GaussianPrior(mean=1.6, sigma=0.05)
-    model = af.Collection(
-        galaxies=af.Collection(
-            lens=af.Model(al.Galaxy, redshift=0.5, mass=mass),
-            source=af.Model(al.Galaxy, redshift=1.0, point_0=point),
-        )
+    galaxies = dict(
+        lens=af.Model(al.Galaxy, redshift=0.5, mass=mass),
+        source=af.Model(al.Galaxy, redshift=1.0, point_0=point),
     )
+    if total_planes == 4:
+        for name, redshift in (("front", 0.7), ("behind", 2.0)):
+            galaxies[name] = af.Model(
+                al.Galaxy,
+                redshift=redshift,
+                mass=af.Model(al.mp.IsothermalSph, centre=(0.3, 0.1), einstein_radius=0.2),
+            )
+    model = af.Collection(galaxies=af.Collection(**galaxies))
     register_model(model)
 
     analysis = al.AnalysisPoint(dataset=dataset, solver=None, use_jax=True, **kwargs)
@@ -460,12 +470,19 @@ if __name__ == "__main__":
 
     jax.config.update("jax_enable_x64", True)
 
-    # The default flux and time-delay classes, twice as a second registration must be harmless, then the solved ones.
+    # The default flux and time-delay classes, twice as a second registration must be harmless, then with
+    # four planes, then the solved ones.
     for _ in range(2):
         _check_fit_from_jit(
             point=af.Model(al.ps.PointFlux, centre=(0.07, 0.07), flux=1.0),
             fit_positions_cls=al.FitPositionsSource,
         )
+
+    _check_fit_from_jit(
+        point=af.Model(al.ps.PointFlux, centre=(0.07, 0.07), flux=1.0),
+        fit_positions_cls=al.FitPositionsSource,
+        total_planes=4,
+    )
 
     _check_fit_from_jit(
         point=af.Model(al.ps.PointSolved),

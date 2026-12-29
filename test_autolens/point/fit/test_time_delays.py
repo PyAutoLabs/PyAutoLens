@@ -2,6 +2,7 @@ import numpy as np
 from scipy.optimize import minimize_scalar
 import pytest
 
+import autofit as af
 import autolens as al
 
 
@@ -141,3 +142,71 @@ def test__fit_time_delays_solved__marginalization_and_normalization_constants_pi
         -0.5 * (fit.chi_squared + fit.noise_normalization) + fit.marginalization_term,
         rel=1e-10,
     )
+
+
+@pytest.mark.parametrize("fit_time_delays_cls", [al.FitTimeDelays, al.FitTimeDelaysSolved])
+def test__analysis_point__time_delays_of_two_sources_in_different_planes(
+    fit_time_delays_cls,
+):
+    """
+    A double source plane lens: each dataset is fitted with the delays of a source in its own plane. Those of the
+    first source are compared to a two-plane tracer without the second one.
+    """
+    cosmology = al.cosmo.Planck15()
+    positions = al.Grid2DIrregular([(1.4, 0.3), (-0.9, -0.5), (0.2, -1.3)])
+
+    def lens_from(einstein_radius):
+        return al.Galaxy(
+            redshift=0.3,
+            mass=al.mp.Isothermal(
+                einstein_radius=einstein_radius, ell_comps=(0.1, 0.05)
+            ),
+        )
+
+    galaxies = [
+        lens_from(1.4),
+        al.Galaxy(
+            redshift=0.8,
+            mass=al.mp.IsothermalSph(einstein_radius=0.3),
+            point_0=al.ps.Point(centre=(0.1, 0.0)),
+        ),
+        al.Galaxy(redshift=2.0, point_1=al.ps.Point(centre=(0.0, 0.1))),
+    ]
+    tracer = al.Tracer(galaxies=galaxies, cosmology=cosmology)
+    scaling_factor = cosmology.scaling_factor_between_redshifts_from(
+        redshift_0=0.3, redshift_1=0.8, redshift_final=2.0
+    )
+
+    delays_0 = al.Tracer(
+        galaxies=[lens_from(1.4 * scaling_factor), al.Galaxy(redshift=0.8)],
+        cosmology=cosmology,
+    ).time_delays_from(grid=positions)
+    delays_1 = tracer.time_delays_from(grid=positions)
+
+    for name, delays in (("point_0", delays_0), ("point_1", delays_1)):
+        # The observed delays have an unknown reference time.
+        dataset = al.PointDataset(
+            name=name,
+            positions=positions,
+            positions_noise_map=0.05,
+            time_delays=al.ArrayIrregular(np.array(delays) + 5.0),
+            time_delays_noise_map=al.ArrayIrregular([0.5, 1.0, 2.0]),
+        )
+        analysis = al.AnalysisPoint(
+            dataset=dataset,
+            solver=None,
+            fit_positions_cls=al.FitPositionsSource,
+            fit_time_delays_cls=fit_time_delays_cls,
+            cosmology=cosmology,
+            use_jax=False,
+        )
+        instance = af.ModelInstance({"galaxies": galaxies})
+        fit = analysis.fit_from(instance=instance)
+
+        assert fit.time_delays.model_data.array == pytest.approx(
+            np.array(delays), rel=1.0e-8
+        )
+        assert fit.time_delays.chi_squared == pytest.approx(0.0, abs=1.0e-10)
+        assert analysis.log_likelihood_function(instance=instance) == pytest.approx(
+            fit.positions.log_likelihood + fit.time_delays.log_likelihood, rel=1.0e-12
+        )
