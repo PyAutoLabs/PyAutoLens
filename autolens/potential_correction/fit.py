@@ -275,6 +275,10 @@ class LensLightImaging:
     """
     The ordinary (not linear) light of the lens in the potential correction
     fits of an image which fit the source and dpsi together.
+
+    It is evaluated with the ``over_sample_size_lp`` of the input dataset. The
+    linear light profiles of a ``Basis`` with a regularization, which only the
+    one-shot fit supports, are evaluated with an over sampling of 4.
     """
 
     @property
@@ -287,7 +291,7 @@ class LensLightImaging:
             self._lens_light_fit = pc_util.lens_light_fit_from(
                 fit_cls=FitImaging,
                 dataset=self._masked_imaging_input,
-                lens=self.lens_start,
+                galaxies=[self.lens_start],
             )
         return self._lens_light_fit
 
@@ -338,10 +342,12 @@ class FitDpsiSrcImaging(LensLightImaging):
         masked_imaging
             The masked ``al.Imaging`` dataset.
         lens_start
-            The lens galaxy of the smooth-model fit the corrections perturb. The
-            image of its ordinary light profiles, blurred by the PSF, is
-            subtracted from the data (it uses the ``over_sample_size_lp`` of
-            the input dataset).
+            The lens galaxy of the smooth-model fit the corrections perturb, or
+            the ``Galaxies`` in the lens plane. The image of its ordinary
+            light profiles, blurred by the PSF, is subtracted from the data. It
+            uses the ``over_sample_size_lp`` of the input dataset, but linear
+            light profiles in a ``Basis`` with a regularization use an over
+            sampling of 4.
         source_start
             The source factory evaluated for the source gradients (from the
             smooth-model fit's source).

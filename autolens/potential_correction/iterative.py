@@ -80,10 +80,10 @@ class IterFitDpsiSrcImaging(LensLightImaging):
         masked_imaging
             The masked ``al.Imaging`` dataset.
         lens_start
-            The macro lens galaxy the corrections perturb. The image of its
-            ordinary light profiles, blurred by the PSF, is subtracted from
-            the data (it uses the ``over_sample_size_lp`` of the input
-            dataset).
+            The macro lens galaxy the corrections perturb, or the ``Galaxies``
+            in the lens plane. The image of its ordinary light profiles,
+            blurred by the PSF, is subtracted from the data. It uses the
+            ``over_sample_size_lp`` of the input dataset.
         dpsi_pixelization
             The dpsi mesh + regularization model.
         src_pixelization

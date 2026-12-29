@@ -280,6 +280,38 @@ def test__ordinary_lens_light__is_subtracted_from_the_data(kind, datasets):
     )
 
 
+@pytest.mark.parametrize("kind", FITS)
+@pytest.mark.parametrize("has_light", [False, True])
+def test__several_lens_galaxies__same_as_one_with_all_their_profiles(
+    kind, has_light, datasets
+):
+    mass = al.mp.IsothermalSph(centre=(0.5, 0.4), einstein_radius=0.2)
+    light = LIGHT["sersic"] if has_light else {}
+    satellite_light = (
+        dict(disk=al.lp.Gaussian(centre=(0.5, 0.4), intensity=0.2, sigma=0.3))
+        if has_light
+        else {}
+    )
+    satellite = al.Galaxy(redshift=0.5, satellite=mass, **satellite_light)
+
+    log_evidence_list = [
+        log_evidence_from(fit_from(kind, datasets, lens=lens))
+        for lens in (
+            al.Galaxies([lens_from(**light), satellite]),
+            lens_from(satellite=mass, **light, **satellite_light),
+        )
+    ]
+
+    assert log_evidence_list[0] == pytest.approx(log_evidence_list[1], rel=1.0e-10)
+
+
+def test__several_lens_galaxies__interferometer_fit_needs_one_redshift(datasets):
+    lens = al.Galaxies([lens_from(), al.Galaxy(redshift=0.7)])
+
+    with pytest.raises(ValueError, match="same redshift"):
+        log_evidence_from(fit_from("interferometer", datasets, lens=lens))
+
+
 @requires_jax
 def test__ordinary_lens_light__sparse_route_of_the_interferometer_fit(datasets):
     lens = lens_from(**LIGHT["sersic"])

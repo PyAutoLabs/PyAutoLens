@@ -97,8 +97,9 @@ class IterFitDpsiSrcInterferometer(LensLightInterferometer):
         dataset
             The ``al.Interferometer`` dataset carrying a sparse operator.
         lens_start
-            The macro lens galaxy the corrections perturb. The visibilities of
-            its ordinary light profiles are subtracted from the data.
+            The macro lens galaxy the corrections perturb, or the ``Galaxies``
+            in the lens plane. The visibilities of its ordinary light profiles
+            are subtracted from the data.
         dpsi_pixelization
             The dpsi mesh + regularization model, on the real-space mask.
         src_pixelization
@@ -282,7 +283,7 @@ class IterFitDpsiSrcInterferometer(LensLightInterferometer):
         lens_pix = Galaxy(
             redshift=getattr(lens_macro, "redshift", 0.2), mass=pix_mass_profile
         )
-        return [lens_macro, lens_pix]
+        return [*self.lens_galaxies, lens_pix]
 
     def _build_pix_src_tracer(self, lens_galaxies):
         source_galaxy = Galaxy(redshift=1.0, pixelization=self.src_pixelization)

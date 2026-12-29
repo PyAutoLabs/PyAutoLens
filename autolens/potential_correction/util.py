@@ -19,6 +19,7 @@ import autoarray as aa
 from autoarray import exc, numba_util
 from autoarray.operators.derivative_util import cleaned_mask_from
 
+from autogalaxy.galaxy.galaxies import Galaxies
 from autogalaxy.interferometer.fit_interferometer import _has_light_profile_non_linear
 
 from autolens.lens.tracer import Tracer
@@ -230,9 +231,16 @@ def log_det_mat(square_matrix, sparse: bool = False) -> float:
     return float(logdet)
 
 
-def lens_light_fit_from(fit_cls, dataset, lens):
+def lens_galaxies_from(lens):
     """
-    The fit of the ordinary (not linear) light profiles of the lens galaxy to the dataset, with no source, whose profile
+    The galaxies of the lens, which is one `Galaxy` or the `Galaxies` in the plane of the lens.
+    """
+    return list(lens) if isinstance(lens, Galaxies) else [lens]
+
+
+def lens_light_fit_from(fit_cls, dataset, galaxies):
+    """
+    The fit of the ordinary (not linear) light profiles of the lens to the dataset, with no source, whose profile
     subtracted data a potential correction fit uses in place of the data. It is `None` if the lens has none.
 
     The corrections to the potential do not change this light, because it is in the plane of the lens.
@@ -243,13 +251,15 @@ def lens_light_fit_from(fit_cls, dataset, lens):
         The class of the fit, `FitImaging` or `FitInterferometer`.
     dataset
         The dataset, whose `over_sample_size_lp` is used for the light.
-    lens
-        The lens galaxy of the starting model.
+    galaxies
+        The lens of the starting model, as the list the potential correction fit gives its tracer.
     """
-    if not _has_light_profile_non_linear(galaxies=[lens]):
+    if not _has_light_profile_non_linear(
+        galaxies=[galaxy for lens in galaxies for galaxy in lens_galaxies_from(lens)]
+    ):
         return None
 
-    return fit_cls(dataset=dataset, tracer=Tracer(galaxies=[lens]))
+    return fit_cls(dataset=dataset, tracer=Tracer(galaxies=galaxies))
 
 
 def check_linear_light_profiles_have_regularization(inversion):

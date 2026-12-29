@@ -76,6 +76,20 @@ class LensLightInterferometer:
     """
 
     @property
+    def lens_galaxies(self):
+        """
+        The galaxies of ``lens_start``, which is one ``Galaxy`` or the
+        ``Galaxies`` in the lens plane.
+        """
+        galaxies = pc_util.lens_galaxies_from(self.lens_start)
+        if len({galaxy.redshift for galaxy in galaxies}) > 1:
+            raise ValueError(
+                "The galaxies of `lens_start` must have the same redshift, "
+                "because a potential correction fit uses one lens plane."
+            )
+        return galaxies
+
+    @property
     def lens_light_fit(self):
         """
         The fit of the ordinary light profiles of the lens alone, or ``None``
@@ -83,7 +97,9 @@ class LensLightInterferometer:
         """
         if not hasattr(self, "_lens_light_fit"):
             self._lens_light_fit = pc_util.lens_light_fit_from(
-                fit_cls=FitInterferometer, dataset=self.dataset, lens=self.lens_start
+                fit_cls=FitInterferometer,
+                dataset=self.dataset,
+                galaxies=self.lens_galaxies,
             )
         return self._lens_light_fit
 
@@ -108,7 +124,7 @@ class LensLightInterferometer:
         if not hasattr(self, "_lens_subtracted_dirty_image"):
             self._lens_subtracted_dirty_image = sparse_dirty_image_from(
                 dataset=self.dataset,
-                galaxies=[self.lens_start],
+                galaxies=self.lens_galaxies,
                 image=self.lens_light_fit.profile_image,
             )
         return self._lens_subtracted_dirty_image
@@ -151,8 +167,8 @@ class FitDpsiSrcInterferometer(LensLightInterferometer):
             first.
         lens_start
             The smooth lens galaxy of the starting model the corrections
-            perturb. The visibilities of its ordinary light profiles are
-            subtracted from the data.
+            perturb, or the ``Galaxies`` in the lens plane. The visibilities
+            of its ordinary light profiles are subtracted from the data.
         source_start
             The source factory evaluated for the source gradients.
         dpsi_pixelization
@@ -236,7 +252,7 @@ class FitDpsiSrcInterferometer(LensLightInterferometer):
 
         adapt_images = AdaptImages(**adapt_kwargs) if adapt_kwargs else None
 
-        tracer = Tracer(galaxies=[self.lens_start, source_galaxy])
+        tracer = Tracer(galaxies=[*self.lens_galaxies, source_galaxy])
 
         self.src_fit = FitInterferometer(
             dataset=self.dataset,
