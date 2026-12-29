@@ -36,6 +36,7 @@ from autoarray.inversion.mappers import mapper_util
 
 from autogalaxy.galaxy.galaxy import Galaxy
 from autogalaxy.analysis.adapt_images.adapt_images import AdaptImages
+from autogalaxy.interferometer.fit_interferometer import sparse_dirty_image_from
 
 from autolens.lens.tracer import Tracer
 from autolens.interferometer.fit_interferometer import FitInterferometer
@@ -68,7 +69,52 @@ def _subset_rows_in_full_from(full_mask, subset_mask):
     return rows
 
 
-class FitDpsiSrcInterferometer:
+class LensLightInterferometer:
+    """
+    The ordinary (not linear) light of the lens in the potential correction
+    fits of visibilities.
+    """
+
+    @property
+    def lens_light_fit(self):
+        """
+        The fit of the ordinary light profiles of the lens alone, or ``None``
+        if it has none (see ``util.lens_light_fit_from``).
+        """
+        if not hasattr(self, "_lens_light_fit"):
+            self._lens_light_fit = pc_util.lens_light_fit_from(
+                fit_cls=FitInterferometer, dataset=self.dataset, lens=self.lens_start
+            )
+        return self._lens_light_fit
+
+    @property
+    def lens_subtracted_data(self):
+        """
+        The data the source and dpsi are fitted to: the visibilities with
+        those of the ordinary light of the lens subtracted.
+        """
+        if self.lens_light_fit is None:
+            return self.dataset.data
+        return self.lens_light_fit.profile_subtracted_visibilities
+
+    @property
+    def lens_subtracted_dirty_image(self):
+        """
+        The dirty image of ``lens_subtracted_data``, which the
+        sparse-operator route uses in its place.
+        """
+        if self.lens_light_fit is None:
+            return self.dataset.sparse_operator.dirty_image
+        if not hasattr(self, "_lens_subtracted_dirty_image"):
+            self._lens_subtracted_dirty_image = sparse_dirty_image_from(
+                dataset=self.dataset,
+                galaxies=[self.lens_start],
+                image=self.lens_light_fit.profile_image,
+            )
+        return self._lens_subtracted_dirty_image
+
+
+class FitDpsiSrcInterferometer(LensLightInterferometer):
     def __init__(
         self,
         dataset,
@@ -105,7 +151,8 @@ class FitDpsiSrcInterferometer:
             first.
         lens_start
             The smooth lens galaxy of the starting model the corrections
-            perturb.
+            perturb. The visibilities of its ordinary light profiles are
+            subtracted from the data.
         source_start
             The source factory evaluated for the source gradients.
         dpsi_pixelization
@@ -398,7 +445,7 @@ class FitDpsiSrcInterferometer:
             if self.use_sparse_operator:
                 self.d_vec = np.asarray(
                     self.real_space_mapping_matrix.T
-                    @ np.asarray(self.dataset.sparse_operator.dirty_image)
+                    @ np.asarray(self.lens_subtracted_dirty_image)
                 )
             else:
                 operated = self.operated_mapping_matrix
@@ -429,7 +476,7 @@ class FitDpsiSrcInterferometer:
 
     @property
     def _stacked_data(self):
-        data = np.asarray(self.dataset.data)
+        data = np.asarray(self.lens_subtracted_data)
         return np.concatenate([data.real, data.imag])
 
     @property
@@ -483,12 +530,16 @@ class FitDpsiSrcInterferometer:
     @property
     def model_visibilities(self):
         """
-        The model visibilities of the solved joint system, via one forward
-        transform of the reconstructed real-space image (cost: a single
-        NUFFT, independent of the route).
+        The model visibilities of the solved joint system and the ordinary
+        light of the lens, via one forward transform of their real-space
+        image (cost: a single NUFFT, independent of the route).
         """
         if not hasattr(self, "_model_visibilities"):
             model_image_slim = self.real_space_mapping_matrix @ self.src_dpsi_slim
+            if self.lens_light_fit is not None:
+                model_image_slim = model_image_slim + np.asarray(
+                    self.lens_light_fit.profile_image.slim
+                )
             model_image = aa.Array2D(
                 values=model_image_slim, mask=self.dataset.real_space_mask
             )

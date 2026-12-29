@@ -33,6 +33,7 @@ from autolens.lens.tracer import Tracer
 from autolens.imaging.fit_imaging import FitImaging
 from autolens.potential_correction import dense_util
 from autolens.potential_correction import util as pc_util
+from autolens.potential_correction.fit import LensLightImaging
 from autolens.potential_correction.pixelization import (
     DpsiLinearObj,
     DpsiPixelization,
@@ -43,7 +44,7 @@ from autolens.potential_correction.src_factory import PixSrcFactoryITP, SrcFacto
 logger = logging.getLogger(__name__)
 
 
-class IterFitDpsiSrcImaging:
+class IterFitDpsiSrcImaging(LensLightImaging):
     def __init__(
         self,
         masked_imaging,
@@ -78,7 +79,10 @@ class IterFitDpsiSrcImaging:
         masked_imaging
             The masked ``al.Imaging`` dataset.
         lens_start
-            The macro lens galaxy the corrections perturb.
+            The macro lens galaxy the corrections perturb. The image of its
+            ordinary light profiles, blurred by the PSF, is subtracted from
+            the data (it uses the ``over_sample_size_lp`` of the input
+            dataset).
         dpsi_pixelization
             The dpsi mesh + regularization model.
         src_pixelization
@@ -151,6 +155,8 @@ class IterFitDpsiSrcImaging:
             for key, value in preloads.items():
                 setattr(self, key, value)
 
+        # The over sampling set below is for the source. The light of the lens keeps that of the input dataset.
+        self._masked_imaging_input = self.masked_imaging
         self.masked_imaging = self.masked_imaging.apply_over_sampling(
             over_sample_size_lp=4,
             over_sample_size_pixelization=4,
@@ -449,7 +455,7 @@ class IterFitDpsiSrcImaging:
                 )
             x = xp.asarray(x0)
 
-        data_slim = xp.asarray(np.asarray(self.masked_imaging.data.slim))
+        data_slim = xp.asarray(np.asarray(self.lens_subtracted_data.slim))
         inv_var = xp.asarray(self.inverse_noise_variance)
         src_reg_mat = dense_util.as_dense(self.src_reg_mat, xp=xp)
         dpsi_reg_mat = dense_util.as_dense(self.dpsi_regularization_matrix, xp=xp)
@@ -633,7 +639,7 @@ class IterFitDpsiSrcImaging:
 
         log_evidence = float(
             dense_util.log_evidence_lm_from(
-                data_slim=np.asarray(self.masked_imaging.data.slim),
+                data_slim=np.asarray(self.lens_subtracted_data.slim),
                 noise_slim=np.asarray(self.masked_imaging.noise_map.slim),
                 s=s,
                 dpsi=dpsi,
@@ -706,7 +712,7 @@ class IterFitDpsiSrcImaging:
             "SNR",
         )
 
-        model_image_slim = np.asarray(L) @ np.asarray(s)
+        model_image_slim = self._with_lens_light(np.asarray(L) @ np.asarray(s))
         ax = plot_subplot(334, model_image_slim, self.masked_imaging.mask, "Model")
         if show_src_grid and self.image_plane_mesh_grid is not None:
             ax.scatter(

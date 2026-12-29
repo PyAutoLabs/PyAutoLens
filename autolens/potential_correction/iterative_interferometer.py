@@ -49,6 +49,7 @@ from autolens.potential_correction.pixelization import (
     DpsiSrcPixelization,
 )
 from autolens.potential_correction.fit_interferometer import (
+    LensLightInterferometer,
     _subset_rows_in_full_from,
 )
 from autolens.potential_correction.src_factory import PixSrcFactoryITP
@@ -56,7 +57,7 @@ from autolens.potential_correction.src_factory import PixSrcFactoryITP
 logger = logging.getLogger(__name__)
 
 
-class IterFitDpsiSrcInterferometer:
+class IterFitDpsiSrcInterferometer(LensLightInterferometer):
     def __init__(
         self,
         dataset,
@@ -96,7 +97,8 @@ class IterFitDpsiSrcInterferometer:
         dataset
             The ``al.Interferometer`` dataset carrying a sparse operator.
         lens_start
-            The macro lens galaxy the corrections perturb.
+            The macro lens galaxy the corrections perturb. The visibilities of
+            its ordinary light profiles are subtracted from the data.
         dpsi_pixelization
             The dpsi mesh + regularization model, on the real-space mask.
         src_pixelization
@@ -237,9 +239,12 @@ class IterFitDpsiSrcInterferometer:
 
     @property
     def data_weighted_norm(self) -> float:
-        """The scalar d^H C^-1 d over real and imaginary components."""
+        """
+        The scalar d^H C^-1 d over real and imaginary components, with d the
+        lens subtracted data.
+        """
         if not hasattr(self, "_data_weighted_norm"):
-            data = np.asarray(self.dataset.data)
+            data = np.asarray(self.lens_subtracted_data)
             noise = np.asarray(self.dataset.noise_map)
             self._data_weighted_norm = float(
                 np.sum((data.real / noise.real) ** 2)
@@ -420,7 +425,7 @@ class IterFitDpsiSrcInterferometer:
         A = np.hstack(
             [np.asarray(mapper.mapping_matrix), np.asarray(G.todense())]
         )
-        D = np.asarray(A.T @ np.asarray(self.dataset.sparse_operator.dirty_image))
+        D = np.asarray(A.T @ np.asarray(self.lens_subtracted_dirty_image))
 
         return F, D, A
 

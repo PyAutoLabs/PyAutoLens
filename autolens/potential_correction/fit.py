@@ -271,7 +271,47 @@ class FitDpsiImaging:
         return dpsi_new, ay, ax, c
 
 
-class FitDpsiSrcImaging:
+class LensLightImaging:
+    """
+    The ordinary (not linear) light of the lens in the potential correction
+    fits of an image which fit the source and dpsi together.
+    """
+
+    @property
+    def lens_light_fit(self):
+        """
+        The fit of the ordinary light profiles of the lens alone, or ``None``
+        if it has none (see ``util.lens_light_fit_from``).
+        """
+        if not hasattr(self, "_lens_light_fit"):
+            self._lens_light_fit = pc_util.lens_light_fit_from(
+                fit_cls=FitImaging,
+                dataset=self._masked_imaging_input,
+                lens=self.lens_start,
+            )
+        return self._lens_light_fit
+
+    @property
+    def lens_subtracted_data(self):
+        """
+        The data the source and dpsi are fitted to: the image with the PSF
+        blurred ordinary light of the lens subtracted.
+        """
+        if self.lens_light_fit is None:
+            return self.masked_imaging.data
+        return self.lens_light_fit.profile_subtracted_image
+
+    def _with_lens_light(self, image_slim: np.ndarray) -> np.ndarray:
+        """
+        The model image of the source with the PSF blurred ordinary light of
+        the lens added, to compare to the data.
+        """
+        if self.lens_light_fit is None:
+            return image_slim
+        return image_slim + np.asarray(self.lens_light_fit.blurred_image.slim)
+
+
+class FitDpsiSrcImaging(LensLightImaging):
     def __init__(
         self,
         masked_imaging,
@@ -298,7 +338,10 @@ class FitDpsiSrcImaging:
         masked_imaging
             The masked ``al.Imaging`` dataset.
         lens_start
-            The lens galaxy of the smooth-model fit the corrections perturb.
+            The lens galaxy of the smooth-model fit the corrections perturb. The
+            image of its ordinary light profiles, blurred by the PSF, is
+            subtracted from the data (it uses the ``over_sample_size_lp`` of
+            the input dataset).
         source_start
             The source factory evaluated for the source gradients (from the
             smooth-model fit's source).
@@ -339,6 +382,8 @@ class FitDpsiSrcImaging:
             for key, value in preloads.items():
                 setattr(self, key, value)
 
+        # The over sampling set below is for the source. The light of the lens keeps that of the input dataset.
+        self._masked_imaging_input = self.masked_imaging
         self.masked_imaging = self.masked_imaging.apply_over_sampling(
             over_sample_size_lp=4,
             over_sample_size_pixelization=4,
@@ -525,7 +570,7 @@ class FitDpsiSrcImaging:
             self.d_vec = np.asarray(
                 self.mapping_matrix.T
                 @ self.inverse_noise_covariance_matrix
-                @ np.asarray(self.masked_imaging.data)
+                @ np.asarray(self.lens_subtracted_data)
             ).ravel()
         return self.d_vec
 
@@ -587,7 +632,9 @@ class FitDpsiSrcImaging:
             self, "model_image_slim"
         ):
             self.src_dpsi_slim = self.solve_src_dpsi()
-            self.model_image_slim = self.mapping_matrix @ self.src_dpsi_slim
+            self.model_image_slim = self._with_lens_light(
+                self.mapping_matrix @ self.src_dpsi_slim
+            )
 
         noise_slim = np.asarray(self.masked_imaging.noise_map)
 
