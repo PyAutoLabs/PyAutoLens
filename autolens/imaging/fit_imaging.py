@@ -277,16 +277,18 @@ class FitImaging(aa.FitImaging, AbstractFitInversion):
         """
         A dictionary which associates every galaxy in the tracer with its `subtracted image`.
 
-        A subtracted image of a galaxy is the data where all other galaxy images are subtracted from it, therefore
-        showing how a galaxy appears in the data in the absence of all other galaxies.
+        A subtracted image of a galaxy is the data where all other galaxy images, and the background sky of the
+        `dataset_model`, are subtracted from it, therefore showing how a galaxy appears in the data in the absence of
+        everything else.
 
-        This is used to visualize the contribution of each galaxy in the data.
+        This is used to visualize the contribution of each galaxy in the data, and divided by the noise-map it is the
+        default adapt image of the galaxy in the next fit of a pipeline.
         """
 
         subtracted_images_of_galaxies_dict = {}
 
         for (galaxy, galaxy_model_image) in self.galaxy_model_image_dict.items():
-            subtracted_images_of_galaxies_dict[galaxy] = copy.copy(self.dataset.data)
+            subtracted_images_of_galaxies_dict[galaxy] = copy.copy(self.data)
 
         for (galaxy, galaxy_model_image) in self.galaxy_model_image_dict.items():
             for (galaxy_other, galaxy_model_image_other) in self.galaxy_model_image_dict.items():
