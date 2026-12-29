@@ -16,6 +16,7 @@ materials are provided at
 https://github.com/caoxiaoyue/potential_correction_paper.
 """
 
+import importlib
 import logging
 from typing import Optional
 
@@ -33,6 +34,7 @@ from autolens.lens.tracer import Tracer
 from autolens.imaging.fit_imaging import FitImaging
 from autolens.potential_correction import dense_util
 from autolens.potential_correction import util as pc_util
+from autolens.potential_correction.fit import LensLightImaging
 from autolens.potential_correction.pixelization import (
     DpsiLinearObj,
     DpsiPixelization,
@@ -43,7 +45,7 @@ from autolens.potential_correction.src_factory import PixSrcFactoryITP, SrcFacto
 logger = logging.getLogger(__name__)
 
 
-class IterFitDpsiSrcImaging:
+class IterFitDpsiSrcImaging(LensLightImaging):
     def __init__(
         self,
         masked_imaging,
@@ -78,7 +80,10 @@ class IterFitDpsiSrcImaging:
         masked_imaging
             The masked ``al.Imaging`` dataset.
         lens_start
-            The macro lens galaxy the corrections perturb.
+            The macro lens galaxy the corrections perturb. The image of its
+            ordinary light profiles, blurred by the PSF, is subtracted from
+            the data (it uses the ``over_sample_size_lp`` of the input
+            dataset).
         dpsi_pixelization
             The dpsi mesh + regularization model.
         src_pixelization
@@ -151,6 +156,8 @@ class IterFitDpsiSrcImaging:
             for key, value in preloads.items():
                 setattr(self, key, value)
 
+        # The over sampling set below is for the source. The light of the lens keeps that of the input dataset.
+        self._masked_imaging_input = self.masked_imaging
         self.masked_imaging = self.masked_imaging.apply_over_sampling(
             over_sample_size_lp=4,
             over_sample_size_pixelization=4,
@@ -449,7 +456,7 @@ class IterFitDpsiSrcImaging:
                 )
             x = xp.asarray(x0)
 
-        data_slim = xp.asarray(np.asarray(self.masked_imaging.data.slim))
+        data_slim = xp.asarray(np.asarray(self.lens_subtracted_data.slim))
         inv_var = xp.asarray(self.inverse_noise_variance)
         src_reg_mat = dense_util.as_dense(self.src_reg_mat, xp=xp)
         dpsi_reg_mat = dense_util.as_dense(self.dpsi_regularization_matrix, xp=xp)
@@ -633,7 +640,7 @@ class IterFitDpsiSrcImaging:
 
         log_evidence = float(
             dense_util.log_evidence_lm_from(
-                data_slim=np.asarray(self.masked_imaging.data.slim),
+                data_slim=np.asarray(self.lens_subtracted_data.slim),
                 noise_slim=np.asarray(self.masked_imaging.noise_map.slim),
                 s=s,
                 dpsi=dpsi,
@@ -706,7 +713,7 @@ class IterFitDpsiSrcImaging:
             "SNR",
         )
 
-        model_image_slim = np.asarray(L) @ np.asarray(s)
+        model_image_slim = self._with_lens_light(np.asarray(L) @ np.asarray(s))
         ax = plot_subplot(334, model_image_slim, self.masked_imaging.mask, "Model")
         if show_src_grid and self.image_plane_mesh_grid is not None:
             ax.scatter(
@@ -774,6 +781,7 @@ class IterDpsiSrcInvAnalysis(af.Analysis):
         gauge_constraints: bool = True,
         verbose: bool = False,
         xp=np,
+        src_image_mesh=None,
     ):
         """
         Samples the joint source+dpsi pixelization hyper-parameters with the
@@ -798,12 +806,17 @@ class IterDpsiSrcInvAnalysis(af.Analysis):
         xp
             The array backend of the dense LM kernels (``numpy`` or
             ``jax.numpy``).
+        src_image_mesh
+            An image mesh whose image-plane mesh grid is preloaded into the
+            source inversion, which a source mesh without one of its own
+            needs (e.g. `Delaunay`).
         """
         self.masked_imaging = masked_imaging
         self.lens_start = lens_start
         self.n_iter = int(n_iter)
         self.tol = float(tol)
         self.adapt_image = adapt_image
+        self.src_image_mesh = src_image_mesh
         self.gauge_constraints = bool(gauge_constraints)
         self.verbose = bool(verbose)
         self.xp = xp
@@ -816,6 +829,13 @@ class IterDpsiSrcInvAnalysis(af.Analysis):
             self.settings_inversion = settings_inversion
         self.preloads = preloads
 
+    def __getstate__(self):
+        # A module cannot be pickled, which the checkpoint of a search does to the analysis.
+        return {**self.__dict__, "xp": self.xp.__name__}
+
+    def __setstate__(self, state):
+        self.__dict__.update({**state, "xp": importlib.import_module(state["xp"])})
+
     def _fit_from(self, instance: DpsiSrcPixelization, visualize_output_dir=None):
         return IterFitDpsiSrcImaging(
             masked_imaging=self.masked_imaging,
@@ -823,6 +843,7 @@ class IterDpsiSrcInvAnalysis(af.Analysis):
             dpsi_pixelization=instance.dpsi_pixelization,
             src_pixelization=instance.src_pixelization,
             adapt_image=self.adapt_image,
+            src_image_mesh=self.src_image_mesh,
             gauge_constraints=self.gauge_constraints,
             n_iter=self.n_iter,
             tol=self.tol,

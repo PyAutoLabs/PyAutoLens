@@ -4,6 +4,8 @@ not.
 """
 
 import importlib.util
+import pickle
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -82,7 +84,7 @@ def fit_from(kind, datasets, lens=None, mesh=None, regularization=None, **kwargs
         )
     if kind == "imaging_iterative":
         return al.pc.IterFitDpsiSrcImaging(
-            masked_imaging=datasets.imaging, n_iter=1, **kwargs
+            masked_imaging=datasets.imaging, **{"n_iter": 1, **kwargs}
         )
     if kind == "interferometer":
         return al.pc.FitDpsiSrcInterferometer(
@@ -92,7 +94,8 @@ def fit_from(kind, datasets, lens=None, mesh=None, regularization=None, **kwargs
             **kwargs,
         )
     return al.pc.IterFitDpsiSrcInterferometer(
-        dataset=datasets.interferometer.apply_sparse_operator(), n_iter=1, **kwargs
+        dataset=datasets.interferometer.apply_sparse_operator(),
+        **{"n_iter": 1, **kwargs},
     )
 
 
@@ -161,6 +164,213 @@ def test__adapt_image__source_blocks_are_those_of_an_ordinary_fit(datasets):
     )
 
 
+LIGHT = {
+    "sersic": dict(bulge=al.lp.Sersic(centre=(0.1, 0.2), intensity=0.3)),
+    "light_and_mass": dict(
+        bulge=al.lmp.Sersic(centre=(0.1, 0.2), intensity=0.3, mass_to_light_ratio=0.5)
+    ),
+    "basis": dict(
+        bulge=al.lp_basis.Basis(
+            profile_list=[
+                al.lp.Gaussian(centre=(0.1, 0.2), intensity=0.3, sigma=sigma)
+                for sigma in (0.5, 2.0)
+            ]
+        )
+    ),
+    "operated_and_ordinary": dict(
+        point=al.lp_operated.Gaussian(centre=(0.1, 0.2), intensity=0.3, sigma=0.5),
+        bulge=al.lp.Sersic(centre=(0.1, 0.2), intensity=0.3),
+    ),
+}
+
+
+def dataset_from(kind, datasets):
+    if kind.startswith("imaging"):
+        return datasets.imaging
+    if kind == "interferometer":
+        return datasets.interferometer
+    return datasets.interferometer.apply_sparse_operator()
+
+
+def ordinary_fit_from(kind, datasets, lens, src_pixelization, settings):
+    """
+    The fit of the same source and lens without corrections to the potential.
+    """
+    dataset = dataset_from(kind, datasets)
+    cls = al.FitInterferometer
+
+    if kind.startswith("imaging"):
+        # The potential correction fits of an image set the over sampling of the source, but not of the lens light.
+        dataset = dataset.apply_over_sampling(over_sample_size_pixelization=4)
+        cls = al.FitImaging
+
+    return cls(
+        dataset=dataset,
+        tracer=al.Tracer(
+            galaxies=[lens, al.Galaxy(redshift=1.0, pixelization=src_pixelization)]
+        ),
+        settings=settings,
+    )
+
+
+@pytest.mark.parametrize("kind", FITS)
+@pytest.mark.parametrize("light", LIGHT)
+def test__ordinary_lens_light__without_corrections_is_the_ordinary_fit(
+    kind, light, datasets
+):
+    """
+    Without a response of the image to them the corrections are zero, and only the ordinary fit is left.
+    """
+    lens = lens_from(**LIGHT[light])
+    settings = al.Settings(use_positive_only_solver=False, use_border_relocator=True)
+    dpsi_gradient_matrix = fit_from(kind, datasets).dpsi_gradient_matrix
+
+    fit = fit_from(
+        kind,
+        datasets,
+        lens=lens,
+        settings_inversion=settings,
+        preloads={"dpsi_grad_mat": 0.0 * dpsi_gradient_matrix},
+        **({"n_iter": 30} if kind.endswith("iterative") else {}),
+    )
+    ordinary_fit = ordinary_fit_from(
+        kind, datasets, lens, fit.src_pixelization, settings
+    )
+
+    assert log_evidence_from(fit) == pytest.approx(
+        ordinary_fit.log_evidence, rel=1.0e-8
+    )
+
+
+@pytest.mark.parametrize("kind", FITS)
+def test__ordinary_lens_light__is_subtracted_from_the_data(kind, datasets):
+    """
+    A fit with the light of the lens is that without it to the data from which the light was subtracted before.
+    """
+    lens = lens_from(**LIGHT["sersic"])
+    fit = fit_from(kind, datasets, lens=lens)
+    log_evidence = log_evidence_from(fit)
+
+    assert log_evidence != pytest.approx(
+        log_evidence_from(fit_from(kind, datasets)), rel=1.0e-4
+    )
+
+    tracer = al.Tracer(galaxies=[lens])
+    imaging, interferometer = datasets.imaging, datasets.interferometer
+
+    subtracted_datasets = Datasets(
+        imaging=al.Imaging(
+            data=al.FitImaging(imaging, tracer).profile_subtracted_image,
+            noise_map=imaging.noise_map,
+            psf=imaging.psf,
+        ),
+        interferometer=al.Interferometer(
+            data=al.FitInterferometer(
+                interferometer, tracer
+            ).profile_subtracted_visibilities,
+            noise_map=interferometer.noise_map,
+            uv_wavelengths=interferometer.uv_wavelengths,
+            real_space_mask=interferometer.real_space_mask,
+            transformer_class=type(interferometer.transformer),
+        ),
+    )
+
+    assert log_evidence == pytest.approx(
+        log_evidence_from(fit_from(kind, subtracted_datasets)), rel=1.0e-8
+    )
+
+
+@requires_jax
+def test__ordinary_lens_light__sparse_route_of_the_interferometer_fit(datasets):
+    lens = lens_from(**LIGHT["sersic"])
+
+    fit = fit_from("interferometer", datasets, lens=lens)
+    datasets.interferometer = datasets.interferometer.apply_sparse_operator()
+    sparse_fit = fit_from("interferometer", datasets, lens=lens)
+    sparse_fit.use_sparse_operator = True
+
+    assert sparse_fit.log_evidence == pytest.approx(fit.log_evidence, rel=1.0e-8)
+
+
+@requires_jax
+def test__ordinary_lens_light__iterative_imaging_fit_with_jax(datasets):
+    import jax.numpy as jnp
+
+    lens = lens_from(**LIGHT["sersic"])
+    fit = fit_from("imaging_iterative", datasets, lens=lens)
+    fit_jax = fit_from("imaging_iterative", datasets, lens=lens)
+    fit_jax.solve_joint_optimization(xp=jnp)
+
+    assert fit_jax.log_evidence(xp=jnp) == pytest.approx(
+        log_evidence_from(fit), rel=1.0e-8
+    )
+
+
+def test__ordinary_lens_light__with_a_regularized_basis(datasets):
+    # The linear light profiles use the over sampling of the fit.
+    datasets.imaging = datasets.imaging.apply_over_sampling(over_sample_size_lp=4)
+    lens = lens_with_regularized_basis_from(disk=al.lp.Sersic(intensity=0.3))
+    settings = al.Settings(use_positive_only_solver=False, use_border_relocator=True)
+    fit = fit_from("imaging", datasets, lens=lens)
+    fit = fit_from(
+        "imaging",
+        datasets,
+        lens=lens,
+        settings_inversion=settings,
+        preloads={"dpsi_grad_mat": 0.0 * fit.dpsi_gradient_matrix},
+    )
+    ordinary_fit = ordinary_fit_from(
+        "imaging", datasets, lens, fit.src_pixelization, settings
+    )
+
+    assert fit.log_evidence == pytest.approx(ordinary_fit.log_evidence, rel=1.0e-8)
+
+
+@pytest.mark.parametrize("kind", ["imaging", "imaging_iterative", "interferometer"])
+def test__ordinary_lens_light__is_in_the_model_data(
+    kind, datasets, monkeypatch, tmp_path
+):
+    """
+    The model data and the figures compare the data to the source and the light of the lens.
+    """
+    lens = lens_from(**LIGHT["sersic"])
+    fit = fit_from(kind, datasets, lens=lens)
+    log_evidence_from(fit)
+    dataset = dataset_from(kind, datasets)
+
+    if kind == "interferometer":
+        light = al.FitInterferometer(dataset, al.Tracer(galaxies=[lens])).model_data
+        source = dataset.transformer.visibilities_from(
+            image=al.Array2D(
+                fit.real_space_mapping_matrix @ fit.src_dpsi_slim,
+                mask=dataset.real_space_mask,
+            )
+        )
+        np.testing.assert_allclose(fit.model_visibilities, light + source, rtol=1.0e-8)
+        return
+
+    panels = []
+    monkeypatch.setattr(
+        al.pc.visualize,
+        "imshow_masked_data",
+        lambda data_1d, *args, **kwargs: panels.append(np.array(data_1d)),
+    )
+
+    if kind == "imaging":
+        al.pc.visualize.show_fit_dpsi_src(fit, output=str(tmp_path / "fit.png"))
+        source = fit.mapping_matrix @ fit.src_dpsi_slim
+    else:
+        fit.visualize_output_dir = str(tmp_path)
+        fit.show(fit.src_map_mat, fit.s_opt, fit.dpsi_opt, output="fit.png")
+        source = fit.src_map_mat @ fit.s_opt
+
+    light = al.FitImaging(dataset, al.Tracer(galaxies=[lens])).model_data
+
+    np.testing.assert_allclose(panels[0], dataset.data)
+    np.testing.assert_allclose(panels[3], source + light)
+    np.testing.assert_allclose(panels[4], dataset.data - source - light)
+
+
 @pytest.mark.parametrize("kind", FITS)
 def test__linear_light_profile__clear_error(kind, datasets):
     lens = lens_from(bulge=al.lp_linear.Sersic())
@@ -169,14 +379,15 @@ def test__linear_light_profile__clear_error(kind, datasets):
         log_evidence_from(fit_from(kind, datasets, lens=lens))
 
 
-def lens_with_regularized_basis_from():
+def lens_with_regularized_basis_from(**kwargs):
     return lens_from(
         bulge=al.lp_basis.Basis(
             profile_list=[al.lp_linear.Gaussian(sigma=sigma) for sigma in (0.5, 2.0)],
             regularization=al.reg.ConstantZeroth(
                 coefficient_neighbor=1.0, coefficient_zeroth=1.0
             ),
-        )
+        ),
+        **kwargs,
     )
 
 
@@ -226,6 +437,54 @@ def test__iterative_imaging_analysis__default_settings(datasets):
     )
 
     assert np.isfinite(analysis.log_likelihood_function(instance=instance))
+
+
+def test__iterative_imaging_analysis__can_be_pickled(datasets):
+    """
+    The checkpoint of a search pickles the analysis.
+    """
+    analysis = al.pc.IterDpsiSrcInvAnalysis(
+        masked_imaging=datasets.imaging, lens_start=lens_from(), n_iter=1
+    )
+    unpickled = pickle.loads(pickle.dumps(analysis))
+
+    assert unpickled.xp is np
+    assert unpickled.n_iter == 1
+
+
+def test__iterative_imaging_analysis__source_mesh_from_an_image_mesh(
+    datasets, tmp_path
+):
+    kwargs = dict(
+        adapt_image=datasets.adapt_image_from(kind="imaging"),
+        src_image_mesh=al.image_mesh.Hilbert(
+            pixels=6, weight_floor=0.0, weight_power=1.0
+        ),
+    )
+    fit = fit_from(
+        "imaging_iterative",
+        datasets,
+        mesh=al.mesh.Delaunay(pixels=6),
+        regularization=al.reg.AdaptSplit(
+            inner_coefficient=0.01, outer_coefficient=1.0, signal_scale=1.0
+        ),
+        gauge_constraints=True,
+        **kwargs,
+    )
+    analysis = al.pc.IterDpsiSrcInvAnalysis(
+        masked_imaging=datasets.imaging, lens_start=fit.lens_start, n_iter=1, **kwargs
+    )
+    instance = al.pc.DpsiSrcPixelization(
+        dpsi_pixelization=fit.dpsi_pixelization, src_pixelization=fit.src_pixelization
+    )
+
+    assert analysis.log_likelihood_function(instance=instance) == pytest.approx(
+        log_evidence_from(fit), rel=1.0e-10
+    )
+
+    analysis.visualize(paths=SimpleNamespace(image_path=tmp_path), instance=instance)
+
+    assert (tmp_path / "final.png").exists()
 
 
 @pytest.mark.parametrize("kind", FITS)
