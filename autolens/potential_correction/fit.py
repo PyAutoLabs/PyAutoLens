@@ -374,7 +374,9 @@ class FitDpsiSrcImaging:
             settings=self.settings_inversion,
         )
 
-        pc_util.check_no_linear_light_profiles(inversion=self.src_fit.inversion)
+        pc_util.check_linear_light_profiles_have_regularization(
+            inversion=self.src_fit.inversion
+        )
 
         self.src_mapper = self.src_fit.inversion.linear_obj_list[0]
         self.src_map_mat = self.src_fit.inversion.operated_mapping_matrix

@@ -227,22 +227,24 @@ def log_det_mat(square_matrix, sparse: bool = False) -> float:
     return float(logdet)
 
 
-def check_no_linear_light_profiles(inversion):
+def check_linear_light_profiles_have_regularization(inversion):
     """
     Raises an `autoarray.exc.PixelizationException` if the inversion of a potential correction fit has linear light
-    profiles (e.g. those of the lens galaxy).
+    profiles without a regularization (e.g. those of the lens galaxy).
 
-    Their intensities have no regularization, so the prior of the joint system, whose determinant is in the evidence,
-    is not defined for them. This follows from the composition of the model, so a search must stop (see
-    `source_constant_mode_from` for why the exception has this type).
+    The prior of the joint system, whose determinant is in the evidence, is not defined for their intensities. It is for
+    those of a `Basis` with its own regularization, which are part of the system like the pixels of the source. This
+    follows from the composition of the model, so a search must stop (see `source_constant_mode_from` for why the
+    exception has this type).
     """
     if any(
-        not isinstance(linear_obj, aa.Mapper) for linear_obj in inversion.linear_obj_list
+        not isinstance(linear_obj, aa.Mapper) and linear_obj.regularization is None
+        for linear_obj in inversion.linear_obj_list
     ):
         raise exc.PixelizationException(
-            "A potential correction fit does not support linear light profiles (including those of a basis, e.g. an "
-            "MGE), but the lens galaxy has one or more. Subtract the lens light from the data before the fit, and "
-            "remove its light profiles from the lens galaxy."
+            "The evidence of a potential correction fit is not defined for linear light profiles without a "
+            "regularization, but the lens galaxy has one or more. Subtract the lens light from the data before the "
+            "fit, and remove its light profiles from the lens galaxy, or put them in a `Basis` with a regularization."
         )
 
 
@@ -251,11 +253,17 @@ def source_mapper_from(inversion):
     The mapper of the source, for the potential correction fits which support no other linear object: they map the
     solution of the inversion to one mesh.
 
-    Raises an `autoarray.exc.PixelizationException` if the lens galaxy has linear light profiles or a pixelization.
+    Raises an `autoarray.exc.PixelizationException` if the lens galaxy has linear light profiles, with or without a
+    regularization, or a pixelization.
     """
-    check_no_linear_light_profiles(inversion=inversion)
-
     mappers = inversion.linear_obj_list
+
+    if any(not isinstance(linear_obj, aa.Mapper) for linear_obj in mappers):
+        raise exc.PixelizationException(
+            "This potential correction fit does not support linear light profiles (including those of a `Basis`, e.g. "
+            "an MGE), but the lens galaxy has one or more. Subtract the lens light from the data before the fit, and "
+            "remove its light profiles from the lens galaxy."
+        )
 
     if len(mappers) > 1:
         raise exc.PixelizationException(

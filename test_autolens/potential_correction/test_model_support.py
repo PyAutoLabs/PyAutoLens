@@ -169,6 +169,53 @@ def test__linear_light_profile__clear_error(kind, datasets):
         log_evidence_from(fit_from(kind, datasets, lens=lens))
 
 
+def lens_with_regularized_basis_from():
+    return lens_from(
+        bulge=al.lp_basis.Basis(
+            profile_list=[al.lp_linear.Gaussian(sigma=sigma) for sigma in (0.5, 2.0)],
+            regularization=al.reg.ConstantZeroth(
+                coefficient_neighbor=1.0, coefficient_zeroth=1.0
+            ),
+        )
+    )
+
+
+def test__basis_with_a_regularization__imaging_fit_includes_its_intensities(datasets):
+    lens = lens_with_regularized_basis_from()
+    fit = fit_from("imaging", datasets, lens=lens)
+
+    assert fit.log_evidence == pytest.approx(-13.68955275523858, rel=1.0e-10)
+
+    # Without a response of the image to them the corrections are zero, and only the ordinary fit is left.
+    settings = al.Settings(use_positive_only_solver=False, use_border_relocator=True)
+    n_data, n_dpsi = fit.dpsi_mapping_matrix.shape
+    fit = fit_from(
+        "imaging",
+        datasets,
+        lens=lens,
+        settings_inversion=settings,
+        preloads={"dpsi_map_mat": np.zeros((n_data, n_dpsi))},
+    )
+    ordinary_fit = al.FitImaging(
+        dataset=fit.masked_imaging,
+        tracer=al.Tracer(
+            galaxies=[lens, al.Galaxy(redshift=1.0, pixelization=fit.src_pixelization)]
+        ),
+        settings=settings,
+    )
+
+    assert fit.log_evidence == pytest.approx(ordinary_fit.log_evidence, rel=1.0e-10)
+    assert np.all(fit.src_dpsi_slim[-n_dpsi:] == 0.0)
+
+
+@pytest.mark.parametrize("kind", FITS[1:])
+def test__basis_with_a_regularization__clear_error_of_the_other_fits(kind, datasets):
+    fit = fit_from(kind, datasets, lens=lens_with_regularized_basis_from())
+
+    with pytest.raises(aa.exc.PixelizationException, match="linear light profiles"):
+        log_evidence_from(fit)
+
+
 @pytest.mark.parametrize("kind", FITS)
 def test__lens_pixelization_with_a_constrained_level(kind, datasets):
     """
