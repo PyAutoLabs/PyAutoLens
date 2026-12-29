@@ -88,7 +88,8 @@ class IterFitDpsiSrcImaging:
             <dpsi, y> = 0 (removing the constant / deflection-drift
             degeneracies) via an equality-constrained KKT step.
         adapt_image
-            The adapt image of the source pixelization's image mesh.
+            The adapt image of the source, used by an image mesh, a mesh or a regularization scheme which adapts to the
+            source (e.g. `Hilbert`, `RectangularRTUAdaptImage`, `Adapt`).
         src_image_mesh
             An image mesh whose image-plane mesh grid is preloaded into the
             source inversion.
@@ -253,10 +254,10 @@ class IterFitDpsiSrcImaging:
 
         adapt_kwargs = {}
         if self.adapt_image is not None:
-            adapt_kwargs["galaxy_name_image_dict"] = {"source": self.adapt_image}
+            adapt_kwargs["galaxy_image_dict"] = {source_galaxy: self.adapt_image}
         if self.src_image_mesh is not None:
             self.image_plane_mesh_grid = self.src_image_mesh.image_plane_mesh_grid_from(
-                mask=self.masked_imaging.mask
+                mask=self.masked_imaging.mask, adapt_data=self.adapt_image
             )
             adapt_kwargs["galaxy_image_plane_mesh_grid_dict"] = {
                 source_galaxy: self.image_plane_mesh_grid
@@ -284,7 +285,7 @@ class IterFitDpsiSrcImaging:
         )
 
         self.tracer = tracer
-        mapper = src_fit.inversion.linear_obj_list[0]
+        mapper = pc_util.source_mapper_from(inversion=src_fit.inversion)
         self.source_plane_mesh_grid = mapper.source_plane_mesh_grid
         self.image_plane_mesh_grid = mapper.image_plane_mesh_grid
         self._src_mesh = mapper.mesh
@@ -317,7 +318,7 @@ class IterFitDpsiSrcImaging:
             source_plane_data_grid=source_plane_data_grid,
             source_plane_mesh_grid=self.source_plane_mesh_grid,
             border_relocator=self._border_relocator,
-            adapt_data=None,
+            adapt_data=self.adapt_image,
         )
 
         mapper = aa.Mapper(
@@ -707,7 +708,7 @@ class IterFitDpsiSrcImaging:
 
         model_image_slim = np.asarray(L) @ np.asarray(s)
         ax = plot_subplot(334, model_image_slim, self.masked_imaging.mask, "Model")
-        if show_src_grid:
+        if show_src_grid and self.image_plane_mesh_grid is not None:
             ax.scatter(
                 self.image_plane_mesh_grid[:, 1], self.image_plane_mesh_grid[:, 0],
                 c="black", s=0.5, alpha=0.5,
@@ -787,7 +788,8 @@ class IterDpsiSrcInvAnalysis(af.Analysis):
         n_iter, tol, gauge_constraints, verbose
             Forwarded to ``IterFitDpsiSrcImaging``.
         adapt_image
-            The adapt image of the source pixelization's image mesh.
+            The adapt image of the source, used by an image mesh, a mesh or a regularization scheme which adapts to the
+            source (e.g. `Hilbert`, `RectangularRTUAdaptImage`, `Adapt`).
         settings_inversion
             The inversion settings; defaults to the border relocator without
             the positive-only solver, with the adaptive image-mesh

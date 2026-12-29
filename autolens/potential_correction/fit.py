@@ -309,7 +309,8 @@ class FitDpsiSrcImaging:
         anchor_points
             The [3, 2] (y, x) anchor positions of the dpsi rescaling scheme.
         adapt_image
-            The adapt image of the source pixelization's image mesh.
+            The adapt image of the source, used by an image mesh, a mesh or a regularization scheme which adapts to the
+            source (e.g. `Hilbert`, `RectangularRTUAdaptImage`, `Adapt`).
         src_image_mesh
             An image mesh whose image-plane mesh grid is preloaded into the
             source inversion.
@@ -353,10 +354,10 @@ class FitDpsiSrcImaging:
 
         adapt_kwargs = {}
         if self.adapt_image is not None:
-            adapt_kwargs["galaxy_name_image_dict"] = {"source": self.adapt_image}
+            adapt_kwargs["galaxy_image_dict"] = {source_galaxy: self.adapt_image}
         if self.src_image_mesh is not None:
             self.image_plane_mesh_grid = self.src_image_mesh.image_plane_mesh_grid_from(
-                mask=self.masked_imaging.mask
+                mask=self.masked_imaging.mask, adapt_data=self.adapt_image
             )
             adapt_kwargs["galaxy_image_plane_mesh_grid_dict"] = {
                 source_galaxy: self.image_plane_mesh_grid
@@ -372,6 +373,8 @@ class FitDpsiSrcImaging:
             adapt_images=self.adapt_images,
             settings=self.settings_inversion,
         )
+
+        pc_util.check_no_linear_light_profiles(inversion=self.src_fit.inversion)
 
         self.src_mapper = self.src_fit.inversion.linear_obj_list[0]
         self.src_map_mat = self.src_fit.inversion.operated_mapping_matrix

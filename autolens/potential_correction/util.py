@@ -15,6 +15,7 @@ import numpy as np
 from scipy.sparse import csr_matrix, csc_matrix, diags, vstack
 from scipy.sparse.linalg import splu
 
+import autoarray as aa
 from autoarray import exc, numba_util
 from autoarray.operators.derivative_util import cleaned_mask_from
 
@@ -224,6 +225,46 @@ def log_det_mat(square_matrix, sparse: bool = False) -> float:
             "The matrix is not positive definite: determinant sign is non-positive"
         )
     return float(logdet)
+
+
+def check_no_linear_light_profiles(inversion):
+    """
+    Raises an `autoarray.exc.PixelizationException` if the inversion of a potential correction fit has linear light
+    profiles (e.g. those of the lens galaxy).
+
+    Their intensities have no regularization, so the prior of the joint system, whose determinant is in the evidence,
+    is not defined for them. This follows from the composition of the model, so a search must stop (see
+    `source_constant_mode_from` for why the exception has this type).
+    """
+    if any(
+        not isinstance(linear_obj, aa.Mapper) for linear_obj in inversion.linear_obj_list
+    ):
+        raise exc.PixelizationException(
+            "A potential correction fit does not support linear light profiles (including those of a basis, e.g. an "
+            "MGE), but the lens galaxy has one or more. Subtract the lens light from the data before the fit, and "
+            "remove its light profiles from the lens galaxy."
+        )
+
+
+def source_mapper_from(inversion):
+    """
+    The mapper of the source, for the potential correction fits which support no other linear object: they map the
+    solution of the inversion to one mesh.
+
+    Raises an `autoarray.exc.PixelizationException` if the lens galaxy has linear light profiles or a pixelization.
+    """
+    check_no_linear_light_profiles(inversion=inversion)
+
+    mappers = inversion.linear_obj_list
+
+    if len(mappers) > 1:
+        raise exc.PixelizationException(
+            f"This potential correction fit reconstructs one source, but its inversion has {len(mappers)} "
+            f"pixelizations. Remove the pixelization of the lens galaxy, and subtract its light from the data before "
+            f"the fit."
+        )
+
+    return mappers[0]
 
 
 def source_constant_mode_from(inversion) -> np.ndarray:

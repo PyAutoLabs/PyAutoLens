@@ -35,6 +35,7 @@ import autoarray as aa
 from autoarray.inversion.mappers import mapper_util
 
 from autogalaxy.galaxy.galaxy import Galaxy
+from autogalaxy.analysis.adapt_images.adapt_images import AdaptImages
 
 from autolens.lens.tracer import Tracer
 from autolens.interferometer.fit_interferometer import FitInterferometer
@@ -80,6 +81,7 @@ class FitDpsiSrcInterferometer:
         settings_inversion: Optional[aa.Settings] = None,
         use_sparse_operator: bool = True,
         preloads: Optional[dict] = None,
+        adapt_image=None,
     ):
         """
         A joint linear inversion of interferometer visibilities for the
@@ -130,6 +132,9 @@ class FitDpsiSrcInterferometer:
             matrix (small visibility counts only; the parity reference).
         preloads
             Precomputed attributes set directly onto the fit.
+        adapt_image
+            The adapt image of the source on the real-space mask, used by an image mesh, a mesh or a regularization
+            scheme which adapts to the source (e.g. `Hilbert`, `RectangularRTUAdaptImage`, `Adapt`).
         """
         self.dataset = dataset
         self.lens_start = lens_start
@@ -138,6 +143,7 @@ class FitDpsiSrcInterferometer:
         self.src_pixelization = src_pixelization
         self.src_image_mesh = src_image_mesh
         self.dpsi_mask = dpsi_mask
+        self.adapt_image = adapt_image
         self.use_sparse_operator = use_sparse_operator
         if settings_inversion is None:
             self.settings_inversion = aa.Settings(
@@ -170,18 +176,18 @@ class FitDpsiSrcInterferometer:
         """
         source_galaxy = Galaxy(redshift=1.0, pixelization=self.src_pixelization)
 
-        adapt_images = None
+        adapt_kwargs = {}
+        if self.adapt_image is not None:
+            adapt_kwargs["galaxy_image_dict"] = {source_galaxy: self.adapt_image}
         if self.src_image_mesh is not None:
             self.image_plane_mesh_grid = self.src_image_mesh.image_plane_mesh_grid_from(
-                mask=self.dataset.real_space_mask
+                mask=self.dataset.real_space_mask, adapt_data=self.adapt_image
             )
-            from autogalaxy.analysis.adapt_images.adapt_images import AdaptImages
+            adapt_kwargs["galaxy_image_plane_mesh_grid_dict"] = {
+                source_galaxy: self.image_plane_mesh_grid
+            }
 
-            adapt_images = AdaptImages(
-                galaxy_image_plane_mesh_grid_dict={
-                    source_galaxy: self.image_plane_mesh_grid
-                }
-            )
+        adapt_images = AdaptImages(**adapt_kwargs) if adapt_kwargs else None
 
         tracer = Tracer(galaxies=[self.lens_start, source_galaxy])
 
@@ -192,7 +198,7 @@ class FitDpsiSrcInterferometer:
             settings=self.settings_inversion,
         )
 
-        self.src_mapper = self.src_fit.inversion.linear_obj_list[0]
+        self.src_mapper = pc_util.source_mapper_from(inversion=self.src_fit.inversion)
         self.src_reg_mat = self.src_fit.inversion.regularization_matrix
         self.src_constant_mode = pc_util.source_constant_mode_from(
             inversion=self.src_fit.inversion
