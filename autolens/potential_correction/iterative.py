@@ -792,8 +792,7 @@ class IterDpsiSrcInvAnalysis(af.Analysis):
             source (e.g. `Hilbert`, `RectangularRTUAdaptImage`, `Adapt`).
         settings_inversion
             The inversion settings; defaults to the border relocator without
-            the positive-only solver, with the adaptive image-mesh
-            thresholds of the original implementation.
+            the positive-only solver.
         preloads
             Precomputed fit attributes shared across evaluations.
         xp
@@ -812,10 +811,6 @@ class IterDpsiSrcInvAnalysis(af.Analysis):
             self.settings_inversion = aa.Settings(
                 use_positive_only_solver=False,
                 use_border_relocator=True,
-                image_mesh_min_mesh_pixels_per_pixel=3,
-                image_mesh_min_mesh_number=5,
-                image_mesh_adapt_background_percent_threshold=0.1,
-                image_mesh_adapt_background_percent_check=0.8,
             )
         else:
             self.settings_inversion = settings_inversion

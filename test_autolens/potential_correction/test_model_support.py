@@ -216,6 +216,18 @@ def test__basis_with_a_regularization__clear_error_of_the_other_fits(kind, datas
         log_evidence_from(fit)
 
 
+def test__iterative_imaging_analysis__default_settings(datasets):
+    fit = fit_from("imaging_iterative", datasets)
+    analysis = al.pc.IterDpsiSrcInvAnalysis(
+        masked_imaging=datasets.imaging, lens_start=fit.lens_start, n_iter=1
+    )
+    instance = al.pc.DpsiSrcPixelization(
+        dpsi_pixelization=fit.dpsi_pixelization, src_pixelization=fit.src_pixelization
+    )
+
+    assert np.isfinite(analysis.log_likelihood_function(instance=instance))
+
+
 @pytest.mark.parametrize("kind", FITS)
 def test__lens_pixelization_with_a_constrained_level(kind, datasets):
     """
