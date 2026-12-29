@@ -4,6 +4,8 @@ not.
 """
 
 import importlib.util
+import pickle
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -435,6 +437,54 @@ def test__iterative_imaging_analysis__default_settings(datasets):
     )
 
     assert np.isfinite(analysis.log_likelihood_function(instance=instance))
+
+
+def test__iterative_imaging_analysis__can_be_pickled(datasets):
+    """
+    The checkpoint of a search pickles the analysis.
+    """
+    analysis = al.pc.IterDpsiSrcInvAnalysis(
+        masked_imaging=datasets.imaging, lens_start=lens_from(), n_iter=1
+    )
+    unpickled = pickle.loads(pickle.dumps(analysis))
+
+    assert unpickled.xp is np
+    assert unpickled.n_iter == 1
+
+
+def test__iterative_imaging_analysis__source_mesh_from_an_image_mesh(
+    datasets, tmp_path
+):
+    kwargs = dict(
+        adapt_image=datasets.adapt_image_from(kind="imaging"),
+        src_image_mesh=al.image_mesh.Hilbert(
+            pixels=6, weight_floor=0.0, weight_power=1.0
+        ),
+    )
+    fit = fit_from(
+        "imaging_iterative",
+        datasets,
+        mesh=al.mesh.Delaunay(pixels=6),
+        regularization=al.reg.AdaptSplit(
+            inner_coefficient=0.01, outer_coefficient=1.0, signal_scale=1.0
+        ),
+        gauge_constraints=True,
+        **kwargs,
+    )
+    analysis = al.pc.IterDpsiSrcInvAnalysis(
+        masked_imaging=datasets.imaging, lens_start=fit.lens_start, n_iter=1, **kwargs
+    )
+    instance = al.pc.DpsiSrcPixelization(
+        dpsi_pixelization=fit.dpsi_pixelization, src_pixelization=fit.src_pixelization
+    )
+
+    assert analysis.log_likelihood_function(instance=instance) == pytest.approx(
+        log_evidence_from(fit), rel=1.0e-10
+    )
+
+    analysis.visualize(paths=SimpleNamespace(image_path=tmp_path), instance=instance)
+
+    assert (tmp_path / "final.png").exists()
 
 
 @pytest.mark.parametrize("kind", FITS)

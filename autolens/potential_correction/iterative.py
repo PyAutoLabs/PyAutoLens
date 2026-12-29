@@ -16,6 +16,7 @@ materials are provided at
 https://github.com/caoxiaoyue/potential_correction_paper.
 """
 
+import importlib
 import logging
 from typing import Optional
 
@@ -780,6 +781,7 @@ class IterDpsiSrcInvAnalysis(af.Analysis):
         gauge_constraints: bool = True,
         verbose: bool = False,
         xp=np,
+        src_image_mesh=None,
     ):
         """
         Samples the joint source+dpsi pixelization hyper-parameters with the
@@ -804,12 +806,17 @@ class IterDpsiSrcInvAnalysis(af.Analysis):
         xp
             The array backend of the dense LM kernels (``numpy`` or
             ``jax.numpy``).
+        src_image_mesh
+            An image mesh whose image-plane mesh grid is preloaded into the
+            source inversion, which a source mesh without one of its own
+            needs (e.g. `Delaunay`).
         """
         self.masked_imaging = masked_imaging
         self.lens_start = lens_start
         self.n_iter = int(n_iter)
         self.tol = float(tol)
         self.adapt_image = adapt_image
+        self.src_image_mesh = src_image_mesh
         self.gauge_constraints = bool(gauge_constraints)
         self.verbose = bool(verbose)
         self.xp = xp
@@ -822,6 +829,13 @@ class IterDpsiSrcInvAnalysis(af.Analysis):
             self.settings_inversion = settings_inversion
         self.preloads = preloads
 
+    def __getstate__(self):
+        # A module cannot be pickled, which the checkpoint of a search does to the analysis.
+        return {**self.__dict__, "xp": self.xp.__name__}
+
+    def __setstate__(self, state):
+        self.__dict__.update({**state, "xp": importlib.import_module(state["xp"])})
+
     def _fit_from(self, instance: DpsiSrcPixelization, visualize_output_dir=None):
         return IterFitDpsiSrcImaging(
             masked_imaging=self.masked_imaging,
@@ -829,6 +843,7 @@ class IterDpsiSrcInvAnalysis(af.Analysis):
             dpsi_pixelization=instance.dpsi_pixelization,
             src_pixelization=instance.src_pixelization,
             adapt_image=self.adapt_image,
+            src_image_mesh=self.src_image_mesh,
             gauge_constraints=self.gauge_constraints,
             n_iter=self.n_iter,
             tol=self.tol,
