@@ -12,6 +12,7 @@ import pytest
 from astropy.io import fits
 
 import autofit as af
+import autoarray as aa
 import autolens as al
 
 from autoarray.structures.arrays.orientation import rows_native_from
@@ -567,6 +568,74 @@ def test__north_up_setup__arrays_without_an_orientation__accepted_with_one_warni
         _orientation_warnings_from(lambda: _setup_from(masked_imaging_7x7).with_(**plain))[0]
         == []
     )
+
+
+def test__setup_of_unresolved_rows__noise_map_or_psf_of_known_orientation__accepted_with_one_warning(
+    external_dataset, companions, tracer_x2_plane_7x7
+):
+    setup = _setup_from(external_dataset)
+    assert setup.rows_native is False
+    new = companions["north_up"]
+    data = external_dataset.data
+
+    messages, replaced = _orientation_warnings_from(lambda: setup.with_(**new))
+    (message,) = messages
+    assert "rows of the setup were never resolved" in message
+    assert "noise map and PSF are in a known sky frame, so they may be upside down" in message
+    for name in ("noise_map", "psf"):
+        expected = new["psf"].kernel if name == "psf" else new["noise_map"]
+        assert np.array_equal(_values_from(replaced, name), expected.native.array)
+
+    for call in (
+        lambda: setup.with_(noise_map=new["noise_map"]),
+        lambda: setup.dataset_from(data=data, noise_map=new["noise_map"]),
+        lambda: al.twins.ObservationSetup(
+            **{**setup.fields, "noise_map": new["noise_map"]}
+        ),
+    ):
+        (message,), _ = _orientation_warnings_from(call)
+        assert "the noise map is in a known sky frame, so it may be upside down" in message
+
+    # The mask alone can have such rows, if the setup is made from its parts.
+    mask = np.asarray(setup.mask).copy()
+    mask[2, 2] = True
+    mask = al.Mask2D(mask=mask, pixel_scales=setup.pixel_scales)
+    parts = dict(mask=mask, psf=None, noise_map=new["noise_map"])
+    assert _orientation_warnings_from(lambda: al.twins.ObservationSetup(**parts))[0] == []
+    mask.rows_native = False
+    assert len(_orientation_warnings_from(lambda: al.twins.ObservationSetup(**parts))[0]) == 1
+
+    # None once the noise map is part of the setup. (`Imaging` refuses the PSF, whose rows were reversed on load.)
+    on_mask = new["noise_map"].apply_mask(external_dataset.mask)
+    messages, replaced = _orientation_warnings_from(lambda: setup.with_(noise_map=on_mask))
+    assert len(messages) == 1
+
+    def use_of_the_setup():
+        simulated = al.twins.Twin.baseline(
+            al.twins.ReferenceModel(tracer=tracer_x2_plane_7x7, setup=replaced, provenance={})
+        )
+        al.from_dict(simulated.simulate(seed=1).dict())
+        al.from_dict(al.to_dict(replaced)).dataset_from(data=data)
+
+    assert _orientation_warnings_from(use_of_the_setup)[0] == []
+
+    # None for plain arrays, for arrays as unresolved as the setup, and for those which are the same upside down.
+    symmetric = {
+        "noise_map": al.Array2D(
+            values=np.full((7, 7), 2.0),
+            mask=new["noise_map"].mask,
+            header=aa.Header(sky_frame="north_up"),
+        ),
+        "psf": al.Convolver(
+            kernel=al.Array2D.no_mask(
+                np.ones((3, 3)) / 9.0,
+                pixel_scales=setup.pixel_scales,
+                header=aa.Header(sky_frame="north_up"),
+            )
+        ),
+    }
+    for arrays in (companions["plain"], companions["native"], symmetric):
+        assert _orientation_warnings_from(lambda: setup.with_(**arrays))[0] == []
 
 
 def test__north_up_fit_with_a_psf_without_an_orientation__read_without_a_warning(

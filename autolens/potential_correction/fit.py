@@ -271,7 +271,51 @@ class FitDpsiImaging:
         return dpsi_new, ay, ax, c
 
 
-class FitDpsiSrcImaging:
+class LensLightImaging:
+    """
+    The ordinary (not linear) light of the lens in the potential correction
+    fits of an image which fit the source and dpsi together.
+
+    It is evaluated with the ``over_sample_size_lp`` of the input dataset. The
+    linear light profiles of a ``Basis`` with a regularization, which only the
+    one-shot fit supports, are evaluated with an over sampling of 4.
+    """
+
+    @property
+    def lens_light_fit(self):
+        """
+        The fit of the ordinary light profiles of the lens alone, or ``None``
+        if it has none (see ``util.lens_light_fit_from``).
+        """
+        if not hasattr(self, "_lens_light_fit"):
+            self._lens_light_fit = pc_util.lens_light_fit_from(
+                fit_cls=FitImaging,
+                dataset=self._masked_imaging_input,
+                galaxies=[self.lens_start],
+            )
+        return self._lens_light_fit
+
+    @property
+    def lens_subtracted_data(self):
+        """
+        The data the source and dpsi are fitted to: the image with the PSF
+        blurred ordinary light of the lens subtracted.
+        """
+        if self.lens_light_fit is None:
+            return self.masked_imaging.data
+        return self.lens_light_fit.profile_subtracted_image
+
+    def _with_lens_light(self, image_slim: np.ndarray) -> np.ndarray:
+        """
+        The model image of the source with the PSF blurred ordinary light of
+        the lens added, to compare to the data.
+        """
+        if self.lens_light_fit is None:
+            return image_slim
+        return image_slim + np.asarray(self.lens_light_fit.blurred_image.slim)
+
+
+class FitDpsiSrcImaging(LensLightImaging):
     def __init__(
         self,
         masked_imaging,
@@ -298,7 +342,12 @@ class FitDpsiSrcImaging:
         masked_imaging
             The masked ``al.Imaging`` dataset.
         lens_start
-            The lens galaxy of the smooth-model fit the corrections perturb.
+            The lens galaxy of the smooth-model fit the corrections perturb, or
+            the ``Galaxies`` in the lens plane. The image of its ordinary
+            light profiles, blurred by the PSF, is subtracted from the data. It
+            uses the ``over_sample_size_lp`` of the input dataset, but linear
+            light profiles in a ``Basis`` with a regularization use an over
+            sampling of 4.
         source_start
             The source factory evaluated for the source gradients (from the
             smooth-model fit's source).
@@ -309,7 +358,8 @@ class FitDpsiSrcImaging:
         anchor_points
             The [3, 2] (y, x) anchor positions of the dpsi rescaling scheme.
         adapt_image
-            The adapt image of the source pixelization's image mesh.
+            The adapt image of the source, used by an image mesh, a mesh or a regularization scheme which adapts to the
+            source (e.g. `Hilbert`, `RectangularRTUAdaptImage`, `Adapt`).
         src_image_mesh
             An image mesh whose image-plane mesh grid is preloaded into the
             source inversion.
@@ -338,6 +388,8 @@ class FitDpsiSrcImaging:
             for key, value in preloads.items():
                 setattr(self, key, value)
 
+        # The over sampling set below is for the source. The light of the lens keeps that of the input dataset.
+        self._masked_imaging_input = self.masked_imaging
         self.masked_imaging = self.masked_imaging.apply_over_sampling(
             over_sample_size_lp=4,
             over_sample_size_pixelization=4,
@@ -353,10 +405,10 @@ class FitDpsiSrcImaging:
 
         adapt_kwargs = {}
         if self.adapt_image is not None:
-            adapt_kwargs["galaxy_name_image_dict"] = {"source": self.adapt_image}
+            adapt_kwargs["galaxy_image_dict"] = {source_galaxy: self.adapt_image}
         if self.src_image_mesh is not None:
             self.image_plane_mesh_grid = self.src_image_mesh.image_plane_mesh_grid_from(
-                mask=self.masked_imaging.mask
+                mask=self.masked_imaging.mask, adapt_data=self.adapt_image
             )
             adapt_kwargs["galaxy_image_plane_mesh_grid_dict"] = {
                 source_galaxy: self.image_plane_mesh_grid
@@ -371,6 +423,10 @@ class FitDpsiSrcImaging:
             tracer=tracer,
             adapt_images=self.adapt_images,
             settings=self.settings_inversion,
+        )
+
+        pc_util.check_linear_light_profiles_have_regularization(
+            inversion=self.src_fit.inversion
         )
 
         self.src_mapper = self.src_fit.inversion.linear_obj_list[0]
@@ -520,7 +576,7 @@ class FitDpsiSrcImaging:
             self.d_vec = np.asarray(
                 self.mapping_matrix.T
                 @ self.inverse_noise_covariance_matrix
-                @ np.asarray(self.masked_imaging.data)
+                @ np.asarray(self.lens_subtracted_data)
             ).ravel()
         return self.d_vec
 
@@ -582,7 +638,9 @@ class FitDpsiSrcImaging:
             self, "model_image_slim"
         ):
             self.src_dpsi_slim = self.solve_src_dpsi()
-            self.model_image_slim = self.mapping_matrix @ self.src_dpsi_slim
+            self.model_image_slim = self._with_lens_light(
+                self.mapping_matrix @ self.src_dpsi_slim
+            )
 
         noise_slim = np.asarray(self.masked_imaging.noise_map)
 

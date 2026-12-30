@@ -86,6 +86,7 @@ class DpsiSrcInvInterferometerAnalysis(af.Analysis):
         settings_inversion: Optional[aa.Settings] = None,
         use_sparse_operator: bool = True,
         preloads: Optional[dict] = None,
+        adapt_image=None,
     ):
         """
         Samples the joint source+dpsi pixelization of a visibility-space
@@ -112,6 +113,9 @@ class DpsiSrcInvInterferometerAnalysis(af.Analysis):
             or the dense transformed mapping matrix.
         preloads
             Precomputed fit attributes shared across evaluations.
+        adapt_image
+            The adapt image of the source on the real-space mask, used by an image mesh, a mesh or a regularization
+            scheme which adapts to the source (e.g. `Hilbert`, `RectangularRTUAdaptImage`, `Adapt`).
         """
         self.dataset = dataset
         self.lens_start = lens_start
@@ -126,6 +130,7 @@ class DpsiSrcInvInterferometerAnalysis(af.Analysis):
             self.settings_inversion = settings_inversion
         self.use_sparse_operator = use_sparse_operator
         self.preloads = preloads
+        self.adapt_image = adapt_image
 
     def log_likelihood_function(self, instance: DpsiSrcPixelization):
         from autolens.potential_correction.fit_interferometer import (
@@ -142,6 +147,7 @@ class DpsiSrcInvInterferometerAnalysis(af.Analysis):
             settings_inversion=self.settings_inversion,
             use_sparse_operator=self.use_sparse_operator,
             preloads=self.preloads,
+            adapt_image=self.adapt_image,
         )
         try:
             return fit.log_evidence
@@ -182,7 +188,8 @@ class DpsiSrcInvAnalysis(af.Analysis):
         anchor_points
             The [3, 2] (y, x) anchor positions of the dpsi rescaling scheme.
         adapt_image
-            The adapt image of the source pixelization's image mesh.
+            The adapt image of the source, used by an image mesh, a mesh or a regularization scheme which adapts to the
+            source (e.g. `Hilbert`, `RectangularRTUAdaptImage`, `Adapt`).
         src_image_mesh
             An image mesh whose image-plane mesh grid is preloaded into the
             source inversion.

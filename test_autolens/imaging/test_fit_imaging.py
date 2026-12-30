@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 import autoarray as aa
+import autogalaxy as ag
 import autolens as al
 
 
@@ -881,6 +882,42 @@ def test__subtracted_image_of_galaxies_dict__single_plane_with_multiple_galaxies
     assert fit.subtracted_images_of_galaxies_dict[g2] == pytest.approx(
         masked_imaging_7x7.data.array - g0_image.array - g1_image.array, 1.0e-4
     )
+
+
+@pytest.mark.parametrize("dataset_model", [None, al.DatasetModel(background_sky_level=0.2)])
+def test__subtracted_images_of_galaxies_dict__sky__equal_those_of_autogalaxy(
+    masked_imaging_7x7, dataset_model
+):
+    """
+    The maps show one galaxy only, so the sky is subtracted from them as well. The adapt images of a pipeline are the
+    S/N maps.
+    """
+    g0 = al.Galaxy(redshift=0.5, bulge=al.lp.Sersic(intensity=1.0))
+    g1 = al.Galaxy(redshift=0.5, bulge=al.lp.Sersic(intensity=2.0))
+
+    kwargs = dict(dataset=masked_imaging_7x7, dataset_model=dataset_model)
+    fit = al.FitImaging(tracer=al.Tracer(galaxies=[g0, g1]), **kwargs)
+    fit_ag = ag.FitImaging(galaxies=[g0, g1], **kwargs)
+
+    sky = 0.0 if dataset_model is None else 0.2
+    np.testing.assert_allclose(
+        fit.subtracted_images_of_galaxies_dict[g0].array,
+        masked_imaging_7x7.data.array
+        - sky
+        - fit.galaxy_model_image_dict[g1].array,
+        rtol=1.0e-12,
+    )
+
+    for name in (
+        "subtracted_images_of_galaxies_dict",
+        "subtracted_signal_to_noise_maps_of_galaxies_dict",
+    ):
+        for galaxy in (g0, g1):
+            np.testing.assert_allclose(
+                getattr(fit, name)[galaxy].array,
+                getattr(fit_ag, name)[galaxy].array,
+                rtol=1.0e-12,
+            )
 
 
 def test__subtracted_image_of_galaxies_dict__three_planes_with_lensing__each_subtraction_correct(

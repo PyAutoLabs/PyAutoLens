@@ -434,50 +434,63 @@ def time_delays_from(
     grid: aa.type.Grid2DLike,
     xp=np,
     cosmology: ag.cosmo.LensingCosmology = None,
+    plane_j: int = -1,
 ) -> aa.type.Grid2DLike:
     r"""
-    Returns the gravitational lensing time delay in days for a grid of 2D (y, x) coordinates.
+    Returns the gravitational lensing time delay in days for a grid of 2D (y, x) image-plane coordinates.
 
-    This function calculates the time delay at each image-plane position due to both geometric and gravitational
-    (Shapiro) effects, as described by the Fermat potential, which are computed using the deflection angles of the
-    galaxies in the lens system.
+    This is the arrival time of the light which crosses the image-plane at each coordinate, minus the arrival time of
+    light which would travel from the same point of the source on a straight line without any lensing. It is the sum of
+    a geometric term, as the lensed path is longer, and a gravitational (Shapiro) term.
 
-    It requires a two-plane system (lens and source), and does not currently support multi-plane time delay
-    calculations involving more than two planes, but it could be extended to do so in the future.
+    Only the difference between two images of the same source can be observed.
 
-    The time delay is computed as:
+    **Two planes**
+
+    The time delay is computed from the Fermat potential :math:`\phi`:
 
     .. math::
         \Delta t(\boldsymbol{\theta}) = \frac{D_{\Delta t}}{c} \, \phi(\boldsymbol{\theta})
 
-    where:
-
-    - \( \boldsymbol{\theta} \): image-plane coordinate
-    - \( \phi(\boldsymbol{\theta}) \): Fermat potential at each coordinate
-    - \( c \): speed of light
-    - \( D_{\Delta t} \): time-delay distance
-
-    The time-delay distance is given by:
+    where the time-delay distance is given by:
 
     .. math::
         D_{\Delta t} = (1 + z_l) \frac{D_d D_s}{D_{ds}}
 
-    with \( D_d, D_s, D_{ds} \) the angular diameter distances to the lens, to the source, and from lens to source.
+    with :math:`D_d, D_s, D_{ds}` the angular diameter distances to the lens, to the source, and from lens to source.
 
-    The time delay is computed using the Fermat potential, as described by the equations above.
+    **More than two planes**
 
-    An input cosmology object can change the cosmological model, which is used to compute the scaling
-    factors between planes (which are derived from their redshifts and angular diameter distances). It is these
-    scaling factors that account for multi-plane ray tracing effects.
+    Every plane which the light crosses adds its own two terms (Schneider, Ehlers & Falco 1992; Petters et al. 2001;
+    McCully et al. 2014, arXiv:1401.0197). For a source in the plane :math:`j`:
+
+    .. math::
+        \Delta t_j(\boldsymbol{\theta}) = \sum_{i<j} \left[
+        \frac{\tau_{i,i+1}}{2} |\boldsymbol{x}_{i+1} - \boldsymbol{x}_i|^2
+        - \tau_{i,s} \, \psi_i(\boldsymbol{x}_i) \right]
+        \qquad
+        \tau_{ik} = \frac{1 + z_i}{c} \frac{D_i D_k}{D_{ik}}
+
+    where:
+
+    - :math:`\boldsymbol{x}_i` is the coordinate where the light crosses the plane :math:`i`, which is
+      :math:`\boldsymbol{\theta}` for the first plane.
+    - :math:`\psi_i` is the potential of the plane :math:`i`. Like all deflection angles of a multi-plane system, it is
+      defined for a source in the last plane :math:`s`. Its factor is :math:`\tau_{i,s}` whichever plane the source is
+      in, because this equals :math:`\tau_{ij}` times the factor which scales the potential to the plane :math:`j`.
+
+    For any number of planes, the mass in the plane of the source and behind it does not contribute.
 
     Parameters
     ----------
     galaxies
-        List of galaxies whose mass profiles define the lens and source planes. Must contain exactly two redshifts.
+        List of galaxies whose mass profiles define the lens and source planes. Must contain at least two redshifts.
     grid
         The 2D (y, x) image-plane coordinates where the time delay is computed.
     cosmology
         The cosmological model used to calculate angular diameter distances. Defaults to that of `default_cosmology`.
+    plane_j
+        The index of the plane of the source whose light is delayed, which is the last plane by default.
 
     Returns
     -------
@@ -488,14 +501,21 @@ def time_delays_from(
     galaxies = galaxies_in_cosmology_from(galaxies=galaxies, cosmology=cosmology)
 
     plane_redshifts = plane_redshifts_from(galaxies=galaxies)
+    total_planes = len(plane_redshifts)
 
-    if len(plane_redshifts) != 2:
+    if total_planes < 2:
         raise exc.RayTracingException(
-            "The time delay calculation requires exactly two planes, but the input galaxies have "
-            f"{len(plane_redshifts)} planes with redshifts {plane_redshifts}."
+            "The time delay calculation requires at least two planes, but the input galaxies have "
+            f"{total_planes} planes with redshifts {plane_redshifts}."
         )
 
-    z_l, z_s = plane_redshifts[0], plane_redshifts[1]
+    if not -total_planes <= plane_j < total_planes:
+        raise exc.RayTracingException(
+            f"The time delay of a source in the plane with index {plane_j} was requested, but the input galaxies have "
+            f"{total_planes} planes with redshifts {plane_redshifts}."
+        )
+
+    plane_j = plane_j % total_planes
 
     # -----------------
     # Constants (SI)
@@ -508,26 +528,72 @@ def time_delays_from(
     # This factor converts Fermat potential in arcsec^2 into days once multiplied by D_dt/c
     factor = (arcsec_to_rad * arcsec_to_rad) / seconds_per_day
 
-    # -----------------
-    # Angular diameter distances (kpc)
-    # -----------------
-    Dd_kpc = cosmology.angular_diameter_distance_to_earth_in_kpc_from(z_l, xp=xp)
-    Ds_kpc = cosmology.angular_diameter_distance_to_earth_in_kpc_from(z_s, xp=xp)
-    Dds_kpc = cosmology.angular_diameter_distance_between_redshifts_in_kpc_from(
-        redshift_0=z_l, redshift_1=z_s, xp=xp
+    def time_delay_distance_in_m_from(z_l, z_s):
+        # -----------------
+        # Angular diameter distances (kpc)
+        # -----------------
+        Dd_kpc = cosmology.angular_diameter_distance_to_earth_in_kpc_from(z_l, xp=xp)
+        Ds_kpc = cosmology.angular_diameter_distance_to_earth_in_kpc_from(z_s, xp=xp)
+        Dds_kpc = cosmology.angular_diameter_distance_between_redshifts_in_kpc_from(
+            redshift_0=z_l, redshift_1=z_s, xp=xp
+        )
+
+        # Time-delay distance in meters: (1+z_l) * Dd * Ds / Dds
+        return (1.0 + z_l) * (Dd_kpc * Ds_kpc / Dds_kpc) * kpc_in_m
+
+    planes = planes_from(galaxies=galaxies)
+
+    if total_planes == 2 and plane_j == 1:
+        D_dt_m = time_delay_distance_in_m_from(
+            z_l=plane_redshifts[0], z_s=plane_redshifts[1]
+        )
+
+        # Fermat potential (should be in arcsec^2 for this formula). Light from the source plane is only deflected by
+        # the first plane. Its mass profiles are summed, which a line-of-sight field does not support and raises for: the
+        # potential of a `LineOfSightPlane`, which includes the field, does not give the delays.
+
+        lens_plane = ag.Galaxies(galaxies=list(planes[0]))
+
+        fermat_potential = ag.LensCalc.from_mass_obj(lens_plane).fermat_potential_from(
+            grid=grid, xp=xp
+        )
+
+        # Final time delay in days
+        return (D_dt_m / c) * fermat_potential * factor
+
+    traced_grid_list = traced_grid_2d_list_from(
+        planes=planes,
+        grid=grid,
+        cosmology=cosmology,
+        plane_index_limit=plane_j,
+        xp=xp,
     )
 
-    # Time-delay distance in meters: (1+z_l) * Dd * Ds / Dds
-    D_dt_m = (1.0 + z_l) * (Dd_kpc * Ds_kpc / Dds_kpc) * kpc_in_m
+    time_delays = xp.zeros(grid.shape[0])
 
-    # Fermat potential (should be in arcsec^2 for this formula)
+    for i in range(plane_j):
+        # The input grid is used for the first plane, so that its potential is over sampled as it is for two planes.
+        potential = planes[i].potential_2d_from(
+            grid=grid if i == 0 else traced_grid_list[i], xp=xp
+        )
+        geometry_term = 0.5 * xp.sum(
+            (traced_grid_list[i + 1].array - traced_grid_list[i].array) ** 2, axis=1
+        )
 
-    fermat_potential = ag.LensCalc.from_mass_obj(galaxies).fermat_potential_from(
-        grid=grid, xp=xp
-    )
+        D_geometry_m = time_delay_distance_in_m_from(
+            z_l=plane_redshifts[i], z_s=plane_redshifts[i + 1]
+        )
+        D_potential_m = time_delay_distance_in_m_from(
+            z_l=plane_redshifts[i], z_s=plane_redshifts[-1]
+        )
 
-    # Final time delay in days
-    return (D_dt_m / c) * fermat_potential * factor
+        time_delays = time_delays + (factor / c) * (
+            D_geometry_m * geometry_term - D_potential_m * potential.array
+        )
+
+    if isinstance(grid, aa.Grid2DIrregular):
+        return aa.ArrayIrregular(values=time_delays)
+    return aa.Array2D(values=time_delays, mask=grid.mask)
 
 
 def ordered_plane_redshifts_with_slicing_from(

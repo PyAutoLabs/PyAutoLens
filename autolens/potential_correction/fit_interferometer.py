@@ -35,6 +35,8 @@ import autoarray as aa
 from autoarray.inversion.mappers import mapper_util
 
 from autogalaxy.galaxy.galaxy import Galaxy
+from autogalaxy.analysis.adapt_images.adapt_images import AdaptImages
+from autogalaxy.interferometer.fit_interferometer import sparse_dirty_image_from
 
 from autolens.lens.tracer import Tracer
 from autolens.interferometer.fit_interferometer import FitInterferometer
@@ -67,7 +69,68 @@ def _subset_rows_in_full_from(full_mask, subset_mask):
     return rows
 
 
-class FitDpsiSrcInterferometer:
+class LensLightInterferometer:
+    """
+    The ordinary (not linear) light of the lens in the potential correction
+    fits of visibilities.
+    """
+
+    @property
+    def lens_galaxies(self):
+        """
+        The galaxies of ``lens_start``, which is one ``Galaxy`` or the
+        ``Galaxies`` in the lens plane.
+        """
+        galaxies = pc_util.lens_galaxies_from(self.lens_start)
+        if len({galaxy.redshift for galaxy in galaxies}) > 1:
+            raise ValueError(
+                "The galaxies of `lens_start` must have the same redshift, "
+                "because a potential correction fit uses one lens plane."
+            )
+        return galaxies
+
+    @property
+    def lens_light_fit(self):
+        """
+        The fit of the ordinary light profiles of the lens alone, or ``None``
+        if it has none (see ``util.lens_light_fit_from``).
+        """
+        if not hasattr(self, "_lens_light_fit"):
+            self._lens_light_fit = pc_util.lens_light_fit_from(
+                fit_cls=FitInterferometer,
+                dataset=self.dataset,
+                galaxies=self.lens_galaxies,
+            )
+        return self._lens_light_fit
+
+    @property
+    def lens_subtracted_data(self):
+        """
+        The data the source and dpsi are fitted to: the visibilities with
+        those of the ordinary light of the lens subtracted.
+        """
+        if self.lens_light_fit is None:
+            return self.dataset.data
+        return self.lens_light_fit.profile_subtracted_visibilities
+
+    @property
+    def lens_subtracted_dirty_image(self):
+        """
+        The dirty image of ``lens_subtracted_data``, which the
+        sparse-operator route uses in its place.
+        """
+        if self.lens_light_fit is None:
+            return self.dataset.sparse_operator.dirty_image
+        if not hasattr(self, "_lens_subtracted_dirty_image"):
+            self._lens_subtracted_dirty_image = sparse_dirty_image_from(
+                dataset=self.dataset,
+                galaxies=self.lens_galaxies,
+                image=self.lens_light_fit.profile_image,
+            )
+        return self._lens_subtracted_dirty_image
+
+
+class FitDpsiSrcInterferometer(LensLightInterferometer):
     def __init__(
         self,
         dataset,
@@ -80,6 +143,7 @@ class FitDpsiSrcInterferometer:
         settings_inversion: Optional[aa.Settings] = None,
         use_sparse_operator: bool = True,
         preloads: Optional[dict] = None,
+        adapt_image=None,
     ):
         """
         A joint linear inversion of interferometer visibilities for the
@@ -103,7 +167,8 @@ class FitDpsiSrcInterferometer:
             first.
         lens_start
             The smooth lens galaxy of the starting model the corrections
-            perturb.
+            perturb, or the ``Galaxies`` in the lens plane. The visibilities
+            of its ordinary light profiles are subtracted from the data.
         source_start
             The source factory evaluated for the source gradients.
         dpsi_pixelization
@@ -130,6 +195,9 @@ class FitDpsiSrcInterferometer:
             matrix (small visibility counts only; the parity reference).
         preloads
             Precomputed attributes set directly onto the fit.
+        adapt_image
+            The adapt image of the source on the real-space mask, used by an image mesh, a mesh or a regularization
+            scheme which adapts to the source (e.g. `Hilbert`, `RectangularRTUAdaptImage`, `Adapt`).
         """
         self.dataset = dataset
         self.lens_start = lens_start
@@ -138,6 +206,7 @@ class FitDpsiSrcInterferometer:
         self.src_pixelization = src_pixelization
         self.src_image_mesh = src_image_mesh
         self.dpsi_mask = dpsi_mask
+        self.adapt_image = adapt_image
         self.use_sparse_operator = use_sparse_operator
         if settings_inversion is None:
             self.settings_inversion = aa.Settings(
@@ -170,20 +239,20 @@ class FitDpsiSrcInterferometer:
         """
         source_galaxy = Galaxy(redshift=1.0, pixelization=self.src_pixelization)
 
-        adapt_images = None
+        adapt_kwargs = {}
+        if self.adapt_image is not None:
+            adapt_kwargs["galaxy_image_dict"] = {source_galaxy: self.adapt_image}
         if self.src_image_mesh is not None:
             self.image_plane_mesh_grid = self.src_image_mesh.image_plane_mesh_grid_from(
-                mask=self.dataset.real_space_mask
+                mask=self.dataset.real_space_mask, adapt_data=self.adapt_image
             )
-            from autogalaxy.analysis.adapt_images.adapt_images import AdaptImages
+            adapt_kwargs["galaxy_image_plane_mesh_grid_dict"] = {
+                source_galaxy: self.image_plane_mesh_grid
+            }
 
-            adapt_images = AdaptImages(
-                galaxy_image_plane_mesh_grid_dict={
-                    source_galaxy: self.image_plane_mesh_grid
-                }
-            )
+        adapt_images = AdaptImages(**adapt_kwargs) if adapt_kwargs else None
 
-        tracer = Tracer(galaxies=[self.lens_start, source_galaxy])
+        tracer = Tracer(galaxies=[*self.lens_galaxies, source_galaxy])
 
         self.src_fit = FitInterferometer(
             dataset=self.dataset,
@@ -192,7 +261,7 @@ class FitDpsiSrcInterferometer:
             settings=self.settings_inversion,
         )
 
-        self.src_mapper = self.src_fit.inversion.linear_obj_list[0]
+        self.src_mapper = pc_util.source_mapper_from(inversion=self.src_fit.inversion)
         self.src_reg_mat = self.src_fit.inversion.regularization_matrix
         self.src_constant_mode = pc_util.source_constant_mode_from(
             inversion=self.src_fit.inversion
@@ -392,7 +461,7 @@ class FitDpsiSrcInterferometer:
             if self.use_sparse_operator:
                 self.d_vec = np.asarray(
                     self.real_space_mapping_matrix.T
-                    @ np.asarray(self.dataset.sparse_operator.dirty_image)
+                    @ np.asarray(self.lens_subtracted_dirty_image)
                 )
             else:
                 operated = self.operated_mapping_matrix
@@ -423,7 +492,7 @@ class FitDpsiSrcInterferometer:
 
     @property
     def _stacked_data(self):
-        data = np.asarray(self.dataset.data)
+        data = np.asarray(self.lens_subtracted_data)
         return np.concatenate([data.real, data.imag])
 
     @property
@@ -477,12 +546,16 @@ class FitDpsiSrcInterferometer:
     @property
     def model_visibilities(self):
         """
-        The model visibilities of the solved joint system, via one forward
-        transform of the reconstructed real-space image (cost: a single
-        NUFFT, independent of the route).
+        The model visibilities of the solved joint system and the ordinary
+        light of the lens, via one forward transform of their real-space
+        image (cost: a single NUFFT, independent of the route).
         """
         if not hasattr(self, "_model_visibilities"):
             model_image_slim = self.real_space_mapping_matrix @ self.src_dpsi_slim
+            if self.lens_light_fit is not None:
+                model_image_slim = model_image_slim + np.asarray(
+                    self.lens_light_fit.profile_image.slim
+                )
             model_image = aa.Array2D(
                 values=model_image_slim, mask=self.dataset.real_space_mask
             )

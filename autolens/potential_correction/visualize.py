@@ -317,7 +317,8 @@ def show_fit_dpsi_src(fit, output="result.png", show_src_grid=True, interpolate=
     plt.subplot(334)
     ax = plt.gca()
     imshow_masked_data(fit.model_image_slim, fit.masked_imaging.mask, ax=ax, **myargs_data)
-    if show_src_grid:
+    # Only a mesh drawn in the image plane has such a grid, a rectangular mesh does not.
+    if show_src_grid and image_plane_mesh_grid is not None:
         ax.scatter(image_plane_mesh_grid[:, 1], image_plane_mesh_grid[:, 0], c="black", s=0.5, alpha=0.5)
     ax.set_title("Model")
     ax.set_xlim(*xlimit)

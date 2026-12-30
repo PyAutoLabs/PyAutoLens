@@ -10,8 +10,11 @@ The time delay between images i and j is:
   Δt_{ij} = (D_Δt / c) × [φ(θ_i) − φ(θ_j)]
 
 where D_Δt is the time-delay distance computed from the cosmology and φ is the Fermat
-potential.  A chi-squared is computed against the observed delays and their noise map,
-contributing to the total ``FitPointDataset`` log likelihood.
+potential.  With more than two planes the delays are the sum of the terms of every plane in
+front of the point source (see ``tracer_util.time_delays_from``).
+
+A chi-squared is computed against the observed delays and their noise map, contributing to the total
+``FitPointDataset`` log likelihood.
 """
 import numpy as np
 from typing import Optional
@@ -19,6 +22,7 @@ from typing import Optional
 import autoarray as aa
 import autogalaxy as ag
 
+from autolens import exc
 from autolens.point.fit.abstract import AbstractFitPoint, _cached_property
 from autolens.lens.tracer import Tracer
 
@@ -89,7 +93,22 @@ class FitTimeDelays(AbstractFitPoint):
         These values are not subtracted by the shorter time delay of the point source, which would make the shorter
         delay have a value of zero. However, this subtraction is performed in the `residual_map` property, in order
         to ensure the residuals are computed relative to the shorter time delay.
+
+        For a tracer with more than two planes, the time delays are those of a source in the plane of the point source
+        which is fitted, which may not be the last plane.
         """
+        if len(self.tracer.planes) > 2:
+            plane_j = self.tracer.extract_plane_index_of_profile(profile_name=self.name)
+
+            if plane_j is None:
+                raise exc.PointExtractionException(
+                    f"The time delays of a tracer with more than two planes depend on the plane of the point source, "
+                    f"but no galaxy of the tracer has a point source named {self.name}."
+                )
+
+            return self.tracer.time_delays_from(
+                grid=self.positions, xp=self._xp, plane_j=plane_j
+            )
         return self.tracer.time_delays_from(grid=self.positions, xp=self._xp)
 
     @property
