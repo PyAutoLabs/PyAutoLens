@@ -30,6 +30,31 @@ from .step import Step
 
 logger = logging.getLogger(__name__)
 
+# The most triangles the JAX path keeps at the first refinement steps; later steps keep `MAX_CONTAINING_SIZE`. Under
+# `jax.jit` shapes are static, so the triangles beyond the limit are dropped, and an image can be lost with them. A
+# source nearly behind the centre of its lens needs more than 20 at first, because its images almost form a ring. The
+# limits hold for all but 1 or 2 of 2000 nearly circular lenses with a source up to 0.01-0.05" off the centre. A
+# perfect ring has no finite limit.
+JAX_KEPT_FIRST_STEPS = (64, 48, 40, 32)
+
+
+def jax_kept_limit_from(number: int, n_steps: int) -> int:
+    """
+    The most triangles the JAX path keeps at a refinement step. NumPy has no limit.
+
+    The last step always keeps `MAX_CONTAINING_SIZE`, which is the size of the positions array a solve returns.
+
+    Parameters
+    ----------
+    number
+        The number of the step, from 0.
+    n_steps
+        The number of steps of the solve.
+    """
+    if number < min(len(JAX_KEPT_FIRST_STEPS), n_steps - 1):
+        return JAX_KEPT_FIRST_STEPS[number]
+    return MAX_CONTAINING_SIZE
+
 
 class AbstractSolver:
     # noinspection PyPep8Naming
@@ -614,6 +639,11 @@ class AbstractSolver:
                 plane_redshift=plane_redshift,
             )
 
+            if xp is not np:
+                plane_triangles.max_containing_size = jax_kept_limit_from(
+                    number=number, n_steps=self.n_steps
+                )
+
             indexes = plane_triangles.containing_indices(shape=shape)
             kept_triangles = initial_triangles.for_indexes(indexes=indexes)
 
@@ -684,8 +714,8 @@ class ShapeSolver(AbstractSolver):
     ---
     ``ShapeSolver`` is a NumPy-only solver and rejects ``use_jax=True`` / ``xp=jax.numpy``.
     The JAX triangle containers keep static shapes by truncating every refinement step to
-    ``autoarray.structures.triangles.array.MAX_CONTAINING_SIZE`` triangles (the cap the
-    `NotImplementedError` message quotes) — ample for a ``Point``, which lies inside a
+    ``autoarray.structures.triangles.array.MAX_CONTAINING_SIZE`` triangles, or a few times that
+    at the first steps (`jax_kept_limit_from`) — ample for a ``Point``, which lies inside a
     handful of triangles, and meaningless for a shape with area, whose kept
     set grows with the size of its images. Before this was found, ``use_jax=True`` was
     silently ignored (``find_magnification`` hardcoded ``xp=np``); routing it through
@@ -702,7 +732,8 @@ class ShapeSolver(AbstractSolver):
     _JAX_REJECTED_MESSAGE = (
         "ShapeSolver does not support JAX. The JAX triangle containers truncate "
         f"every refinement step to MAX_CONTAINING_SIZE ({MAX_CONTAINING_SIZE}) "
-        "triangles to keep static shapes, which is enough for a Point but not for "
+        "triangles, or a few times that at the first steps, to keep static shapes, "
+        "which is enough for a Point but not for "
         "a Shape with area: the kept triangles of an extended source number in the "
         "thousands, so the JAX path silently measures a small fraction of the "
         "image and returns a magnification orders of magnitude too small. Use "

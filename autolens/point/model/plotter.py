@@ -266,7 +266,7 @@ class PlotterPoint(Plotter):
         The model's point source is re-solved with NumPy (the JAX path pads the steps and, inside `jax.jit`, hides
         them), so this is a diagnostic of the model-fit's own solver at this model: did the grid cover every image
         and how many triangles survive each step. A warning is logged when a step keeps nearly as many triangles as
-        the JAX solver's `MAX_CONTAINING_SIZE`, which the JAX path truncates to.
+        the JAX solver can keep at that step, beyond which the JAX path drops them.
 
         Controlled by the `fit_point_dataset: subplot_point_solver` setting, which is off by default as the
         re-solve and figure cost a few seconds per visualization (more for a many-galaxy multi-plane cluster). The
