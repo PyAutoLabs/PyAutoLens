@@ -147,3 +147,27 @@ def test__via_deflections_and_galaxies_from__small_datasets_env__output_unchange
     dataset_small = simulator.via_deflections_and_galaxies_from(**kwargs)
 
     np.testing.assert_array_equal(dataset_small.data.array, dataset.data.array)
+
+
+def test__via_source_image_from__operated_lens_light_is_included(
+    uv_wavelengths_7x2,
+):
+    grid = al.Grid2D.uniform(shape_native=(21, 21), pixel_scales=0.1)
+    simulator = al.SimulatorInterferometer(
+        uv_wavelengths=uv_wavelengths_7x2, exposure_time=1.0, noise_sigma=None
+    )
+    source_image = al.Array2D.zeros(shape_native=(5, 5), pixel_scales=0.1)
+    tracer = al.Tracer(
+        galaxies=[
+            al.Galaxy(redshift=0.5, point=al.lp_operated.Gaussian(intensity=1.0)),
+            al.Galaxy(redshift=1.0),
+        ]
+    )
+
+    dataset = simulator.via_source_image_from(
+        tracer=tracer, grid=grid, source_image=source_image
+    )
+    reference = simulator.via_tracer_from(tracer=tracer, grid=grid)
+
+    assert np.abs(reference.data.array).max() > 0.0
+    assert dataset.data.array == pytest.approx(reference.data.array, abs=1.0e-8)

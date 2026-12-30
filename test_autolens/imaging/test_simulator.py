@@ -140,6 +140,52 @@ def test__via_source_image_from__matches_via_tracer_from_at_edges(dataset_model)
     assert edges < 1.0e-3 * ref.max()
 
 
+@pytest.mark.parametrize("use_real_space_convolution", [True, False])
+@pytest.mark.parametrize("in_basis", [False, True])
+def test__via_source_image_from__operated_lens_light_is_included_and_not_convolved(
+    in_basis, use_real_space_convolution
+):
+    grid = al.Grid2D.uniform(shape_native=(21, 21), pixel_scales=0.1, over_sample_size=1)
+    simulator = al.SimulatorImaging(
+        exposure_time=1.0,
+        psf=al.Convolver.from_gaussian(
+            shape_native=(7, 7), sigma=0.2, pixel_scales=0.1, normalize=True
+        ),
+        background_sky_level=0.0,
+        use_real_space_convolution=use_real_space_convolution,
+        add_poisson_noise_to_data=False,
+        include_poisson_noise_in_noise_map=False,
+        noise_if_add_noise_false=1.0,
+    )
+    source_image = al.Array2D.ones(shape_native=(11, 11), pixel_scales=0.05)
+    operated = al.lp_operated.Gaussian(centre=(0.3, -0.2), intensity=1.0, sigma=0.2)
+    lens = dict(
+        redshift=0.5,
+        bulge=al.lp.Sersic(intensity=0.3, effective_radius=0.4),
+        mass=al.mp.IsothermalSph(einstein_radius=0.6),
+    )
+
+    # The operated light of the source galaxy is ignored, as the source image takes its place.
+    source = al.Galaxy(redshift=1.0, point=al.lp_operated.Gaussian(intensity=9.0))
+
+    without, dataset = (
+        simulator.via_source_image_from(
+            tracer=al.Tracer(galaxies=[al.Galaxy(**lens, **point), source]),
+            grid=grid,
+            source_image=source_image,
+        ).data.native.array
+        for point in (
+            {},
+            {"point": al.lp_basis.Basis([operated]) if in_basis else operated},
+        )
+    )
+
+    assert without.max() > 0.1
+    np.testing.assert_allclose(
+        dataset - without, operated.image_2d_from(grid=grid).native.array, atol=1.0e-12
+    )
+
+
 @pytest.mark.parametrize("shape_native", [(10, 10), (21, 21)])
 @pytest.mark.parametrize("use_padded_deflections", [False, True])
 def test__via_deflections_and_galaxies_from__small_datasets_env__output_unchanged(

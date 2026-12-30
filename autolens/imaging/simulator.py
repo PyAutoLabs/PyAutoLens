@@ -377,9 +377,21 @@ class SimulatorImaging(aa.SimulatorImaging):
 
         padded_image = tracer.image_2d_via_input_plane_image_from(
             grid=padded_grid,
-            plane_image=source_image
+            plane_image=source_image,
+            operated_only=False,
         )
 
-        dataset = self.via_image_from(image=padded_image)
+        if self._has_operated_light_profile(tracer.galaxies):
+            # Light which is already convolved is added after the convolution. The light profiles of the source plane
+            # are left out, because the source image takes their place.
+            image_operated_list = tracer.image_2d_list_from(
+                grid=padded_grid, operated_only=True
+            )
+            image = self._convolve_image_from(image=padded_image) + sum(
+                image_operated_list[:-1]
+            )
+            dataset = self.via_image_from(image=image, image_is_convolved=True)
+        else:
+            dataset = self.via_image_from(image=padded_image)
 
         return dataset.trimmed_after_convolution_from(kernel_shape=kernel_shape)
