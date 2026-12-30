@@ -806,6 +806,7 @@ class IterDpsiSrcInvInterferometerAnalysis(af.Analysis):
         gauge_constraints: bool = True,
         verbose: bool = False,
         adapt_image=None,
+        dpsi_mask=None,
     ):
         """
         Samples the joint source+dpsi pixelization hyper-parameters of the
@@ -820,6 +821,7 @@ class IterDpsiSrcInvInterferometerAnalysis(af.Analysis):
         self.gauge_constraints = bool(gauge_constraints)
         self.verbose = bool(verbose)
         self.adapt_image = adapt_image
+        self.dpsi_mask = dpsi_mask
         if settings_inversion is None:
             self.settings_inversion = aa.Settings(
                 use_positive_only_solver=False,
@@ -841,6 +843,7 @@ class IterDpsiSrcInvInterferometerAnalysis(af.Analysis):
             tol=self.tol,
             verbose=self.verbose,
             adapt_image=self.adapt_image,
+            dpsi_mask=self.dpsi_mask,
             settings_inversion=self.settings_inversion,
             preloads=self.preloads,
         )

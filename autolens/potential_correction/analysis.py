@@ -87,6 +87,7 @@ class DpsiSrcInvInterferometerAnalysis(af.Analysis):
         use_sparse_operator: bool = True,
         preloads: Optional[dict] = None,
         adapt_image=None,
+        dpsi_mask=None,
     ):
         """
         Samples the joint source+dpsi pixelization of a visibility-space
@@ -116,6 +117,9 @@ class DpsiSrcInvInterferometerAnalysis(af.Analysis):
         adapt_image
             The adapt image of the source on the real-space mask, used by an image mesh, a mesh or a regularization
             scheme which adapts to the source (e.g. `Hilbert`, `RectangularRTUAdaptImage`, `Adapt`).
+        dpsi_mask
+            An optional 2D bool mask restricting the dpsi mesh to a sub-region
+            of the real-space mask (see ``FitDpsiSrcInterferometer``).
         """
         self.dataset = dataset
         self.lens_start = lens_start
@@ -131,6 +135,7 @@ class DpsiSrcInvInterferometerAnalysis(af.Analysis):
         self.use_sparse_operator = use_sparse_operator
         self.preloads = preloads
         self.adapt_image = adapt_image
+        self.dpsi_mask = dpsi_mask
 
     def log_likelihood_function(self, instance: DpsiSrcPixelization):
         from autolens.potential_correction.fit_interferometer import (
@@ -148,6 +153,7 @@ class DpsiSrcInvInterferometerAnalysis(af.Analysis):
             use_sparse_operator=self.use_sparse_operator,
             preloads=self.preloads,
             adapt_image=self.adapt_image,
+            dpsi_mask=self.dpsi_mask,
         )
         try:
             return fit.log_evidence

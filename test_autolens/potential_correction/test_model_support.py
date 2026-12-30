@@ -305,11 +305,53 @@ def test__several_lens_galaxies__same_as_one_with_all_their_profiles(
     assert log_evidence_list[0] == pytest.approx(log_evidence_list[1], rel=1.0e-10)
 
 
-def test__several_lens_galaxies__interferometer_fit_needs_one_redshift(datasets):
+@pytest.mark.parametrize("kind", FITS)
+def test__several_lens_galaxies__need_one_redshift(kind, datasets):
     lens = al.Galaxies([lens_from(), al.Galaxy(redshift=0.7)])
 
     with pytest.raises(ValueError, match="same redshift"):
-        log_evidence_from(fit_from("interferometer", datasets, lens=lens))
+        log_evidence_from(fit_from(kind, datasets, lens=lens))
+
+
+@requires_jax
+@pytest.mark.parametrize("kind", ["interferometer", "interferometer_iterative"])
+def test__interferometer_analysis__dpsi_mask(kind, datasets):
+    interferometer = datasets.interferometer
+    dpsi_mask = np.array(interferometer.real_space_mask)
+
+    # A real-space mask which is larger than that of the corrections.
+    datasets.interferometer = al.Interferometer(
+        data=interferometer.data,
+        noise_map=interferometer.noise_map,
+        uv_wavelengths=interferometer.uv_wavelengths,
+        real_space_mask=al.Mask2D.circular(
+            shape_native=(7, 7), pixel_scales=1.0, radius=2.5
+        ),
+        transformer_class=type(interferometer.transformer),
+    )
+    dataset = datasets.interferometer.apply_sparse_operator()
+
+    fit = fit_from(kind, datasets, dpsi_mask=dpsi_mask)
+    kwargs = dict(dataset=dataset, lens_start=fit.lens_start, dpsi_mask=dpsi_mask)
+
+    if kind == "interferometer":
+        analysis = al.pc.DpsiSrcInvInterferometerAnalysis(
+            source_start=fit.source_start, use_sparse_operator=False, **kwargs
+        )
+    else:
+        analysis = al.pc.IterDpsiSrcInvInterferometerAnalysis(
+            n_iter=1, gauge_constraints=False, **kwargs
+        )
+
+    instance = al.pc.DpsiSrcPixelization(
+        dpsi_pixelization=fit.dpsi_pixelization, src_pixelization=fit.src_pixelization
+    )
+    log_likelihood = analysis.log_likelihood_function(instance=instance)
+
+    assert log_likelihood == pytest.approx(log_evidence_from(fit), rel=1.0e-8)
+    assert log_likelihood != pytest.approx(
+        log_evidence_from(fit_from(kind, datasets)), rel=1.0e-6
+    )
 
 
 @requires_jax

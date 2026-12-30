@@ -234,8 +234,18 @@ def log_det_mat(square_matrix, sparse: bool = False) -> float:
 def lens_galaxies_from(lens):
     """
     The galaxies of the lens, which is one `Galaxy` or the `Galaxies` in the plane of the lens.
+
+    Raises a `ValueError` if they have different redshifts, which would be fitted as if they were in one plane.
     """
-    return list(lens) if isinstance(lens, Galaxies) else [lens]
+    galaxies = list(lens) if isinstance(lens, Galaxies) else [lens]
+
+    if len({galaxy.redshift for galaxy in galaxies}) > 1:
+        raise ValueError(
+            "The galaxies of `lens_start` must have the same redshift, because a potential correction fit uses one "
+            "lens plane."
+        )
+
+    return galaxies
 
 
 def lens_light_fit_from(fit_cls, dataset, galaxies):
