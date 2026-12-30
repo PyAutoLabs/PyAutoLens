@@ -12,6 +12,7 @@ that accepts a ``Tracer`` object and:
 This is the primary entry point for generating synthetic lens datasets for testing,
 validation, and mock-data studies.
 """
+import warnings
 import numpy as np
 from typing import List, Optional
 
@@ -22,6 +23,42 @@ from autolens import exc
 from autolens.lens.tracer import Tracer
 
 class SimulatorImaging(aa.SimulatorImaging):
+
+    @staticmethod
+    def _has_operated_light_profile(galaxies: List[ag.Galaxy]) -> bool:
+        """
+        Return True if any galaxy carries a `LightProfileOperated`, either directly
+        or inside a `Basis`.
+        """
+        for galaxy in galaxies:
+            if galaxy.has(cls=ag.lp_operated.LightProfileOperated):
+                return True
+            for basis in galaxy.cls_list_from(cls=ag.lp_basis.Basis):
+                if any(
+                    isinstance(profile, ag.lp_operated.LightProfileOperated)
+                    for profile in basis.profile_list
+                ):
+                    return True
+        return False
+
+    def _convolve_image_from(self, image: aa.Array2D, xp=np) -> aa.Array2D:
+        """
+        Convolve an unoperated image with the simulator's PSF using the same
+        real-space / FFT setting and warning filter as `aa.SimulatorImaging.via_image_from`.
+        """
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="No blurring_image provided")
+            if self.use_real_space_convolution:
+                return self.psf.convolved_image_via_real_space_from(
+                    image=image,
+                    blurring_image=None,
+                    xp=xp,
+                )
+            return self.psf.convolved_image_from(
+                image=image,
+                blurring_image=None,
+                xp=xp,
+            )
 
     def via_tracer_from(self, tracer : Tracer, grid : aa.type.Grid2DLike, xp=None) -> aa.Imaging:
         """
@@ -81,6 +118,38 @@ class SimulatorImaging(aa.SimulatorImaging):
                 kernel_shape=self.psf.kernel_shape_image_resolution
             )
 
+        if self._has_operated_light_profile(tracer.galaxies):
+            padded_grid = grid.padded_grid_from(
+                kernel_shape_native=self.psf.kernel.shape_native
+            )
+
+            image_unoperated = tracer.image_2d_from(
+                grid=padded_grid, operated_only=False, xp=xp
+            )
+            image_operated = tracer.image_2d_from(
+                grid=padded_grid, operated_only=True, xp=xp
+            )
+
+            image = (
+                self._convolve_image_from(image=image_unoperated, xp=xp)
+                + image_operated
+            )
+
+            over_sample_size = grid.over_sample_size.resized_from(
+                new_shape=image.shape_native, mask_pad_value=1
+            )
+
+            dataset = self.via_image_from(
+                image=image,
+                over_sample_size=over_sample_size,
+                image_is_convolved=True,
+                xp=xp,
+            )
+
+            return dataset.trimmed_after_convolution_from(
+                kernel_shape=self.psf.kernel.shape_native
+            )
+
         image = tracer.padded_image_2d_from(
             grid=grid, psf_shape_2d=self.psf.kernel.shape_native, xp=xp
         )
@@ -95,7 +164,9 @@ class SimulatorImaging(aa.SimulatorImaging):
             kernel_shape=self.psf.kernel.shape_native
         )
 
-    def via_galaxies_from(self, galaxies : List[ag.Galaxy], grid : aa.type.Grid2DLike) -> aa.Imaging:
+    def via_galaxies_from(
+        self, galaxies : List[ag.Galaxy], grid : aa.type.Grid2DLike, xp=None
+    ) -> aa.Imaging:
         """
         Simulate an `Imaging` dataset from an input list of `Galaxy` objects and a 2D grid of (y,x) coordinates.
 
@@ -125,13 +196,14 @@ class SimulatorImaging(aa.SimulatorImaging):
 
         tracer = Tracer(galaxies=galaxies)
 
-        return self.via_tracer_from(tracer=tracer, grid=grid)
+        return self.via_tracer_from(tracer=tracer, grid=grid, xp=xp)
 
     def via_deflections_and_galaxies_from(
         self,
         deflections : aa.VectorYX2D,
         galaxies : List[ag.Galaxy],
         padded_deflections : Optional[aa.VectorYX2D] = None,
+        xp=None,
     ) -> aa.Imaging:
         """
         Simulate an `Imaging` dataset from an input deflection angle map and list of galaxies.
@@ -170,6 +242,9 @@ class SimulatorImaging(aa.SimulatorImaging):
             `(ny + ky - 1, nx + kx - 1)` for an image of shape `(ny, nx)` and kernel of shape `(ky, kx)`. If input,
             the image is simulated on this padded grid and trimmed after convolution, removing PSF edge effects.
         """
+        if xp is None:
+            xp = self._xp
+
         if padded_deflections is not None:
 
             kernel_shape = self.psf.kernel.shape_native
@@ -187,27 +262,55 @@ class SimulatorImaging(aa.SimulatorImaging):
                     f"grid.padded_grid_from(kernel_shape_native=psf.kernel.shape_native))."
                 )
 
-            padded_image = self._image_via_deflections_from(
-                deflections=padded_deflections, galaxies=galaxies
+            dataset = self._via_deflections_dataset_from(
+                deflections=padded_deflections, galaxies=galaxies, xp=xp
             )
-
-            dataset = self.via_image_from(image=padded_image)
 
             return dataset.trimmed_after_convolution_from(kernel_shape=kernel_shape)
 
-        image = self._image_via_deflections_from(
-            deflections=deflections, galaxies=galaxies
+        return self._via_deflections_dataset_from(
+            deflections=deflections, galaxies=galaxies, xp=xp
         )
 
-        return self.via_image_from(image=image)
+    def _via_deflections_dataset_from(
+        self, deflections: aa.VectorYX2D, galaxies: List[ag.Galaxy], xp=np
+    ) -> aa.Imaging:
+        if self._has_operated_light_profile(galaxies):
+            image_unoperated = self._image_via_deflections_from(
+                deflections=deflections,
+                galaxies=galaxies,
+                operated_only=False,
+                xp=xp,
+            )
+            image_operated = self._image_via_deflections_from(
+                deflections=deflections,
+                galaxies=galaxies,
+                operated_only=True,
+                xp=xp,
+            )
+            image = (
+                self._convolve_image_from(image=image_unoperated, xp=xp)
+                + image_operated
+            )
+            return self.via_image_from(image=image, image_is_convolved=True, xp=xp)
+
+        image = self._image_via_deflections_from(
+            deflections=deflections, galaxies=galaxies, xp=xp
+        )
+
+        return self.via_image_from(image=image, xp=xp)
 
     @staticmethod
     def _image_via_deflections_from(
-        deflections : aa.VectorYX2D, galaxies : List[ag.Galaxy]
+        deflections : aa.VectorYX2D,
+        galaxies : List[ag.Galaxy],
+        operated_only : Optional[bool] = None,
+        xp=np,
     ) -> aa.Array2D:
         """
         Evaluate the summed image of the galaxies on the uniform grid of the input deflection angle map, after
-        ray-tracing it to the source-plane via the lens equation.
+        ray-tracing it to the source-plane via the lens equation. If `operated_only` is specified, only light
+        profiles matching that operated flag are included.
         """
         # The grid must have one point for every deflection angle. Small-dataset mode shrinks large uniform grids and
         # gives every grid an over sampler of size 2, so it is opted out of and the over sampler is made explicitly.
@@ -226,7 +329,14 @@ class SimulatorImaging(aa.SimulatorImaging):
             over_sampler=aa.OverSampler(mask=grid.mask, sub_size=1),
         )
 
-        return sum(map(lambda g: g.image_2d_from(grid=deflected_grid), galaxies))
+        return sum(
+            map(
+                lambda g: g.image_2d_from(
+                    grid=deflected_grid, operated_only=operated_only, xp=xp
+                ),
+                galaxies,
+            )
+        )
 
     def via_source_image_from(self, tracer : Tracer, grid : aa.type.Grid2DLike, source_image : aa.Array2D) -> aa.Imaging:
         """
