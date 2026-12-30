@@ -1,6 +1,8 @@
 """
 The search evaluates only its live cells: ``pooled`` gives every masked cell the value a direct evaluation gives it, and
 the lattice's group bounds drop no triangle its own bound would keep.
+
+``search.CHUNK`` cells are evaluated together. It sets the speed only: every setting must give the same answer.
 """
 
 import numpy as np
@@ -87,3 +89,130 @@ def test__the_group_bounds_change_nothing_the_search_returns(monkeypatch):
     np.testing.assert_allclose(
         grouped["images"][valid], direct["images"][valid], rtol=0, atol=1e-12
     )
+
+
+# Rows that hold no cell or no image may differ: nothing reads them.
+FOR_VALID_ROWS = {
+    "final_V": "final_valid",
+    "newton_V": "newton_valid",
+    "newton_x": "newton_valid",
+    "mu_all": "newton_valid",
+}
+
+
+def _set_chunk(monkeypatch, chunk):
+    monkeypatch.setattr(
+        SE, "CHUNK", {"cpu": (chunk, 0, chunk), "gpu": (chunk, 0, chunk)}
+    )
+
+
+def _solve(monkeypatch, chunk, name):
+    """The full output of the batched solve of every source of a regression problem."""
+    record = load_problem(name)
+    tracer = tracer_from_record(record)
+    redshifts = [src["redshift"] for src in record["sources"]]
+    analysis = AD.analyse(tracer=tracer, plane_redshift=redshifts[0])
+    ratios = [
+        float(AD.distance_ratio(tracer, analysis.redshift_lens, z)) for z in redshifts
+    ]
+    _set_chunk(monkeypatch, chunk)
+    solver = al.CertifiedPointSolver.for_limits_and_scale(
+        scale=record["scale"], **record["field"]
+    )
+    out = solver._solve_batch(
+        AD.params_from(analysis.profiles, analysis.structure),
+        analysis.structure,
+        jnp.asarray([src["beta"] for src in record["sources"]]),
+        jnp.asarray(ratios),
+    )
+    return {key: np.asarray(value) for key, value in out.items()}
+
+
+@pytest.mark.parametrize("name", ["galaxy_sie_shear", "viz_cluster_dpie_nfw"])
+def test__the_chunk_size_changes_nothing_the_solve_returns(monkeypatch, name):
+    every = _solve(monkeypatch, 64, name)
+    # In chunks of 5 a level needs several, the last one part full.
+    assert every["n_pass_levels"][:, :-1].sum(axis=0).max() > 5
+
+    out = _solve(monkeypatch, 5, name)
+    assert out.keys() == every.keys()
+    for key, expected in every.items():
+        if key in FOR_VALID_ROWS:
+            rows = every[FOR_VALID_ROWS[key]]
+            out[key], expected = out[key][rows], expected[rows]
+        if expected.dtype.kind == "f":
+            np.testing.assert_allclose(
+                out[key], expected, rtol=1e-12, atol=1e-12, err_msg=key
+            )
+        else:
+            np.testing.assert_array_equal(out[key], expected, err_msg=key)
+
+
+def test__batch_with_one_busy_source_gives_the_solve_of_each_source(monkeypatch):
+    """Under ``vmap`` the chunks run until the fullest model is done, and leave the finished ones as they are."""
+    _set_chunk(monkeypatch, 8)
+    solver = al.CertifiedPointSolver.for_limits_and_scale(
+        y_min=-3.0, y_max=3.0, x_min=-3.0, x_max=3.0
+    )
+    mass = al.mp.Isothermal(
+        centre=(0.0, 0.0), ell_comps=(0.1, 0.05), einstein_radius=1.6
+    )
+    tracer = al.Tracer(
+        galaxies=[al.Galaxy(redshift=0.5, mass=mass), al.Galaxy(redshift=1.0)]
+    )
+    analysis = AD.analyse(tracer)
+    params = AD.params_from(analysis.profiles, analysis.structure)
+    betas = jnp.asarray([[[0.02, 0.01]], [[1.2, 0.9]], [[0.1, -0.05]]])
+    ratio = jnp.ones(1)
+    impl = solver._batch_impl_for(analysis.structure)
+
+    def images(beta):
+        out = impl(params, beta, ratio)
+        return out["images"], out["image_valid"], out["n_pass_levels"]
+
+    together = jax.jit(jax.vmap(images))(betas)
+    several = np.asarray(together[2])[:, 0, :-1].max(axis=-1) > 8
+    assert several.any() and not several.all()
+
+    for i, beta in enumerate(betas):
+        alone = jax.jit(images)(beta)
+        np.testing.assert_array_equal(together[1][i], alone[1])
+        np.testing.assert_array_equal(together[2][i], alone[2])
+        np.testing.assert_allclose(together[0][i], alone[0], rtol=1e-12, atol=1e-12)
+
+
+def test__gradient_does_not_depend_on_the_chunk_size(monkeypatch):
+    """The search carries no derivative, so reverse mode never meets its loop. The finish carries all of it."""
+    solver = al.CertifiedPointSolver.for_limits_and_scale(
+        y_min=-3.0, y_max=3.0, x_min=-3.0, x_max=3.0
+    )
+    mass = al.mp.Isothermal(
+        centre=(0.0, 0.0), ell_comps=(0.1, 0.05), einstein_radius=1.6
+    )
+    tracer = al.Tracer(
+        galaxies=[al.Galaxy(redshift=0.5, mass=mass), al.Galaxy(redshift=1.0)]
+    )
+    analysis = AD.analyse(tracer)
+    params = AD.params_from(analysis.profiles, analysis.structure)
+
+    def gradient(chunk):
+        _set_chunk(monkeypatch, chunk)
+        impl = solver._batch_impl_for(analysis.structure)
+
+        def total(beta):
+            out = impl(params, beta[None], jnp.ones(1))
+            return jnp.where(out["image_valid"][..., None], out["images"], 0.0).sum()
+
+        return np.asarray(jax.jit(jax.grad(total))(jnp.asarray([0.02, 0.01])))
+
+    expected = gradient(64)
+    assert np.isfinite(expected).all() and np.abs(expected).max() > 0.1
+    np.testing.assert_allclose(gradient(5), expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "backend, sizes", [("cpu", (16, 32, 64)), ("gpu", (64, 256, 1408))]
+)
+def test__chunk_size_grows_with_the_sources(monkeypatch, backend, sizes):
+    monkeypatch.setattr(jax, "default_backend", lambda: backend)
+    assert tuple(SE.chunk_size(n) for n in (1, 16, 88)) == sizes

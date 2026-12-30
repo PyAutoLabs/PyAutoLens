@@ -39,8 +39,9 @@ EPS = B.EPS
 SQRT3 = B.SQRT3
 N_CUT_PHI = 720
 CUT_BLOCK = 30  # SIE curve blocks of 30 consecutive samples (24 blocks)
-CHUNK = 64  # cells evaluated together by ``pooled`` on a CPU (they stay in its cache), and the least elsewhere
-CHUNK_PER_SOURCE = 16  # and per source of the batch on a GPU, where every chunk has a fixed launch cost
+# The cells ``pooled`` evaluates together: (least, per source of the batch, most). On a CPU a few sources rarely fill a
+# large chunk, and chunks up to 64 stay in the cache. On a GPU every chunk has a fixed launch cost (not yet timed).
+CHUNK = {"cpu": (16, 2, 64), "gpu": (64, 16, 2**30)}
 GROUP_MARGIN = 1e-9  # rounding allowance of the lattice's group bounds
 
 # ============================================================================ slot rules
@@ -103,9 +104,8 @@ def scatter(mask, ix, N):
 
 def chunk_size(n_sources):
     """The cells ``pooled`` evaluates together for a batch of n_sources sources. It sets the speed only."""
-    if jax.default_backend() == "cpu":
-        return CHUNK
-    return max(CHUNK, CHUNK_PER_SOURCE * n_sources)
+    least, per_source, most = CHUNK.get(jax.default_backend(), CHUNK["gpu"])
+    return min(max(least, per_source * n_sources), most)
 
 
 def pooled(fn, mask, cells, sources, chunk=None):
