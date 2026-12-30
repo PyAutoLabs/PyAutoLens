@@ -100,7 +100,13 @@ class LensLightInterferometer:
         The galaxies of ``lens_start``, which is one ``Galaxy`` or the
         ``Galaxies`` in the lens plane.
         """
-        return pc_util.lens_galaxies_from(self.lens_start)
+        galaxies = pc_util.lens_galaxies_from(self.lens_start)
+        if len({galaxy.redshift for galaxy in galaxies}) > 1:
+            raise ValueError(
+                "The galaxies of `lens_start` must have the same redshift, "
+                "because a potential correction fit uses one lens plane."
+            )
+        return galaxies
 
     @property
     def lens_light_fit(self):

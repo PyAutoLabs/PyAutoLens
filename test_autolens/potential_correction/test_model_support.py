@@ -305,12 +305,86 @@ def test__several_lens_galaxies__same_as_one_with_all_their_profiles(
     assert log_evidence_list[0] == pytest.approx(log_evidence_list[1], rel=1.0e-10)
 
 
-@pytest.mark.parametrize("kind", FITS)
-def test__several_lens_galaxies__need_one_redshift(kind, datasets):
+@pytest.mark.parametrize(
+    "kind",
+    ["interferometer", pytest.param("interferometer_iterative", marks=requires_jax)],
+)
+def test__several_lens_galaxies__interferometer_fits_need_one_redshift(kind, datasets):
     lens = al.Galaxies([lens_from(), al.Galaxy(redshift=0.7)])
 
     with pytest.raises(ValueError, match="same redshift"):
         log_evidence_from(fit_from(kind, datasets, lens=lens))
+
+
+SATELLITE_LIGHT = dict(bulge=al.lp.Sersic(centre=(0.5, 0.4), intensity=0.3))
+SATELLITE_MASS = dict(mass=al.mp.IsothermalSph(centre=(0.5, 0.4), einstein_radius=0.2))
+
+
+@pytest.mark.parametrize("kind", ["imaging", "imaging_iterative"])
+@pytest.mark.parametrize(
+    "redshift, profiles",
+    [
+        (0.3, SATELLITE_LIGHT),
+        (0.7, {}),
+        # The redshift of the lens apart from rounding, where 0.1 + 0.7 - 0.3 is not 0.5.
+        (0.1 + 0.7 - 0.3, SATELLITE_MASS),
+    ],
+)
+def test__several_lens_galaxies__imaging_fits_of_redshifts_which_do_not_matter(
+    kind, redshift, profiles, datasets
+):
+    """
+    The lens has the redshift 0.5. Light in front of all mass is not lensed, like light in the plane of the lens.
+    """
+    log_evidence, log_evidence_one_redshift = [
+        log_evidence_from(
+            fit_from(
+                kind,
+                datasets,
+                lens=al.Galaxies(
+                    [lens_from(), al.Galaxy(redshift=satellite_redshift, **profiles)]
+                ),
+            )
+        )
+        for satellite_redshift in (redshift, 0.5)
+    ]
+
+    assert log_evidence == pytest.approx(log_evidence_one_redshift, rel=1.0e-10)
+
+
+@pytest.mark.parametrize("kind", ["imaging", "imaging_iterative"])
+@pytest.mark.parametrize(
+    "redshift, profiles",
+    [(0.3, SATELLITE_MASS), (0.7, SATELLITE_MASS), (0.7, SATELLITE_LIGHT)],
+)
+def test__several_lens_galaxies__imaging_fits_refuse_more_than_one_lens_plane(
+    kind, redshift, profiles, datasets
+):
+    lens = al.Galaxies([lens_from(), al.Galaxy(redshift=redshift, **profiles)])
+
+    with pytest.raises(ValueError, match="one lens plane"):
+        log_evidence_from(fit_from(kind, datasets, lens=lens))
+
+
+@pytest.mark.parametrize(
+    "cls",
+    [
+        al.pc.DpsiSrcInvInterferometerAnalysis,
+        al.pc.IterDpsiSrcInvInterferometerAnalysis,
+    ],
+)
+def test__interferometer_analysis__pickled_before_it_had_a_dpsi_mask(cls, datasets):
+    """
+    The checkpoint of a search holds the pickled analysis, so a search which was started before the attribute was added
+    resumes with an analysis without it.
+    """
+    kwargs = (
+        dict(source_start=None) if cls is al.pc.DpsiSrcInvInterferometerAnalysis else {}
+    )
+    analysis = cls(dataset=datasets.interferometer, lens_start=lens_from(), **kwargs)
+    del analysis.__dict__["dpsi_mask"]
+
+    assert pickle.loads(pickle.dumps(analysis)).dpsi_mask is None
 
 
 @requires_jax
