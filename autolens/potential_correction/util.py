@@ -15,9 +15,14 @@ import numpy as np
 from scipy.sparse import csr_matrix, csc_matrix, diags, vstack
 from scipy.sparse.linalg import splu
 
+import autoarray as aa
 from autoarray import exc, numba_util
 from autoarray.operators.derivative_util import cleaned_mask_from
 
+from autogalaxy.galaxy.galaxies import Galaxies
+from autogalaxy.interferometer.fit_interferometer import _has_light_profile_non_linear
+
+from autolens.lens.tracer import Tracer
 from autolens.potential_correction import dense_util
 
 
@@ -224,6 +229,87 @@ def log_det_mat(square_matrix, sparse: bool = False) -> float:
             "The matrix is not positive definite: determinant sign is non-positive"
         )
     return float(logdet)
+
+
+def lens_galaxies_from(lens):
+    """
+    The galaxies of the lens, which is one `Galaxy` or the `Galaxies` in the plane of the lens.
+    """
+    return list(lens) if isinstance(lens, Galaxies) else [lens]
+
+
+def lens_light_fit_from(fit_cls, dataset, galaxies):
+    """
+    The fit of the ordinary (not linear) light profiles of the lens to the dataset, with no source, whose profile
+    subtracted data a potential correction fit uses in place of the data. It is `None` if the lens has none.
+
+    The corrections to the potential do not change this light, because it is in the plane of the lens.
+
+    Parameters
+    ----------
+    fit_cls
+        The class of the fit, `FitImaging` or `FitInterferometer`.
+    dataset
+        The dataset, whose `over_sample_size_lp` is used for the light.
+    galaxies
+        The lens of the starting model, as the list the potential correction fit gives its tracer.
+    """
+    if not _has_light_profile_non_linear(
+        galaxies=[galaxy for lens in galaxies for galaxy in lens_galaxies_from(lens)]
+    ):
+        return None
+
+    return fit_cls(dataset=dataset, tracer=Tracer(galaxies=galaxies))
+
+
+def check_linear_light_profiles_have_regularization(inversion):
+    """
+    Raises an `autoarray.exc.PixelizationException` if the inversion of a potential correction fit has linear light
+    profiles without a regularization (e.g. those of the lens galaxy).
+
+    The prior of the joint system, whose determinant is in the evidence, is not defined for their intensities. It is for
+    those of a `Basis` with its own regularization, which are part of the system like the pixels of the source. This
+    follows from the composition of the model, so a search must stop (see `source_constant_mode_from` for why the
+    exception has this type).
+    """
+    if any(
+        not isinstance(linear_obj, aa.Mapper) and linear_obj.regularization is None
+        for linear_obj in inversion.linear_obj_list
+    ):
+        raise exc.PixelizationException(
+            "The evidence of a potential correction fit is not defined for linear light profiles without a "
+            "regularization, but the lens galaxy has one or more. Subtract the lens light from the data before the "
+            "fit, and remove its light profiles from the lens galaxy, put them in a `Basis` with a regularization, or "
+            "give them as ordinary light profiles with an `intensity` (e.g. `lp.Sersic`), which the fit subtracts."
+        )
+
+
+def source_mapper_from(inversion):
+    """
+    The mapper of the source, for the potential correction fits which support no other linear object: they map the
+    solution of the inversion to one mesh.
+
+    Raises an `autoarray.exc.PixelizationException` if the lens galaxy has linear light profiles, with or without a
+    regularization, or a pixelization.
+    """
+    mappers = inversion.linear_obj_list
+
+    if any(not isinstance(linear_obj, aa.Mapper) for linear_obj in mappers):
+        raise exc.PixelizationException(
+            "This potential correction fit does not support linear light profiles (including those of a `Basis`, e.g. "
+            "an MGE), but the lens galaxy has one or more. Subtract the lens light from the data before the fit, and "
+            "remove its light profiles from the lens galaxy, or give them as ordinary light profiles with an `intensity` "
+            "(e.g. `lp.Sersic`), which the fit subtracts."
+        )
+
+    if len(mappers) > 1:
+        raise exc.PixelizationException(
+            f"This potential correction fit reconstructs one source, but its inversion has {len(mappers)} "
+            f"pixelizations. Remove the pixelization of the lens galaxy, and subtract its light from the data before "
+            f"the fit."
+        )
+
+    return mappers[0]
 
 
 def source_constant_mode_from(inversion) -> np.ndarray:

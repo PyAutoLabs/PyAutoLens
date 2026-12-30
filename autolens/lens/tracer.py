@@ -1188,7 +1188,9 @@ class Tracer(ABC, ag.OperateImageGalaxies):
         )
 
     @aa.decorators.to_array
-    def time_delays_from(self, grid: aa.type.Grid2DLike, xp=np) -> aa.Array2D:
+    def time_delays_from(
+        self, grid: aa.type.Grid2DLike, xp=np, plane_j: int = -1
+    ) -> aa.Array2D:
         """
         Returns the gravitational lensing time delay in days, for a grid of 2D (y, x) coordinates.
 
@@ -1201,8 +1203,19 @@ class Tracer(ABC, ag.OperateImageGalaxies):
         accounted for. When performing fitting, all time-delays are subtracted by the time-delay of the
         shortest time-delay, such that its value is zero and all other time-delays are positive.
 
+        For more than two planes the geometric and gravitational effects of every plane in front of the source are
+        summed.
+
         A full description of the calculation is given in the `autolens.lens.tracer.tracer_util.time_delays_from`
         function, which performs the calculation and has full latex documentation of the equations used.
+
+        Parameters
+        ----------
+        grid
+            The 2D (y, x) image-plane coordinates where the time delays are evaluated.
+        plane_j
+            The index of the plane of the source whose light is delayed, which is the last plane by default. For example,
+            the first source of a double source plane lens has `plane_j=1`.
         """
         return tracer_util.time_delays_from(
             # Members, not galaxies: a time delay is a lensing quantity computed from the tracer's full mass.
@@ -1210,6 +1223,7 @@ class Tracer(ABC, ag.OperateImageGalaxies):
             grid=grid,
             xp=xp,
             cosmology=self.cosmology,
+            plane_j=plane_j,
         )
 
     def has(self, cls: Type) -> bool:

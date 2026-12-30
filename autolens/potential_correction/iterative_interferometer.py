@@ -49,6 +49,7 @@ from autolens.potential_correction.pixelization import (
     DpsiSrcPixelization,
 )
 from autolens.potential_correction.fit_interferometer import (
+    LensLightInterferometer,
     _subset_rows_in_full_from,
 )
 from autolens.potential_correction.src_factory import PixSrcFactoryITP
@@ -56,7 +57,7 @@ from autolens.potential_correction.src_factory import PixSrcFactoryITP
 logger = logging.getLogger(__name__)
 
 
-class IterFitDpsiSrcInterferometer:
+class IterFitDpsiSrcInterferometer(LensLightInterferometer):
     def __init__(
         self,
         dataset,
@@ -75,6 +76,7 @@ class IterFitDpsiSrcInterferometer:
         reg_optimize_every: Optional[int] = None,
         reg_optimize_grid: int = 5,
         verbose: bool = False,
+        adapt_image=None,
     ):
         """
         Iteratively solves for the pixelized source s and potential
@@ -95,7 +97,9 @@ class IterFitDpsiSrcInterferometer:
         dataset
             The ``al.Interferometer`` dataset carrying a sparse operator.
         lens_start
-            The macro lens galaxy the corrections perturb.
+            The macro lens galaxy the corrections perturb, or the ``Galaxies``
+            in the lens plane. The visibilities of its ordinary light profiles
+            are subtracted from the data.
         dpsi_pixelization
             The dpsi mesh + regularization model, on the real-space mask.
         src_pixelization
@@ -143,6 +147,9 @@ class IterFitDpsiSrcInterferometer:
             scales).
         verbose
             Whether to log per-iteration costs.
+        adapt_image
+            The adapt image of the source on the real-space mask, used by an image mesh, a mesh or a regularization
+            scheme which adapts to the source (e.g. `Hilbert`, `RectangularRTUAdaptImage`, `Adapt`).
         """
         self.dataset = dataset
         self.lens_start = lens_start
@@ -151,6 +158,7 @@ class IterFitDpsiSrcInterferometer:
         self.gauge_constraints = gauge_constraints
         self.src_image_mesh = src_image_mesh
         self.dpsi_mask = dpsi_mask
+        self.adapt_image = adapt_image
         self.n_iter = int(n_iter)
         self.tol = float(tol)
         self.damping = str(damping)
@@ -232,9 +240,12 @@ class IterFitDpsiSrcInterferometer:
 
     @property
     def data_weighted_norm(self) -> float:
-        """The scalar d^H C^-1 d over real and imaginary components."""
+        """
+        The scalar d^H C^-1 d over real and imaginary components, with d the
+        lens subtracted data.
+        """
         if not hasattr(self, "_data_weighted_norm"):
-            data = np.asarray(self.dataset.data)
+            data = np.asarray(self.lens_subtracted_data)
             noise = np.asarray(self.dataset.noise_map)
             self._data_weighted_norm = float(
                 np.sum((data.real / noise.real) ** 2)
@@ -272,21 +283,23 @@ class IterFitDpsiSrcInterferometer:
         lens_pix = Galaxy(
             redshift=getattr(lens_macro, "redshift", 0.2), mass=pix_mass_profile
         )
-        return [lens_macro, lens_pix]
+        return [*self.lens_galaxies, lens_pix]
 
     def _build_pix_src_tracer(self, lens_galaxies):
         source_galaxy = Galaxy(redshift=1.0, pixelization=self.src_pixelization)
 
-        adapt_images = None
+        adapt_kwargs = {}
+        if self.adapt_image is not None:
+            adapt_kwargs["galaxy_image_dict"] = {source_galaxy: self.adapt_image}
         if self.src_image_mesh is not None:
             self.image_plane_mesh_grid = self.src_image_mesh.image_plane_mesh_grid_from(
-                mask=self.dataset.real_space_mask
+                mask=self.dataset.real_space_mask, adapt_data=self.adapt_image
             )
-            adapt_images = AdaptImages(
-                galaxy_image_plane_mesh_grid_dict={
-                    source_galaxy: self.image_plane_mesh_grid
-                }
-            )
+            adapt_kwargs["galaxy_image_plane_mesh_grid_dict"] = {
+                source_galaxy: self.image_plane_mesh_grid
+            }
+
+        adapt_images = AdaptImages(**adapt_kwargs) if adapt_kwargs else None
 
         tracer = Tracer(galaxies=[*lens_galaxies, source_galaxy])
         return tracer, adapt_images
@@ -302,7 +315,7 @@ class IterFitDpsiSrcInterferometer:
         )
 
         self.tracer = tracer
-        mapper = src_fit.inversion.linear_obj_list[0]
+        mapper = pc_util.source_mapper_from(inversion=src_fit.inversion)
         self._mapper = mapper
         self.source_plane_mesh_grid = mapper.source_plane_mesh_grid
         self.image_plane_mesh_grid = mapper.image_plane_mesh_grid
@@ -334,7 +347,7 @@ class IterFitDpsiSrcInterferometer:
             source_plane_data_grid=source_plane_data_grid,
             source_plane_mesh_grid=self.source_plane_mesh_grid,
             border_relocator=self._border_relocator,
-            adapt_data=None,
+            adapt_data=self.adapt_image,
         )
 
         self._mapper = aa.Mapper(
@@ -413,7 +426,7 @@ class IterFitDpsiSrcInterferometer:
         A = np.hstack(
             [np.asarray(mapper.mapping_matrix), np.asarray(G.todense())]
         )
-        D = np.asarray(A.T @ np.asarray(self.dataset.sparse_operator.dirty_image))
+        D = np.asarray(A.T @ np.asarray(self.lens_subtracted_dirty_image))
 
         return F, D, A
 
@@ -783,11 +796,12 @@ class IterDpsiSrcInvInterferometerAnalysis(af.Analysis):
         preloads: Optional[dict] = None,
         gauge_constraints: bool = True,
         verbose: bool = False,
+        adapt_image=None,
     ):
         """
         Samples the joint source+dpsi pixelization hyper-parameters of the
         visibility-space iterative LM solver, with its Laplace evidence as
-        the likelihood.
+        the likelihood. The inputs are those of `IterFitDpsiSrcInterferometer`.
         """
         self.dataset = dataset
         self.lens_start = lens_start
@@ -796,6 +810,7 @@ class IterDpsiSrcInvInterferometerAnalysis(af.Analysis):
         self.src_image_mesh = src_image_mesh
         self.gauge_constraints = bool(gauge_constraints)
         self.verbose = bool(verbose)
+        self.adapt_image = adapt_image
         if settings_inversion is None:
             self.settings_inversion = aa.Settings(
                 use_positive_only_solver=False,
@@ -816,6 +831,7 @@ class IterDpsiSrcInvInterferometerAnalysis(af.Analysis):
             n_iter=self.n_iter,
             tol=self.tol,
             verbose=self.verbose,
+            adapt_image=self.adapt_image,
             settings_inversion=self.settings_inversion,
             preloads=self.preloads,
         )

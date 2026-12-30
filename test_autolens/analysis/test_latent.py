@@ -895,7 +895,7 @@ def test_analysis_imaging_declares_latent_lens_and_keys_read_config():
 
 
 # ---------------------------------------------------------------------------
-# latent_instance_from: assertions on the NumPy path, skipped under JAX
+# latent_instance_from: assertions are skipped, on NumPy and JAX
 # ---------------------------------------------------------------------------
 
 def _sersic_model_with_assertion():
@@ -904,17 +904,20 @@ def _sersic_model_with_assertion():
     return model
 
 
-def test_latent_instance_from_numpy_checks_assertions():
+def test_latent_instance_from_numpy_skips_assertions():
     model = _sersic_model_with_assertion()
     medians = np.array(model.physical_values_from_prior_medians)
 
-    # sersic_index above effective_radius violates the assertion -> the NumPy
-    # path raises, exactly as the likelihood path does (Fitness -> resample).
+    # sersic_index above effective_radius violates the assertion. The search has
+    # rejected such a sample already, so its latents are computed, as on JAX.
     bad = medians.copy()
     bad[model.paths.index(("effective_radius",))] = 0.1
     bad[model.paths.index(("sersic_index",))] = 4.0
     with pytest.raises(af.exc.FitException):
-        _latent_module.latent_instance_from(model=model, parameters=bad, xp=np)
+        model.instance_from_vector(vector=bad)
+
+    instance = _latent_module.latent_instance_from(model=model, parameters=bad, xp=np)
+    assert instance.sersic_index == pytest.approx(4.0)
 
     good = medians.copy()
     good[model.paths.index(("effective_radius",))] = 4.0
