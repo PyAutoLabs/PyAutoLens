@@ -898,6 +898,7 @@ class Tracer(ABC, ag.OperateImageGalaxies):
         xp=np,
         plane_index: int = -1,
         include_other_planes: bool = True,
+        operated_only: Optional[bool] = None,
     ) -> aa.Array2D:
         """
         Returns the lensed image of a plane or galaxy, where the input image is uniform and interpolated to compute
@@ -946,6 +947,12 @@ class Tracer(ABC, ag.OperateImageGalaxies):
         plane_index
             The index of the plane the image is computed, where the default (-1) computes the image in the last plane
             and therefore the source-plane.
+        include_other_planes
+            If `True`, the emission of all other planes is added to the lensed image.
+        operated_only
+            By default, all light profiles of the other planes are included. If `False`, those which are already
+            operated on (`LightProfileOperated`) are left out, so that the image can be convolved with a PSF. If `True`,
+            only those are included.
 
         Returns
         -------
@@ -973,7 +980,9 @@ class Tracer(ABC, ag.OperateImageGalaxies):
             image = grid.over_sampler.binned_array_2d_from(array=image, xp=xp)
 
         if include_other_planes:
-            image_list = self.image_2d_list_from(grid=grid, xp=xp, operated_only=False)
+            image_list = self.image_2d_list_from(
+                grid=grid, xp=xp, operated_only=operated_only
+            )
 
             if plane_index < 0:
                 plane_index = self.total_planes + plane_index
