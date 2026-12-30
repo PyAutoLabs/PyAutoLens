@@ -320,11 +320,35 @@ SATELLITE_LIGHT = dict(bulge=al.lp.Sersic(centre=(0.5, 0.4), intensity=0.3))
 SATELLITE_MASS = dict(mass=al.mp.IsothermalSph(centre=(0.5, 0.4), einstein_radius=0.2))
 
 
+def satellite_basis_from(profile=None):
+    """
+    A `Basis` is a mass profile by its class, whatever is in it. With a `profile` it has another `Basis` in it.
+    """
+    basis = al.lp_basis.Basis(
+        profile_list=[
+            al.lp.Gaussian(centre=(0.5, 0.4), intensity=0.2, sigma=sigma)
+            for sigma in (0.3, 0.8)
+        ]
+    )
+    if profile is not None:
+        basis = al.lp_basis.Basis(
+            profile_list=[basis, al.lp_basis.Basis(profile_list=[profile])]
+        )
+    return dict(bulge=basis)
+
+
+SATELLITE_LIGHT_AND_MASS = al.lmp.Sersic(
+    centre=(0.5, 0.4), intensity=0.3, mass_to_light_ratio=0.5
+)
+
+
 @pytest.mark.parametrize("kind", ["imaging", "imaging_iterative"])
 @pytest.mark.parametrize(
     "redshift, profiles",
     [
         (0.3, SATELLITE_LIGHT),
+        (0.3, satellite_basis_from()),
+        (0.3, satellite_basis_from(al.lp.SersicSph(centre=(0.5, 0.4)))),
         (0.7, {}),
         # The redshift of the lens apart from rounding, where 0.1 + 0.7 - 0.3 is not 0.5.
         (0.1 + 0.7 - 0.3, SATELLITE_MASS),
@@ -352,10 +376,41 @@ def test__several_lens_galaxies__imaging_fits_of_redshifts_which_do_not_matter(
     assert log_evidence == pytest.approx(log_evidence_one_redshift, rel=1.0e-10)
 
 
+def test__several_lens_galaxies__imaging_fit_with_a_regularized_basis_in_front(
+    datasets,
+):
+    log_evidence_list = [
+        fit_from(
+            "imaging",
+            datasets,
+            lens=al.Galaxies(
+                [
+                    lens_from(),
+                    al.Galaxy(
+                        redshift=redshift,
+                        bulge=lens_with_regularized_basis_from().bulge,
+                    ),
+                ]
+            ),
+        ).log_evidence
+        for redshift in (0.3, 0.5)
+    ]
+
+    assert log_evidence_list[0] == pytest.approx(log_evidence_list[1], rel=1.0e-10)
+
+
 @pytest.mark.parametrize("kind", ["imaging", "imaging_iterative"])
 @pytest.mark.parametrize(
     "redshift, profiles",
-    [(0.3, SATELLITE_MASS), (0.7, SATELLITE_MASS), (0.7, SATELLITE_LIGHT)],
+    [
+        (0.3, SATELLITE_MASS),
+        (0.7, SATELLITE_MASS),
+        (0.7, SATELLITE_LIGHT),
+        (0.3, satellite_basis_from(SATELLITE_MASS["mass"])),
+        (0.3, satellite_basis_from(SATELLITE_LIGHT_AND_MASS)),
+        (0.3, dict(bulge=SATELLITE_LIGHT_AND_MASS)),
+        (0.7, satellite_basis_from()),
+    ],
 )
 def test__several_lens_galaxies__imaging_fits_refuse_more_than_one_lens_plane(
     kind, redshift, profiles, datasets
