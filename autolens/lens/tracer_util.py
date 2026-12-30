@@ -459,9 +459,6 @@ def time_delays_from(
 
     with :math:`D_d, D_s, D_{ds}` the angular diameter distances to the lens, to the source, and from lens to source.
 
-    The deflection angles and potentials of the galaxies of both planes are summed, so the galaxies in the source plane
-    should not have mass. For more than two planes such mass is not included.
-
     **More than two planes**
 
     Every plane which the light crosses adds its own two terms (Schneider, Ehlers & Falco 1992; Petters et al. 2001;
@@ -482,7 +479,7 @@ def time_delays_from(
       defined for a source in the last plane :math:`s`. Its factor is :math:`\tau_{i,s}` whichever plane the source is
       in, because this equals :math:`\tau_{ij}` times the factor which scales the potential to the plane :math:`j`.
 
-    The mass in the plane of the source and behind it does not contribute.
+    For any number of planes, the mass in the plane of the source and behind it does not contribute.
 
     Parameters
     ----------
@@ -544,21 +541,25 @@ def time_delays_from(
         # Time-delay distance in meters: (1+z_l) * Dd * Ds / Dds
         return (1.0 + z_l) * (Dd_kpc * Ds_kpc / Dds_kpc) * kpc_in_m
 
+    planes = planes_from(galaxies=galaxies)
+
     if total_planes == 2 and plane_j == 1:
         D_dt_m = time_delay_distance_in_m_from(
             z_l=plane_redshifts[0], z_s=plane_redshifts[1]
         )
 
-        # Fermat potential (should be in arcsec^2 for this formula)
+        # Fermat potential (should be in arcsec^2 for this formula). Light from the source plane is only deflected by
+        # the first plane. Its mass profiles are summed, which a line-of-sight field does not support and raises for: the
+        # potential of a `LineOfSightPlane`, which includes the field, does not give the delays.
 
-        fermat_potential = ag.LensCalc.from_mass_obj(galaxies).fermat_potential_from(
+        lens_plane = ag.Galaxies(galaxies=list(planes[0]))
+
+        fermat_potential = ag.LensCalc.from_mass_obj(lens_plane).fermat_potential_from(
             grid=grid, xp=xp
         )
 
         # Final time delay in days
         return (D_dt_m / c) * fermat_potential * factor
-
-    planes = planes_from(galaxies=galaxies)
 
     traced_grid_list = traced_grid_2d_list_from(
         planes=planes,

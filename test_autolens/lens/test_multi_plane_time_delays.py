@@ -191,6 +191,67 @@ def test__massless_plane__does_not_change_the_two_plane_delays(redshift, grid):
     assert np.array(delays) == pytest.approx(np.array(expected), rel=1.0e-8)
 
 
+@pytest.mark.parametrize(
+    "grid",
+    [
+        al.Grid2DIrregular(POSITIONS),
+        al.Grid2D.uniform(shape_native=(6, 6), pixel_scales=0.7),
+    ],
+    ids=["irregular", "uniform"],
+)
+def test__mass_of_the_source__does_not_change_the_two_plane_delays(grid):
+    """The light is not deflected in the plane it comes from."""
+    lens = al.Galaxy(
+        redshift=0.5,
+        mass=al.mp.Isothermal(einstein_radius=1.2, ell_comps=(0.1, 0.05)),
+        shear=al.mp.ExternalShear(gamma_1=0.03, gamma_2=-0.02),
+    )
+    mass = al.mp.IsothermalSph(centre=(0.1, -0.05), einstein_radius=0.3)
+    source = al.Galaxy(redshift=2.0, mass=mass)
+
+    expected = np.array(
+        al.Tracer(galaxies=[lens, al.Galaxy(redshift=2.0)]).time_delays_from(grid=grid)
+    )
+
+    two_planes = al.Tracer(galaxies=[source, lens]).time_delays_from(grid=grid)
+    assert np.array_equal(np.array(two_planes), expected)
+
+    three_planes = al.Tracer(
+        galaxies=[lens, al.Galaxy(redshift=1.0), source]
+    ).time_delays_from(grid=grid)
+    assert np.array(two_planes) == pytest.approx(np.array(three_planes), abs=1.0e-8)
+
+
+def test__two_planes_and_a_source_with_mass__equal_the_light_travel_time_in_days():
+    redshifts = [REDSHIFTS[0], REDSHIFTS[-1]]
+
+    tracer = _tracer_from(redshifts=redshifts, masses=MASSES[:1])
+    tracer = al.Tracer(
+        galaxies=[
+            *tracer.galaxies,
+            al.Galaxy(
+                redshift=redshifts[-1],
+                mass=al.mp.PointMass(centre=(0.2, 0.3), einstein_radius=0.3),
+            ),
+        ],
+        cosmology=_cosmology(),
+    )
+    grid = al.Grid2DIrregular(POSITIONS)
+    traced = tracer.traced_grid_2d_list_from(grid=grid)
+
+    expected = [
+        _oracle_days_from(
+            path=[traced[0].array[i], traced[1].array[i]],
+            redshifts=redshifts,
+            masses=MASSES,
+        )
+        for i in range(len(POSITIONS))
+    ]
+    assert np.array(tracer.time_delays_from(grid=grid)) == pytest.approx(
+        np.array(expected), rel=1.0e-7
+    )
+
+
 def test__source_which_is_not_in_the_last_plane__equals_a_two_plane_tracer_of_it():
     """
     The first source of a double source plane lens. Its delays do not depend on its own mass or the source behind it,
