@@ -5,8 +5,9 @@ This module imports ``jax`` at module level. It is only ever imported from insid
 methods, never at ``import autolens``.
 
 Level 0  The step-0 lattice over the field (``lattice``). Its vertices are deflected once per model and the
-         unscaled bound ``E0 = sum_p (eps_p + noise_p)`` is computed for every lattice triangle once per model; per
-         source ``eps_T = r E0 + delta_fp``.
+         unscaled bound ``E0 = sum_p (eps_p + noise_p)`` is computed once per model, for the lattice triangles that
+         the bound of their group of neighbours does not already discard for every source; per source
+         ``eps_T = r E0 + delta_fp``.
 Keep     A triangle is kept if its traced image is non-finite or lies within ``eps_T`` of the source. Two tests
          then discard kept triangles PROVEN to hold no root of the exact model: the singular-centre cut test
          (``cut_exclude``, by the zero-core profile nearest the triangle: SIS, SIE, zero-core dPIE) and the cored
@@ -16,7 +17,9 @@ Compact  The kept triangles are compacted into K static slots (``select_top``, s
          than K kept raises ``search_overflow``: never a silent truncation.
 Levels   ``lax.scan`` over identical shapes: every slot is split into 4 children, the 3 edge midpoints per parent
          are deflected, and keep / cut / compact repeat. The scan stops when the side is at most ``stop_scale``.
-         Most slots are empty, so a level first runs on K // FEW of them, and on all K only if those are too few.
+
+Every source has K slots of its own, but only the occupied ones are evaluated, those of all sources together
+(``pooled``): the cost of a level follows its live cells. The chunking changes no decision.
 
 The proven-faint classes (``faint_cells``, ``faint_core_cells``) prove that every point of a cell has
 ``|mu| < mu_faint``; the finish uses them so that such a cell does not raise the flag.
@@ -36,6 +39,10 @@ EPS = B.EPS
 SQRT3 = B.SQRT3
 N_CUT_PHI = 720
 CUT_BLOCK = 30  # SIE curve blocks of 30 consecutive samples (24 blocks)
+# The cells ``pooled`` evaluates together: (least, per source of the batch, most). On a CPU a few sources rarely fill a
+# large chunk, and chunks up to 64 stay in the cache. On a GPU every chunk has a fixed launch cost (not yet timed).
+CHUNK = {"cpu": (16, 2, 64), "gpu": (64, 16, 2**30)}
+GROUP_MARGIN = 1e-9  # rounding allowance of the lattice's group bounds
 
 # ============================================================================ slot rules
 _SLOTS_128 = dict(K=128, K_newton=32, cut_C=128, cut_Cr=256, faint_C=128)
@@ -81,11 +88,61 @@ def slot_rule_p7_fallback(scale, n_edpie):
     )
 
 
-# A level first runs on K // FEW slots, and on all K only if those are too few for a source. Ordinary models have 3 to
-# 30 live cells of 128.
-FEW = 4
-
 SLOT_RULES = {"R7": slot_rule_p7, "R7B": slot_rule_p7_fallback}
+
+
+# ============================================================================ live cells only
+def take(tree, ix):
+    """The entries ix (S,C) of every array (S,N,...) of a pytree, source by source: (S,C,...)."""
+    return jax.tree_util.tree_map(lambda a: jax.vmap(lambda x, i: x[i])(a, ix), tree)
+
+
+def scatter(mask, ix, N):
+    """(S,N) bool: the mask (S,C) put back at the entries ix (S,C) it was taken from, False elsewhere."""
+    return jax.vmap(lambda m, i: jnp.zeros((N,), bool).at[i].max(m))(mask, ix)
+
+
+def chunk_size(n_sources):
+    """The cells ``pooled`` evaluates together for a batch of n_sources sources. It sets the speed only."""
+    least, per_source, most = CHUNK.get(jax.default_backend(), CHUNK["gpu"])
+    return min(max(least, per_source * n_sources), most)
+
+
+def pooled(fn, mask, cells, sources, chunk=None):
+    """
+    ``fn`` on the cells where mask (S,N) is set, and on no others: zeros (False) elsewhere.
+
+    cells: pytree of arrays (S,N,...); sources: pytree of arrays (S,...). ``fn(cells, sources)`` gets the arrays of P
+    cells and of the source each belongs to (leading axis P) and returns a pytree of arrays (P,...), one cell
+    independent of another. The masked cells of all sources are taken P = chunk (default ``chunk_size(S)``) at a time
+    by a ``lax.while_loop``: static shapes, and a cost that follows the number of masked cells. Under ``jax.vmap`` it
+    runs until the batch's fullest model is done. Not differentiable in reverse mode: stop-gradient the inputs.
+    """
+    S, N = mask.shape
+    M = S * N
+    P = min(chunk or chunk_size(S), M)
+    flat = jax.tree_util.tree_map(lambda a: a.reshape((M,) + a.shape[2:]), cells)
+    n = mask.sum()
+    order = jnp.nonzero(mask.reshape(-1), size=M + P, fill_value=M)[0]
+
+    def run(i):
+        ix = lax.dynamic_slice(order, (i,), (P,))
+        j = jnp.minimum(ix, M - 1)  # the last chunk's spare entries: computed, then dropped
+        at = lambda tree, k: jax.tree_util.tree_map(lambda a: a[k], tree)
+        return ix, fn(at(flat, j), at(sources, j // N))
+
+    def body(c):
+        i, out = c
+        ix, res = run(i)
+        return i + P, jax.tree_util.tree_map(
+            lambda o, r: o.at[ix].set(r, mode="drop"), out, res
+        )
+
+    start = jnp.zeros((), n.dtype)
+    shapes = jax.eval_shape(lambda i: run(i)[1], start)
+    out = jax.tree_util.tree_map(lambda a: jnp.zeros((M,) + a.shape[1:], a.dtype), shapes)
+    _, out = lax.while_loop(lambda c: c[0] < n, body, (start, out))
+    return jax.tree_util.tree_map(lambda a: a.reshape((S, N) + a.shape[1:]), out)
 
 
 # ============================================================================ geometry
@@ -387,61 +444,55 @@ def cut_exclude(
     return fin & ex
 
 
-def compacted_cut(
-    plan, params, sing, sel, V, T, g, s, beta, ratio, dfp, tr, nr, keep, slots=None
-):
+def compacted_cut(plan, params, sing, V, T, s, betas, ratios, dfps, tr, nr, keep):
     """
-    (cut (M,) bool, cut_overflow bool, n_candidates int) for cells V/T (M,3,2) with keep mask (M,).
+    (cut (S,M) bool, cut_overflow (S,) bool, n_candidates (S,) int) for the cells V/T (S,M,3,2) of S sources with
+    keep mask (S,M).
 
-    Two compactions: (1) the kept cells (at most cut_Cr) are gathered into static slots and get the radial tests
-    (SIS, zero-core dPIE, and for SIE-coded cells the radial pre-test); (2) of those, the SIE-coded cells not yet
+    Two compactions per source: (1) the kept cells (at most cut_Cr) are gathered into static slots and get the radial
+    tests (SIS, zero-core dPIE, and for SIE-coded cells the radial pre-test); (2) of those, the SIE-coded cells not yet
     excluded (at most cut_C, nearest to their centre first) get the directional SIE test. Results are scattered
     back. More than cut_Cr kept cells or more than cut_C SIE candidates sets cut_overflow (the untested cells stay
-    kept, which is sound; reported, not part of the flag). ``slots`` replaces cut_Cr.
+    kept, which is sound; reported, not part of the flag). The occupied slots of all sources are tested together
+    (``pooled``).
     """
-    M = keep.shape[0]
-    Cr = min(slots or plan.cut_Cr or plan.K, M)
+    S, M = keep.shape
+    Cr = min(plan.cut_Cr or plan.K, M)
     vr, ir = lax.top_k(jnp.where(keep, 0.0, -jnp.inf), Cr)
     vR = jnp.isfinite(vr)
-    gat = lambda d_, ix: {k_: v_[ix] for k_, v_ in d_.items() if k_ != "excl"}
-    selR = gat(sel, ir)
-    VR, TR, gR, trR, nrR = V[ir], T[ir], g[ir], tr[ir], nr[ir]
-    cutR = (
-        cut_exclude(params, sing, selR, VR, TR, gR, s, beta, ratio, dfp, trR, nrR, skip_sie=True)
-        & vR
-    )
-    ovf = keep.sum() > Cr
-    n_cand = keep.sum()
+    cells = take(dict(V=V, T=T, tr=tr, nr=nr), ir)
+    sources = dict(beta=betas, ratio=ratios, dfp=dfps)
+
+    def test(**kwargs):
+        def one(c, q):
+            c = jax.tree_util.tree_map(lambda a: a[None], c)
+            g = c["V"].mean(1)
+            sel = sing_select(sing, g)
+            cut = cut_exclude(
+                params, sing, sel, c["V"], c["T"], g, s, q["beta"], q["ratio"], q["dfp"], c["tr"], c["nr"], **kwargs
+            )
+            cf = jnp.where(jnp.isfinite(sel["c"]), sel["c"], 0.0)
+            dist = jnp.sqrt(((g - cf) ** 2).sum(-1))
+            sie = sel["ok"] & ((sel["code"] == 1) | (sel["code"] == 3))
+            return dict(cut=cut[0], dist=dist[0], sie=sie[0])
+
+        return jax.vmap(one)
+
+    first = pooled(test(skip_sie=True), vR, cells, sources)
+    cutR = first["cut"]
+    n_cand = keep.sum(1)
+    ovf = n_cand > Cr
     if sing["n"]["sie"]:
         C = min(plan.cut_C, Cr)
-        cf = jnp.where(jnp.isfinite(selR["c"]), selR["c"], 0.0)
-        dist = jnp.sqrt(((gR - cf) ** 2).sum(-1))
-        cand = vR & selR["ok"] & ((selR["code"] == 1) | (selR["code"] == 3)) & ~cutR
-        vals, ic = lax.top_k(-jnp.where(cand, dist, jnp.inf), C)
-        vC = jnp.isfinite(vals)
-        cutC = (
-            cut_exclude(
-                params,
-                sing,
-                gat(selR, ic),
-                VR[ic],
-                TR[ic],
-                gR[ic],
-                s,
-                beta,
-                ratio,
-                dfp,
-                trR[ic],
-                nrR[ic],
-                sie_refine=plan.sie_refine,
-            )
-            & vC
-        )
-        cutR = cutR | jnp.zeros((Cr,), bool).at[ic].max(cutC)
-        ovf = ovf | (cand.sum() > C)
-        n_cand = cand.sum()
-    cut = jnp.zeros((M,), bool).at[ir].max(cutR)
-    return cut & keep, ovf, n_cand
+        cand = vR & first["sie"] & ~cutR
+        vals, ic = lax.top_k(-jnp.where(cand, first["dist"], jnp.inf), C)
+        cutC = pooled(
+            test(sie_refine=plan.sie_refine), jnp.isfinite(vals), take(cells, ic), sources
+        )["cut"]
+        cutR = cutR | scatter(cutC, ic, Cr)
+        n_cand = cand.sum(1)
+        ovf = ovf | (n_cand > C)
+    return scatter(cutR, ir, M) & keep, ovf, n_cand
 
 
 # ============================================================================ proven-faint cells, zero-core class
@@ -564,7 +615,6 @@ def core_select(core, g):
         "c": core["C"][j],
         "ok": jnp.isfinite(jnp.min(d, axis=1)),
         "excl": excl,
-        "dist": jnp.min(d, axis=1),
     }
 
 
@@ -744,36 +794,42 @@ def core_cut_exclude(params, bounds, core, V, T, s, beta, ratio, dfp):
     return fin & ex
 
 
-def keep_rule_core_cut(
-    plan, params, bounds, sing, core, V, T, s, beta, ratio, dfp, keep, slots=None
-):
+def centre_distance(params, g):
+    """(N,) distance of each centroid g (N,2) from the nearest candidate centre of ``singular_setup`` (SIS, SIE,
+    zero-core dPIE) or ``core_setup`` (cored dPIE, small-core piece of an elliptical dPIE); inf if there is none."""
+    cs = [params[f]["c"] for f in ("sis", "sie", "dpie")]
+    p = params.get("pie")
+    if p is not None and p["amp"].shape[0]:
+        cs.append(jnp.where((p["amp"] > 0)[:, None], p["c"], jnp.inf))
+    C = jnp.concatenate(cs)
+    d2 = ((g[None] - C[:, None]) ** 2).sum(-1)
+    return jnp.sqrt(jnp.min(d2, axis=0, initial=jnp.inf))
+
+
+def keep_rule_core_cut(plan, params, bounds, core, V, T, s, betas, ratios, dfps, near, keep):
     """
-    The keep rule's cored test: at most faint_C kept cells nearest a candidate centre (zero-core or cored) are
-    gathered and the cored radial test (core_cut_exclude) runs on them. Returns (discard (M,) bool, n_core_cut).
-    Untested cells are not discarded. ``slots`` replaces faint_C.
+    The keep rule's cored test, for the cells V/T (S,M,3,2) of S sources: at most faint_C kept cells per source,
+    nearest a candidate centre (``near`` (S,M), ``centre_distance``), are gathered and the cored radial test
+    (core_cut_exclude) runs on them. Returns (discard (S,M) bool, n_core_cut (S,)). Untested cells are not discarded.
     """
-    M = keep.shape[0]
-    Cf = min(slots or plan.faint_C or 4 * plan.K, M)
-    g = V.mean(1)
+    M = keep.shape[1]
+    Cf = min(plan.faint_C or 4 * plan.K, M)
     R = s / SQRT3
-    cand_d = jnp.full((M,), jnp.inf)
-    if core is not None:
-        cand_d = jnp.minimum(cand_d, core_select(core, g)["dist"])
-    if sing is not None:
-        ds = jnp.sqrt(((g[:, None, :] - sing["C"][None]) ** 2).sum(-1))
-        cand_d = jnp.minimum(cand_d, jnp.where(jnp.isfinite(ds), ds, jnp.inf).min(1))
-    pr = jnp.where(keep & jnp.isfinite(cand_d), -(cand_d - R), -jnp.inf)
+    pr = jnp.where(keep & jnp.isfinite(near), -(near - R), -jnp.inf)
     vals, ix = lax.top_k(pr, Cf)
-    vF = jnp.isfinite(vals)
-    Vg, Tg = V[ix], T[ix]
-    disc = jnp.zeros((Cf,), bool)
-    ncut = jnp.int32(0)
-    if core is not None:
-        cc = core_cut_exclude(params, bounds, core, Vg, Tg, s, beta, ratio, dfp) & vF
-        disc = disc | cc
-        ncut = cc.sum()
-    out = jnp.zeros((M,), bool).at[ix].max(disc & vF)
-    return out & keep, ncut
+
+    def one(c, q):
+        return core_cut_exclude(
+            params, bounds, core, c["V"][None], c["T"][None], s, q["beta"], q["ratio"], q["dfp"]
+        )[0]
+
+    disc = pooled(
+        jax.vmap(one),
+        jnp.isfinite(vals),
+        take(dict(V=V, T=T), ix),
+        dict(beta=betas, ratio=ratios, dfp=dfps),
+    )
+    return scatter(disc, ix, M) & keep, disc.sum(1)
 
 
 def keep_cells(plan, params, bounds, sing, core, V, s, beta, ratio, dfp):
@@ -803,10 +859,19 @@ def keep_cells(plan, params, bounds, sing, core, V, s, beta, ratio, dfp):
     return keep
 
 
-def children_of(V):
-    """(4N,3,2): the 4 children of each cell V (N,3,2), in the order of a search level."""
+def midpoints_of(V):
+    """(N,3,2): the edge midpoints ab, bc, ca of each cell V (N,3,2)."""
+    return (V + jnp.roll(V, -1, axis=1)) / 2
+
+
+def children_of(V, mids=None):
+    """
+    (4N,3,2): the 4 children of each cell V (N,3,2), in the order of a search level (the first child of every cell,
+    then the second, ...). mids: the values at the edge midpoints (N,3,2), for vertex values V that are not positions.
+    """
+    mids = midpoints_of(V) if mids is None else mids
     a, b, c = V[:, 0], V[:, 1], V[:, 2]
-    mab, mbc, mca = (a + b) / 2, (b + c) / 2, (c + a) / 2
+    mab, mbc, mca = mids[:, 0], mids[:, 1], mids[:, 2]
     return jnp.concatenate(
         [
             jnp.stack(q, 1)
@@ -818,194 +883,161 @@ def children_of(V):
 # ============================================================================ the search, one model, many sources
 def search(plan, params, bounds, betas, ratios, finish_fn):
     """
-    The level scan for one model (params already stop-gradiented) and the sources betas (S,2), ratios (S,), vmapped
-    over the sources. ``finish_fn(beta, ratio, V, valid, dfp)`` runs the finish on the K_newton cells selected per
-    source and returns its output dict. Returns the per-source output dict (leading axis S).
+    The level scan for one model and the sources betas (S,2), ratios (S,), all stop-gradiented.
+    ``finish_fn(V, valid, dfp)`` runs the finish on the K_newton cells selected per source, V (S,K_newton,3,2), valid
+    (S,K_newton), dfp (S,), and returns its output dict. Returns the per-source output dict (leading axis S).
+
+    Every source has K slots of its own. The mass profiles are evaluated only at the occupied ones, the slots of all
+    sources together (``pooled``): a level costs what its live cells cost, not S x K.
     """
     K = plan.K
+    S = betas.shape[0]
     verts = jnp.asarray(plan.verts_np)
     idx = jnp.asarray(plan.idx_np)
     V0 = jnp.asarray(plan.V0_np)
-    g0 = V0.mean(1)
     side0 = plan.side0
     # ---- once per model
     A0 = deflections(params, verts)  # (Nv, 2)
     sing = singular_setup(params, bounds)
-    if sing is not None:
-        sel0 = sing_select(sing, g0)
-        tot0, nz0, tr0, nr0 = bounds.eps_parts(params, g0, V0, side0, excl=sel0["excl"])
-    else:
-        tot0, nz0 = bounds.eps_parts(params, g0, V0, side0)
-    E0 = tot0 + nz0
-    sides = jnp.asarray(plan.sides[1:])
-    n_prof = plan.n_profiles
     core = core_setup(params)
-    p6 = core is not None
 
-    K_few = max(K // FEW, 1)
+    def eps_of(V, s):
+        """Per cell V (N,3,2) of side s: the unscaled bound E, its parts tr, nr without the zero-core profile nearest
+        the cell (0 if the model has none), and near, the distance to the nearest candidate centre."""
+        g = V.mean(1)
+        if sing is None:
+            tot, nz = bounds.eps_parts(params, g, V, s)
+            tr, nr = jnp.zeros_like(tot), jnp.zeros_like(nz)
+        else:
+            tot, nz, tr, nr = bounds.eps_parts(
+                params, g, V, s, excl=sing_select(sing, g)["excl"]
+            )
+        return dict(E=tot + nz, tr=tr, nr=nr, near=centre_distance(params, g))
 
-    def per_source(beta_live, ratio_live):
-        # the search only chooses cells, so it carries no derivative; the finish takes the live beta and ratio
-        beta, ratio = lax.stop_gradient(beta_live), lax.stop_gradient(ratio_live)
-        dfp = bounds.delta_fp(params, plan.half, ratio, n_prof)
-        T0 = (verts - ratio * A0)[idx]  # (N0,3,2)
-        eps0 = ratio * E0 + dfp
-        dist0 = tri_distance(T0, beta)
-        fin0 = jnp.all(jnp.isfinite(T0.reshape(T0.shape[0], -1)), 1)
-        keep0 = (~fin0) | ~(dist0 > eps0)  # a NaN eps keeps the triangle
-        score0 = jnp.where(fin0 & jnp.isfinite(eps0), dist0 / eps0, -1.0)
+    sides = jnp.asarray(plan.sides[1:])
+    dfps = jax.vmap(lambda r: bounds.delta_fp(params, plan.half, r, plan.n_profiles))(ratios)
+    sources = dict(beta=betas, ratio=ratios, dfp=dfps)
+    select = jax.vmap(select_top, (0, 0, None))
+
+    def keep_test(T, beta, eps):
+        """(keep, score) of the traced cells T (N,3,2): kept unless further than eps from the source."""
+        dist = tri_distance(T, beta)
+        fin = jnp.all(jnp.isfinite(T.reshape(T.shape[0], -1)), 1)
+        keep = (~fin) | ~(dist > eps)  # a NaN eps keeps the triangle
+        return keep, jnp.where(fin & jnp.isfinite(eps), dist / eps, -1.0)
+
+    def exclude(V, T, s, tr, nr, near, keep):
+        """The cut and cored tests on the kept cells of a level: (keep, cut, cut_overflow, n_cand, n_core_cut)."""
         if sing is not None:
-            cut0, covf0, ncand0 = compacted_cut(
-                plan, params, sing, sel0, V0, T0, g0, side0, beta, ratio, dfp, tr0, nr0, keep0
+            cut, covf, ncand = compacted_cut(
+                plan, params, sing, V, T, s, betas, ratios, dfps, tr, nr, keep
             )
         else:
-            cut0, covf0, ncand0 = jnp.zeros_like(keep0), jnp.zeros((), bool), jnp.int32(0)
-        ncut0 = cut0.sum()
-        keep0 = keep0 & ~cut0
-        if p6:
-            dsc0, ncc0 = keep_rule_core_cut(
-                plan, params, bounds, sing, core, V0, T0, side0, beta, ratio, dfp, keep0
+            cut, covf, ncand = jnp.zeros_like(keep), jnp.zeros(S, bool), jnp.zeros(S, jnp.int32)
+        keep = keep & ~cut
+        ncc = jnp.zeros(S, jnp.int32)
+        if core is not None:
+            disc, ncc = keep_rule_core_cut(
+                plan, params, bounds, core, V, T, s, betas, ratios, dfps, near, keep
             )
-            keep0 = keep0 & ~dsc0
-        else:
-            ncc0 = jnp.int32(0)
-        nfk0 = jnp.int32(0)
-        ind, valid, npass, ovf = select_top(keep0, score0, K)
-        carry = (
-            V0[ind],
-            T0[ind],
-            valid,
-            ovf,
-            npass,
-            jnp.int32(0),
-            score0[ind],
-            cut0[ind],
-            covf0,
-            ncand0,
+            keep = keep & ~disc
+        return keep, cut, covf, ncand, ncc
+
+    # ---- level 0
+    T0 = jax.vmap(lambda r: (verts - r * A0)[idx])(ratios)  # (S,N0,3,2)
+    keep_of = lambda E: jax.vmap(
+        lambda T, q: keep_test(T, q["beta"], q["ratio"] * E + q["dfp"])
+    )(T0, sources)
+    # the bound of each group of neighbouring triangles is at least that of its triangles: one it discards for every
+    # source is discarded by its own bound too, which is evaluated only for the others
+    tot, nz = bounds.eps_parts(
+        params, jnp.asarray(plan.group_g), None, side0, spread=plan.group_spread
+    )
+    E_group = (tot + nz) * (1 + GROUP_MARGIN)
+    candidate = jnp.any(keep_of(E_group[jnp.asarray(plan.group_of)])[0], axis=0)
+    lat = pooled(
+        lambda V, _: eps_of(V, side0), candidate[None], V0[None], betas[:1], 4 * chunk_size(S)
+    )
+    keep0, score0 = keep_of(lat.pop("E")[0])
+    V0s, tr0, nr0, near0 = (
+        jnp.broadcast_to(a, (S,) + a.shape)
+        for a in (V0, *(lat[k][0] for k in ("tr", "nr", "near")))
+    )
+    keep0, cut0, covf0, ncand0, ncc0 = exclude(
+        V0s, T0, side0, tr0, nr0, near0, keep0 & candidate
+    )
+    ind, valid, npass, ovf = select(keep0, score0, K)
+    carry = (
+        *take((V0s, T0), ind),
+        valid,
+        ovf,
+        npass,
+        jnp.zeros(S, jnp.int32),
+        *take((score0, cut0), ind),
+        covf0,
+        ncand0,
+    )
+
+    def split(c, q, s):
+        """Trace and test the 4 children of each live cell c["V"], c["T"] (P,3,2) of the sources q."""
+        P = c["V"].shape[0]
+        mids = midpoints_of(c["V"])
+        alpha = deflections(params, mids.reshape(-1, 2)).reshape(P, 3, 2)
+        Tm = mids - q["ratio"][:, None, None] * alpha
+        V, T = children_of(c["V"], mids), children_of(c["T"], Tm)
+        out = eps_of(V, s)
+        beta, ratio, dfp = (jnp.concatenate([q[k]] * 4) for k in ("beta", "ratio", "dfp"))
+        keep, score = jax.vmap(lambda t, b, e: keep_test(t[None], b, e[None]))(
+            T, beta, ratio * out.pop("E") + dfp
         )
+        out |= dict(keep=keep[:, 0], score=score[:, 0])
+        return {k: v.reshape(4, P).T for k, v in out.items()} | {"Tm": Tm}
 
-        def level_of(carry, s, n):
-            """
-            One level on n slots: ``(the next carry, the level's counts), short``. The live cells come first, so
-            with n < K the result is that of all K slots unless ``short``: more than n cells were live, or more
-            than n of their children reached the tests beside a galaxy centre.
-            """
-            slots = None if n == K else n
-            V, T, valid, ovf, npass_max, n_ovf_levels, _, _, covf, ncand_max = carry
-            short = valid.sum() > n
-            V, T, valid = V[:n], T[:n], valid[:n]
-            a, b, c = V[:, 0], V[:, 1], V[:, 2]
-            mids = jnp.concatenate([(a + b) / 2, (b + c) / 2, (c + a) / 2])  # (3n, 2)
-            Tm = mids - ratio * deflections(params, mids)
-            tab, tbc, tca = Tm[:n], Tm[n : 2 * n], Tm[2 * n :]
-            ta, tb, tc = T[:, 0], T[:, 1], T[:, 2]
-            mab, mbc, mca = mids[:n], mids[n : 2 * n], mids[2 * n :]
-            CV = jnp.concatenate(
-                [
-                    jnp.stack(q, 1)
-                    for q in ([a, mab, mca], [mab, b, mbc], [mca, mbc, c], [mab, mbc, mca])
-                ]
-            )
-            CT = jnp.concatenate(
-                [
-                    jnp.stack(q, 1)
-                    for q in ([ta, tab, tca], [tab, tb, tbc], [tca, tbc, tc], [tab, tbc, tca])
-                ]
-            )
-            cvalid = jnp.tile(valid, 4)
-            gC = CV.mean(1)
-            if sing is not None:
-                sel = sing_select(sing, gC)
-                tot, nz, tr, nr = bounds.eps_parts(params, gC, CV, s, excl=sel["excl"])
-            else:
-                tot, nz = bounds.eps_parts(params, gC, CV, s)
-            eps = ratio * (tot + nz) + dfp
-            dist = tri_distance(CT, beta)
-            fin = jnp.all(jnp.isfinite(CT.reshape(CT.shape[0], -1)), 1)
-            keep = cvalid & ((~fin) | ~(dist > eps))
-            short = short | (keep.sum() > n)
-            score = jnp.where(fin & jnp.isfinite(eps), dist / eps, -1.0)
-            if sing is not None:
-                cut, co, nc = compacted_cut(
-                    plan, params, sing, sel, CV, CT, gC, s, beta, ratio, dfp, tr, nr, keep, slots
-                )
-            else:
-                cut, co, nc = jnp.zeros_like(keep), jnp.zeros((), bool), jnp.int32(0)
-            keep = keep & ~cut
-            if p6:
-                dsc, ncc = keep_rule_core_cut(
-                    plan, params, bounds, sing, core, CV, CT, s, beta, ratio, dfp, keep, slots
-                )
-                keep = keep & ~dsc
-            else:
-                ncc = jnp.int32(0)
-            nfk = jnp.int32(0)
-            ind, v2, npass, o2 = select_top(keep, score, K)
-            out = (
-                CV[ind],
-                CT[ind],
-                v2,
-                ovf | o2,
-                jnp.maximum(npass_max, npass),
-                n_ovf_levels + o2.astype(jnp.int32),
-                score[ind],
-                cut[ind],
-                covf | co,
-                jnp.maximum(ncand_max, nc),
-            )
-            return (out, (npass, cut.sum(), ncc, nfk)), short
-
-        def level(carry, s):
-            # A loop of at most one pass, not a ``lax.cond``: under ``vmap`` a cond runs both branches for every
-            # model, but this loop runs only if K_few slots are short for some model of the batch. The pass
-            # replaces the cells it read, or XLA would see that it never changes and move it in front of the loop.
-            def all_slots(state):
-                _, cells, _ = state
-                out, _ = level_of(cells, s, K)
-                return jnp.zeros((), bool), out[0], out
-
-            out, short = level_of(carry, s, K_few)
-            state = (short & (K_few < K), carry, out)
-            return lax.while_loop(lambda state: state[0], all_slots, state)[2]
-
-        carry, ys = lax.scan(level, carry, sides)
-        V, T, valid, ovf, npass_max, n_ovf_levels, fscore, fcut, cut_ovf, ncand_max = carry
-        npass_levels, ncut_levels, ncc_l, nfk_l = ys
-        extra = {
-            "n_core_cut_levels": jnp.concatenate(
-                [jnp.asarray(ncc0, jnp.int32)[None], ncc_l.astype(jnp.int32)]
-            ),
-            "n_faint_keep_levels": jnp.concatenate(
-                [jnp.asarray(nfk0, jnp.int32)[None], nfk_l.astype(jnp.int32)]
-            ),
-        }
-        npass_levels = jnp.concatenate([npass[None], npass_levels])
-        ncut_levels = jnp.concatenate([ncut0[None], ncut_levels])
-        # cells the finish must resolve: valid and not proven empty
-        need = valid & ~fcut
-        n_need = need.sum()
-        indn, vn, _, novf = select_top(need, fscore, plan.K_newton)
-        fin_out = finish_fn(beta_live, ratio_live, V[indn], vn, dfp)
-        return (
-            fin_out
-            | extra
-            | {
-                "overflow": ovf | novf,
-                "newton_overflow": novf,
-                "search_overflow": ovf,
-                "cut_overflow": cut_ovf,
-                "n_cut_cand_max": ncand_max,
-                "n_kept_final": valid.sum(),
-                "n_need_newton": n_need,
-                "n_cut_final": (valid & fcut).sum(),
-                "n_pass_levels": npass_levels,
-                "n_cut_levels": ncut_levels,
-                "n_pass_max": npass_max,
-                "n_overflow_levels": n_ovf_levels,
-                "final_V": V,
-                "final_valid": valid,
-                "final_cut": valid & fcut,
-            }
+    def level(carry, s):
+        V, T, valid, ovf, npass_max, n_ovf_levels, _, _, covf, ncand_max = carry
+        t = pooled(lambda c, q: split(c, q, s), valid, dict(V=V, T=T), sources)
+        CV, CT = jax.vmap(children_of)(V), jax.vmap(children_of)(T, t.pop("Tm"))
+        t = {k: v.swapaxes(1, 2).reshape(S, 4 * K) for k, v in t.items()}  # the order of children_of
+        keep, cut, co, nc, ncc = exclude(CV, CT, s, t["tr"], t["nr"], t["near"], t["keep"])
+        ind, v2, npass, o2 = select(keep, t["score"], K)
+        out = (
+            *take((CV, CT), ind),
+            v2,
+            ovf | o2,
+            jnp.maximum(npass_max, npass),
+            n_ovf_levels + o2.astype(jnp.int32),
+            *take((t["score"], cut), ind),
+            covf | co,
+            jnp.maximum(ncand_max, nc),
         )
+        return out, (npass, cut.sum(1), ncc)
 
-    return jax.vmap(per_source)(betas, ratios)
+    carry, ys = lax.scan(level, carry, sides)
+    V, T, valid, ovf, npass_max, n_ovf_levels, fscore, fcut, cut_ovf, ncand_max = carry
+    # the diagnostics of level 0, then of every other level: (S, n_levels)
+    npass_levels, ncut_levels, ncc_levels = (
+        jnp.concatenate([first[None], rest]).T
+        for first, rest in zip((npass, cut0.sum(1), ncc0), ys)
+    )
+    # cells the finish must resolve: valid and not proven empty
+    need = valid & ~fcut
+    indn, vn, _, novf = select(need, fscore, plan.K_newton)
+    return finish_fn(take(V, indn), vn, dfps) | {
+        "n_core_cut_levels": ncc_levels.astype(jnp.int32),
+        "n_faint_keep_levels": jnp.zeros_like(ncc_levels, jnp.int32),
+        "overflow": ovf | novf,
+        "newton_overflow": novf,
+        "search_overflow": ovf,
+        "cut_overflow": cut_ovf,
+        "n_cut_cand_max": ncand_max,
+        "n_kept_final": valid.sum(1),
+        "n_need_newton": need.sum(1),
+        "n_cut_final": (valid & fcut).sum(1),
+        "n_pass_levels": npass_levels,
+        "n_cut_levels": ncut_levels,
+        "n_pass_max": npass_max,
+        "n_overflow_levels": n_ovf_levels,
+        "final_V": V,
+        "final_valid": valid,
+        "final_cut": valid & fcut,
+    }

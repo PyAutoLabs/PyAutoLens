@@ -129,3 +129,15 @@ def test__assert_covers__removed_triangle_is_uncovered(centre, half, scale):
         nearest = np.argmin(np.sum((V.mean(axis=1) - point) ** 2, axis=1))
         with pytest.raises(AssertionError, match="does not cover the field box"):
             L.assert_covers(np.delete(V, nearest, axis=0), centre, half)
+
+
+def test__groups_hold_every_triangle_within_their_spread():
+    V, side = L.lattice((-19.5, 5.5), (30.0, 40.0), 2.0)[2:4]
+
+    centres, group_of, spread = L.groups(V, 2.0 * side)
+
+    assert group_of.shape == (len(V),)
+    assert np.array_equal(np.unique(group_of), np.arange(len(centres)))
+    assert len(centres) < len(V) / 5
+    distance = np.hypot(*(V.mean(1) - centres[group_of]).T)
+    assert distance.max() <= spread < 2.0 * side

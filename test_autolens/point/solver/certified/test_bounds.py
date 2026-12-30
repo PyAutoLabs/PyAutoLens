@@ -230,6 +230,43 @@ def test__keep_bound_holds_on_random_triangles(keep_bound_results, tag):
     assert violations == 0
 
 
+def test__bound_of_a_group_is_at_least_that_of_every_triangle_in_it(bounds):
+    """
+    ``spread``: the bound at a group's centre, its distance ranges widened by the group's radius, is at least the bound
+    of each triangle of the group, for every family and for groups that hold the profile's centre. The search drops a
+    group's triangles on the strength of it.
+    """
+    rng = np.random.default_rng(20261229)
+    eps = jax.jit(
+        lambda params, g, s, spread: bounds.eps_parts(
+            params, g, None, s, spread=spread
+        ),
+        static_argnums=3,
+    )
+    n_groups, n_members, side = 300, 40, 2.0
+
+    for _ in range(2):
+        for tag, profile, _unused in _profile_cases(rng):
+            params, _structure = _params([profile])
+            c = np.asarray(profile.centre, float)
+            for spread in (0.5, 5.0):
+                r = 10 ** rng.uniform(-2, 2, n_groups)
+                t = rng.uniform(0, 2 * np.pi, n_groups)
+                centre = c + r[:, None] * np.stack([np.sin(t), np.cos(t)], 1)
+                # members up to the group's radius, half of them on it
+                r = spread * np.minimum(rng.uniform(0, 2, (n_groups, n_members)), 1.0)
+                t = rng.uniform(0, 2 * np.pi, (n_groups, n_members))
+                g = centre[:, None] + r[..., None] * np.stack([np.sin(t), np.cos(t)], 2)
+
+                group = sum(np.asarray(e) for e in eps(params, centre, side, spread))
+                own = sum(
+                    np.asarray(e) for e in eps(params, g.reshape(-1, 2), side, 0.0)
+                ).reshape(n_groups, n_members)
+
+                assert np.all(np.isfinite(group)), tag
+                assert np.all(own <= group[:, None] * (1 + SE.GROUP_MARGIN)), tag
+
+
 # ------------------------------------------------------------------ cut test and faint class
 def _cluster_profiles(rng):
     """The project's cut-test model: cored dPIE host + shear, 2 zero-core dPIEs, an SIS and an SIE member, and a

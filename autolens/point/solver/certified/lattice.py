@@ -147,3 +147,18 @@ def lattice(centre: Tuple[float, float], half: Tuple[float, float], scale: float
             arr.setflags(write=False)
         return verts, idx, V, float(tris.side_length), n_pts
     raise err
+
+
+def groups(V, width):
+    """
+    The lattice triangles V (N,3,2) grouped by the square of side ``width`` that holds their centroid: the centres
+    (G,2) of the groups, the group (N,) of each triangle, and the largest distance of a centroid from its group's
+    centre (with a rounding allowance).
+    """
+    g = V.mean(1)
+    _, group_of = np.unique(np.floor(g / width), axis=0, return_inverse=True)
+    group_of = group_of.reshape(-1)
+    centre = np.stack([np.bincount(group_of, g[:, i]) for i in (0, 1)], 1)
+    centre /= np.bincount(group_of)[:, None]
+    spread = np.hypot(*(g - centre[group_of]).T).max()
+    return centre, group_of, float(spread) * (1 + 1e-9) + 1e-12

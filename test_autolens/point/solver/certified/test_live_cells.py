@@ -1,8 +1,8 @@
 """
-A level of the certified search runs on a few slots first, and on all of them only if a source has more live cells.
+The search evaluates only its live cells: ``pooled`` gives every masked cell the value a direct evaluation gives it, and
+the lattice's group bounds drop no triangle its own bound would keep.
 
-``search.FEW`` divides the slots. With 1 the first run already uses all of them, as before the change. With 64 it uses
-2 of 128, so that most levels need the second run. Every setting must give the same answer.
+``search.CHUNK`` cells are evaluated together. It sets the speed only: every setting must give the same answer.
 """
 
 import numpy as np
@@ -13,15 +13,83 @@ jax.config.update("jax_enable_x64", True)
 import jax.numpy as jnp
 
 import autolens as al
-from autolens.point.solver.certified import adapters
-from autolens.point.solver.certified import search
+from autolens.point.solver.certified import adapters as AD
+from autolens.point.solver.certified import search as SE
 
 from test_autolens.point.solver.certified.helpers import (
     load_problem,
     tracer_from_record,
 )
 
-DEFAULT = search.FEW
+N_SOURCES, N_CELLS = 3, 11
+
+
+def _square(cells, sources):
+    return {
+        "value": cells["x"] ** 2 + sources[:, None],
+        "large": cells["x"][:, 0] > 5.0,
+    }
+
+
+@pytest.mark.parametrize("chunk", [1, 4, 100])
+@pytest.mark.parametrize("n_masked", [0, 1, 4, 20, N_SOURCES * N_CELLS])
+def test__pooled_evaluates_the_masked_cells_and_leaves_zeros_elsewhere(chunk, n_masked):
+    rng = np.random.default_rng(n_masked)
+    mask = rng.permutation(np.arange(N_SOURCES * N_CELLS) < n_masked)
+    mask = mask.reshape(N_SOURCES, N_CELLS)
+    x = rng.uniform(1.0, 9.0, (N_SOURCES, N_CELLS, 2))
+    offset = np.array([10.0, 20.0, 30.0])
+
+    out = jax.jit(
+        lambda m, x: SE.pooled(_square, m, {"x": x}, jnp.asarray(offset), chunk)
+    )(mask, x)
+
+    expected = np.where(mask[..., None], x**2 + offset[:, None, None], 0.0)
+    np.testing.assert_allclose(out["value"], expected, rtol=1e-15)
+    np.testing.assert_array_equal(out["large"], mask & (x[..., 0] > 5.0))
+
+
+def test__pooled_under_vmap_runs_every_model_to_its_end():
+    mask = np.arange(8)[None, None] < np.array([0, 3, 8])[:, None, None]
+    x = np.arange(48.0).reshape(3, 1, 8, 2)
+
+    out = jax.vmap(lambda m, x: SE.pooled(_square, m, {"x": x}, jnp.zeros(1), 2))(
+        jnp.asarray(mask), jnp.asarray(x)
+    )
+
+    np.testing.assert_array_equal(out["value"], np.where(mask[..., None], x**2, 0.0))
+
+
+def test__the_group_bounds_change_nothing_the_search_returns(monkeypatch):
+    """An infinite margin makes every triangle a candidate, so each is judged by its own bound alone."""
+    record = load_problem("viz_cluster_dpie_nfw")
+    analysis = AD.analyse(
+        tracer_from_record(record), plane_redshift=record["sources"][0]["redshift"]
+    )
+    params = AD.params_from(analysis.profiles, analysis.structure)
+    betas = jnp.array([s["beta"] for s in record["sources"]])
+
+    def solve():
+        solver = al.CertifiedPointSolver.for_limits_and_scale(
+            scale=record["scale"], refine_levels=0, **record["field"]
+        )
+        out = solver._solve_batch(
+            params, analysis.structure, betas, jnp.ones(len(betas))
+        )
+        return {k: np.asarray(v) for k, v in out.items()}
+
+    grouped = solve()
+    monkeypatch.setattr(SE, "GROUP_MARGIN", jnp.inf)
+    direct = solve()
+
+    assert grouped["image_valid"].sum() > len(betas)
+    for name in ("n_pass_levels", "n_cut_levels", "n_core_cut_levels", "image_valid"):
+        np.testing.assert_array_equal(grouped[name], direct[name])
+    valid = grouped["image_valid"]
+    np.testing.assert_allclose(
+        grouped["images"][valid], direct["images"][valid], rtol=0, atol=1e-12
+    )
+
 
 # Rows that hold no cell or no image may differ: nothing reads them.
 FOR_VALID_ROWS = {
@@ -32,22 +100,27 @@ FOR_VALID_ROWS = {
 }
 
 
-def _solve(monkeypatch, few, name):
+def _set_chunk(monkeypatch, chunk):
+    monkeypatch.setattr(
+        SE, "CHUNK", {"cpu": (chunk, 0, chunk), "gpu": (chunk, 0, chunk)}
+    )
+
+
+def _solve(monkeypatch, chunk, name):
     """The full output of the batched solve of every source of a regression problem."""
     record = load_problem(name)
     tracer = tracer_from_record(record)
     redshifts = [src["redshift"] for src in record["sources"]]
-    analysis = adapters.analyse(tracer=tracer, plane_redshift=redshifts[0])
+    analysis = AD.analyse(tracer=tracer, plane_redshift=redshifts[0])
     ratios = [
-        float(adapters.distance_ratio(tracer, analysis.redshift_lens, z))
-        for z in redshifts
+        float(AD.distance_ratio(tracer, analysis.redshift_lens, z)) for z in redshifts
     ]
-    monkeypatch.setattr(search, "FEW", few)
+    _set_chunk(monkeypatch, chunk)
     solver = al.CertifiedPointSolver.for_limits_and_scale(
         scale=record["scale"], **record["field"]
     )
     out = solver._solve_batch(
-        adapters.params_from(analysis.profiles, analysis.structure),
+        AD.params_from(analysis.profiles, analysis.structure),
         analysis.structure,
         jnp.asarray([src["beta"] for src in record["sources"]]),
         jnp.asarray(ratios),
@@ -56,29 +129,28 @@ def _solve(monkeypatch, few, name):
 
 
 @pytest.mark.parametrize("name", ["galaxy_sie_shear", "viz_cluster_dpie_nfw"])
-def test__few_slots_first_gives_the_solve_of_all_slots(monkeypatch, name):
-    every = _solve(monkeypatch, 1, name)
-    # The first run of 2 slots is too small on some level, that of 32 is not, so both routes are tested.
-    assert 2 < every["n_pass_levels"][:, :-1].max() <= 32
+def test__the_chunk_size_changes_nothing_the_solve_returns(monkeypatch, name):
+    every = _solve(monkeypatch, 64, name)
+    # In chunks of 5 a level needs several, the last one part full.
+    assert every["n_pass_levels"][:, :-1].sum(axis=0).max() > 5
 
-    for few in (DEFAULT, 64):
-        out = _solve(monkeypatch, few, name)
-        assert out.keys() == every.keys()
-        for key, expected in every.items():
-            if key in FOR_VALID_ROWS:
-                rows = every[FOR_VALID_ROWS[key]]
-                out[key], expected = out[key][rows], expected[rows]
-            if expected.dtype.kind == "f":
-                np.testing.assert_allclose(
-                    out[key], expected, rtol=1e-12, atol=1e-12, err_msg=key
-                )
-            else:
-                np.testing.assert_array_equal(out[key], expected, err_msg=key)
+    out = _solve(monkeypatch, 5, name)
+    assert out.keys() == every.keys()
+    for key, expected in every.items():
+        if key in FOR_VALID_ROWS:
+            rows = every[FOR_VALID_ROWS[key]]
+            out[key], expected = out[key][rows], expected[rows]
+        if expected.dtype.kind == "f":
+            np.testing.assert_allclose(
+                out[key], expected, rtol=1e-12, atol=1e-12, err_msg=key
+            )
+        else:
+            np.testing.assert_array_equal(out[key], expected, err_msg=key)
 
 
 def test__batch_with_one_busy_source_gives_the_solve_of_each_source(monkeypatch):
-    """Under ``vmap`` a level is run again for the whole batch, and only the sources that need it take the result."""
-    monkeypatch.setattr(search, "FEW", 16)
+    """Under ``vmap`` the chunks run until the fullest model is done, and leave the finished ones as they are."""
+    _set_chunk(monkeypatch, 8)
     solver = al.CertifiedPointSolver.for_limits_and_scale(
         y_min=-3.0, y_max=3.0, x_min=-3.0, x_max=3.0
     )
@@ -88,8 +160,8 @@ def test__batch_with_one_busy_source_gives_the_solve_of_each_source(monkeypatch)
     tracer = al.Tracer(
         galaxies=[al.Galaxy(redshift=0.5, mass=mass), al.Galaxy(redshift=1.0)]
     )
-    analysis = adapters.analyse(tracer)
-    params = adapters.params_from(analysis.profiles, analysis.structure)
+    analysis = AD.analyse(tracer)
+    params = AD.params_from(analysis.profiles, analysis.structure)
     betas = jnp.asarray([[[0.02, 0.01]], [[1.2, 0.9]], [[0.1, -0.05]]])
     ratio = jnp.ones(1)
     impl = solver._batch_impl_for(analysis.structure)
@@ -99,8 +171,8 @@ def test__batch_with_one_busy_source_gives_the_solve_of_each_source(monkeypatch)
         return out["images"], out["image_valid"], out["n_pass_levels"]
 
     together = jax.jit(jax.vmap(images))(betas)
-    needs_all = np.asarray(together[2])[:, 0, :-1].max(axis=-1) > 128 // 16
-    assert needs_all.any() and not needs_all.all()
+    several = np.asarray(together[2])[:, 0, :-1].max(axis=-1) > 8
+    assert several.any() and not several.all()
 
     for i, beta in enumerate(betas):
         alone = jax.jit(images)(beta)
@@ -109,7 +181,7 @@ def test__batch_with_one_busy_source_gives_the_solve_of_each_source(monkeypatch)
         np.testing.assert_allclose(together[0][i], alone[0], rtol=1e-12, atol=1e-12)
 
 
-def test__gradient_is_that_of_all_slots(monkeypatch):
+def test__gradient_does_not_depend_on_the_chunk_size(monkeypatch):
     """The search carries no derivative, so reverse mode never meets its loop. The finish carries all of it."""
     solver = al.CertifiedPointSolver.for_limits_and_scale(
         y_min=-3.0, y_max=3.0, x_min=-3.0, x_max=3.0
@@ -120,11 +192,11 @@ def test__gradient_is_that_of_all_slots(monkeypatch):
     tracer = al.Tracer(
         galaxies=[al.Galaxy(redshift=0.5, mass=mass), al.Galaxy(redshift=1.0)]
     )
-    analysis = adapters.analyse(tracer)
-    params = adapters.params_from(analysis.profiles, analysis.structure)
+    analysis = AD.analyse(tracer)
+    params = AD.params_from(analysis.profiles, analysis.structure)
 
-    def gradient(few):
-        monkeypatch.setattr(search, "FEW", few)
+    def gradient(chunk):
+        _set_chunk(monkeypatch, chunk)
         impl = solver._batch_impl_for(analysis.structure)
 
         def total(beta):
@@ -133,7 +205,14 @@ def test__gradient_is_that_of_all_slots(monkeypatch):
 
         return np.asarray(jax.jit(jax.grad(total))(jnp.asarray([0.02, 0.01])))
 
-    expected = gradient(1)
+    expected = gradient(64)
     assert np.isfinite(expected).all() and np.abs(expected).max() > 0.1
-    for few in (DEFAULT, 64):
-        np.testing.assert_allclose(gradient(few), expected, rtol=1e-10)
+    np.testing.assert_allclose(gradient(5), expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "backend, sizes", [("cpu", (16, 32, 64)), ("gpu", (64, 256, 1408))]
+)
+def test__chunk_size_grows_with_the_sources(monkeypatch, backend, sizes):
+    monkeypatch.setattr(jax, "default_backend", lambda: backend)
+    assert tuple(SE.chunk_size(n) for n in (1, 16, 88)) == sizes
