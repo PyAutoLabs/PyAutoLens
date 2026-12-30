@@ -20,18 +20,22 @@ requires_jax = pytest.mark.skipif(
 )
 
 
-def fit_from(dataset, use_sparse_operator):
-    lens = al.Galaxy(
+def lens_from(**kwargs):
+    return al.Galaxy(
         redshift=0.5,
         mass=al.mp.IsothermalSph(centre=(0.0, 0.0), einstein_radius=1.0),
+        **kwargs,
     )
+
+
+def fit_from(dataset, use_sparse_operator, lens=None, **kwargs):
     source_galaxy = al.Galaxy(
         redshift=1.0,
         bulge=al.lp.GaussianSph(centre=(0.0, 0.0), intensity=1.0, sigma=0.5),
     )
     return FitDpsiSrcInterferometer(
         dataset=dataset,
-        lens_start=lens,
+        lens_start=lens or lens_from(),
         source_start=al.pc.AnalyticSrcFactory(source_galaxy=source_galaxy),
         dpsi_pixelization=al.pc.DpsiPixelization(
             mesh=al.pc.RegularDpsiMesh(factor=1),
@@ -42,6 +46,7 @@ def fit_from(dataset, use_sparse_operator):
             regularization=al.reg.Constant(coefficient=1.0),
         ),
         use_sparse_operator=use_sparse_operator,
+        **kwargs,
     )
 
 
@@ -80,6 +85,53 @@ def test__sparse_route__matches_dense_route(interferometer_7):
     evidence_dense = fit_dense.log_evidence
     evidence_sparse = fit_sparse.log_evidence
     assert evidence_sparse == pytest.approx(evidence_dense, rel=1e-4)
+
+
+@requires_jax
+@pytest.mark.parametrize(
+    "light", [{}, {"bulge": al.lp.GaussianSph(intensity=0.5, sigma=0.8)}]
+)
+def test__primary_beam__sparse_route_matches_dense_route(interferometer_beamed, light):
+    """
+    Both routes model the visibilities of the sky times the primary beam. Without a response to the corrections they
+    are the `FitInterferometer` of the same dataset, which is the independent check of the two.
+    """
+    dataset = interferometer_beamed.apply_sparse_operator()
+    lens = lens_from(**light)
+
+    fit_dense = fit_from(dataset, use_sparse_operator=False, lens=lens)
+    fit_sparse = fit_from(dataset, use_sparse_operator=True, lens=lens)
+
+    np.testing.assert_allclose(
+        fit_sparse.curvature_matrix, fit_dense.curvature_matrix, rtol=1e-6, atol=1e-8
+    )
+    np.testing.assert_allclose(
+        fit_sparse.data_vector, fit_dense.data_vector, rtol=1e-6, atol=1e-8
+    )
+    assert fit_sparse.log_evidence == pytest.approx(fit_dense.log_evidence, rel=1e-6)
+
+    settings = al.Settings(use_positive_only_solver=False, use_border_relocator=True)
+    ordinary_fit = al.FitInterferometer(
+        dataset=interferometer_beamed,
+        tracer=al.Tracer(
+            galaxies=[
+                lens,
+                al.Galaxy(redshift=1.0, pixelization=fit_dense.src_pixelization),
+            ]
+        ),
+        settings=settings,
+    )
+
+    for use_sparse_operator in (False, True):
+        fit = fit_from(
+            dataset,
+            use_sparse_operator=use_sparse_operator,
+            lens=lens,
+            settings_inversion=settings,
+            preloads={"dpsi_grad_mat": 0.0 * fit_dense.dpsi_gradient_matrix},
+        )
+
+        assert fit.log_evidence == pytest.approx(ordinary_fit.log_evidence, rel=1e-6)
 
 
 def test__sparse_route__requires_sparse_operator(interferometer_7):

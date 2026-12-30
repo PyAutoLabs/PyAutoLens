@@ -11,7 +11,9 @@ Two routes build the joint linear system:
   w-tilde formalism, ``F = A^T W~ A`` via FFT convolution) and the data
   vector through its dirty image — cost scales with the number of real-space
   mask pixels, independent of the number of visibilities. Requires
-  ``dataset.apply_sparse_operator()``.
+  ``dataset.apply_sparse_operator()``. If the dataset has a ``primary_beam``
+  P, which the operator and its dirty image do not include, the response A is
+  replaced by P A.
 - **Dense route (reference)**: the real-space response is pushed through
   ``transformer.transform_mapping_matrix`` and the curvature assembled from
   the stacked real/imag visibility blocks — viable only for small
@@ -71,9 +73,26 @@ def _subset_rows_in_full_from(full_mask, subset_mask):
 
 class LensLightInterferometer:
     """
-    The ordinary (not linear) light of the lens in the potential correction
-    fits of visibilities.
+    The ordinary (not linear) light of the lens, and the primary beam of the
+    sparse-operator route, in the potential correction fits of visibilities.
     """
+
+    @property
+    def _primary_beam_slim(self):
+        """
+        The primary beam on the slim real-space pixels, which the dataset's
+        sparse operator carries but does not apply, or ``None``.
+        """
+        return getattr(self.dataset.sparse_operator, "primary_beam_slim", None)
+
+    def _times_primary_beam(self, values, rows=slice(None)):
+        """
+        The values, which belong to the slim real-space pixels ``rows`` (all
+        by default), times the primary beam in those pixels.
+        """
+        if self._primary_beam_slim is None:
+            return values
+        return values * np.asarray(self._primary_beam_slim)[rows]
 
     @property
     def lens_galaxies(self):
@@ -117,7 +136,8 @@ class LensLightInterferometer:
     def lens_subtracted_dirty_image(self):
         """
         The dirty image of ``lens_subtracted_data``, which the
-        sparse-operator route uses in its place.
+        sparse-operator route uses in its place. The primary beam of the
+        dataset is not applied to it.
         """
         if self.lens_light_fit is None:
             return self.dataset.sparse_operator.dirty_image
@@ -397,7 +417,8 @@ class FitDpsiSrcInterferometer(LensLightInterferometer):
         """
         The COO triplets of the joint real-space response A = [f | G] with
         rows indexed on the sparse operator's rectangular (unmasked-extent)
-        grid, mirroring the sparse interferometer inversion's assembly.
+        grid, mirroring the sparse interferometer inversion's assembly. They
+        include the primary beam of the dataset.
         """
         mapper = self.mapper
         extent_index = np.asarray(
@@ -411,13 +432,14 @@ class FitDpsiSrcInterferometer(LensLightInterferometer):
             fft_index_for_masked_pixel=extent_index,
             sub_fraction_slim=mapper.over_sampler.sub_fraction.array,
             return_rows_slim=False,
+            slim_weights=self._primary_beam_slim,
         )
 
         G = self.dpsi_response_matrix
         n_src = self.mapper.params
         rows_dpsi = extent_index[G.row]
         cols_dpsi = G.col + n_src
-        vals_dpsi = G.data
+        vals_dpsi = self._times_primary_beam(G.data, rows=G.row)
 
         rows = np.concatenate([np.asarray(rows_src), rows_dpsi])
         cols = np.concatenate([np.asarray(cols_src), cols_dpsi])
@@ -428,7 +450,8 @@ class FitDpsiSrcInterferometer(LensLightInterferometer):
     def real_space_mapping_matrix(self):
         """
         The dense real-space joint response [f | G] on the slim mask pixels,
-        used for the data vector and to materialize model images.
+        used for the data vector and to materialize model images. The primary
+        beam of the dataset is not in it.
         """
         if not hasattr(self, "_real_space_mapping_matrix"):
             f = np.asarray(self.mapper.mapping_matrix)
@@ -461,7 +484,9 @@ class FitDpsiSrcInterferometer(LensLightInterferometer):
             if self.use_sparse_operator:
                 self.d_vec = np.asarray(
                     self.real_space_mapping_matrix.T
-                    @ np.asarray(self.lens_subtracted_dirty_image)
+                    @ self._times_primary_beam(
+                        np.asarray(self.lens_subtracted_dirty_image)
+                    )
                 )
             else:
                 operated = self.operated_mapping_matrix

@@ -16,7 +16,9 @@ Hessian of the penalized objective are expressed through the joint curvature
     P(x) = 0.5 (d^H C^-1 d - 2 x^T D + x^T F x) + 0.5 x^T R x
 
 so no per-candidate NUFFT is required and cost scales with real-space mask
-pixels, independent of the visibility count.
+pixels, independent of the visibility count. If the dataset has a
+``primary_beam`` P, which the operator and the dirty image do not include, the
+response A is replaced by P A in both F and D.
 
 Ported and extended from the ``potential_correction`` package of Cao et al.
 2025 (https://github.com/caoxiaoyue/lensing_potential_correction). If you use
@@ -396,6 +398,7 @@ class IterFitDpsiSrcInterferometer(LensLightInterferometer):
         """
         The joint curvature F, data vector D and dense real-space response
         [f | G] at the state (s, dpsi), after updating the lens and mapper.
+        The primary beam of the dataset is in F and D but not in [f | G].
         """
         lens_galaxies = self._updated_lens_galaxies_from_dpsi(np.asarray(dpsi))
         self._update_source_mapper(lens_galaxies)
@@ -408,13 +411,16 @@ class IterFitDpsiSrcInterferometer(LensLightInterferometer):
             fft_index_for_masked_pixel=self._extent_index,
             sub_fraction_slim=mapper.over_sampler.sub_fraction.array,
             return_rows_slim=False,
+            slim_weights=self._primary_beam_slim,
         )
 
         G = self._dpsi_response_matrix(s)
         n_src = mapper.params
         rows = np.concatenate([np.asarray(rows_src), self._extent_index[G.row]])
         cols = np.concatenate([np.asarray(cols_src), G.col + n_src])
-        vals = np.concatenate([np.asarray(vals_src), G.data])
+        vals = np.concatenate(
+            [np.asarray(vals_src), self._times_primary_beam(G.data, rows=G.row)]
+        )
 
         n_dpsi = self.dpsi_regularization_matrix.shape[0]
         F = np.asarray(
@@ -426,7 +432,10 @@ class IterFitDpsiSrcInterferometer(LensLightInterferometer):
         A = np.hstack(
             [np.asarray(mapper.mapping_matrix), np.asarray(G.todense())]
         )
-        D = np.asarray(A.T @ np.asarray(self.lens_subtracted_dirty_image))
+        D = np.asarray(
+            A.T
+            @ self._times_primary_beam(np.asarray(self.lens_subtracted_dirty_image))
+        )
 
         return F, D, A
 
