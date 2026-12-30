@@ -77,6 +77,10 @@ class DpsiInvAnalysis(af.Analysis):
 
 
 class DpsiSrcInvInterferometerAnalysis(af.Analysis):
+    # The default of an analysis which was pickled (in the checkpoint of a
+    # search) before it had this attribute.
+    dpsi_mask = None
+
     def __init__(
         self,
         dataset,
