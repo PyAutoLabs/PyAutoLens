@@ -29,9 +29,11 @@ https://github.com/caoxiaoyue/potential_correction_paper.
    PixSrcFactoryITP
    FitDpsiImaging
    FitDpsiSrcImaging
+   IterFitDpsiSrcImaging
    FitDpsiSrcInterferometer
    IterFitDpsiSrcInterferometer
    DpsiInvAnalysis
    DpsiSrcInvAnalysis
+   IterDpsiSrcInvAnalysis
    DpsiSrcInvInterferometerAnalysis
    IterDpsiSrcInvInterferometerAnalysis
