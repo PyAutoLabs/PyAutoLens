@@ -50,12 +50,12 @@ def make_datasets(masked_imaging_7x7, interferometer_7):
     return Datasets(imaging=masked_imaging_7x7, interferometer=interferometer_7)
 
 
-def lens_from(**kwargs):
+def lens_from(redshift=0.5, **kwargs):
     """
     A lens off the centre of the small image, whose pixels it would otherwise trace onto each other.
     """
     return al.Galaxy(
-        redshift=0.5,
+        redshift=redshift,
         mass=al.mp.IsothermalSph(centre=(0.2, 0.1), einstein_radius=0.6),
         **kwargs,
     )
@@ -192,7 +192,9 @@ def dataset_from(kind, datasets):
     return datasets.interferometer.apply_sparse_operator()
 
 
-def ordinary_fit_from(kind, datasets, lens, src_pixelization, settings):
+def ordinary_fit_from(
+    kind, datasets, lens, src_pixelization, settings, source_redshift=1.0
+):
     """
     The fit of the same source and lens without corrections to the potential.
     """
@@ -207,7 +209,10 @@ def ordinary_fit_from(kind, datasets, lens, src_pixelization, settings):
     return cls(
         dataset=dataset,
         tracer=al.Tracer(
-            galaxies=[lens, al.Galaxy(redshift=1.0, pixelization=src_pixelization)]
+            galaxies=[
+                lens,
+                al.Galaxy(redshift=source_redshift, pixelization=src_pixelization),
+            ]
         ),
         settings=settings,
     )
@@ -303,6 +308,74 @@ def test__several_lens_galaxies__same_as_one_with_all_their_profiles(
     ]
 
     assert log_evidence_list[0] == pytest.approx(log_evidence_list[1], rel=1.0e-10)
+
+
+@pytest.mark.parametrize("kind", FITS)
+@pytest.mark.parametrize("redshift", [1.0, 1.2])
+def test__source_is_behind_the_lens__without_corrections_is_the_ordinary_fit(
+    kind, redshift, datasets
+):
+    """
+    The ordinary fit does not depend on how far behind the lens its source is, and is not that without a lens.
+    """
+    lens = lens_from(redshift=redshift)
+    settings = al.Settings(use_positive_only_solver=False, use_border_relocator=True)
+
+    fit = fit_from(
+        kind,
+        datasets,
+        lens=lens,
+        settings_inversion=settings,
+        preloads={
+            "dpsi_grad_mat": 0.0 * fit_from(kind, datasets).dpsi_gradient_matrix
+        },
+        **({"n_iter": 30} if kind.endswith("iterative") else {}),
+    )
+    log_evidence = log_evidence_from(fit)
+
+    for source_redshift in (redshift + 0.01, 3.0, 1000.0):
+        ordinary_fit = ordinary_fit_from(
+            kind, datasets, lens, fit.src_pixelization, settings, source_redshift
+        )
+        assert log_evidence == pytest.approx(ordinary_fit.log_evidence, rel=1.0e-8)
+
+    unlensed_fit = ordinary_fit_from(
+        kind, datasets, al.Galaxy(redshift=0.5), fit.src_pixelization, settings
+    )
+    assert log_evidence != pytest.approx(unlensed_fit.log_evidence, rel=1.0e-4)
+
+
+@pytest.mark.parametrize("kind", FITS)
+@pytest.mark.parametrize("redshift", [1.0, 1.2, 1100.0])
+@pytest.mark.parametrize("has_satellite", [False, True])
+def test__source_is_behind_the_lens__same_fit_whatever_the_redshift_of_the_lens(
+    kind, redshift, has_satellite, datasets
+):
+    def lens_at(redshift):
+        lens = lens_from(redshift=redshift)
+        if not has_satellite:
+            return lens
+        return al.Galaxies([lens, al.Galaxy(redshift=redshift, **SATELLITE_MASS)])
+
+    log_evidence, log_evidence_nearby = [
+        log_evidence_from(fit_from(kind, datasets, lens=lens_at(z)))
+        for z in (redshift, 0.5)
+    ]
+
+    assert log_evidence == pytest.approx(log_evidence_nearby, rel=1.0e-10)
+
+
+@pytest.mark.parametrize("kind", ["imaging", "imaging_iterative"])
+@pytest.mark.parametrize("is_first", [False, True])
+def test__source_is_behind_the_lens__galaxy_without_profiles_further_than_the_lens(
+    kind, is_first, datasets
+):
+    galaxies = [lens_from(), al.Galaxy(redshift=1.2)]
+    lens = al.Galaxies(galaxies[::-1] if is_first else galaxies)
+
+    assert log_evidence_from(fit_from(kind, datasets, lens=lens)) == pytest.approx(
+        log_evidence_from(fit_from(kind, datasets)), rel=1.0e-10
+    )
 
 
 @pytest.mark.parametrize(
@@ -419,6 +492,32 @@ def test__several_lens_galaxies__imaging_fits_refuse_more_than_one_lens_plane(
 
     with pytest.raises(ValueError, match="one lens plane"):
         log_evidence_from(fit_from(kind, datasets, lens=lens))
+
+
+def test__several_lens_galaxies__one_shot_imaging_fit_with_a_pixelization(datasets):
+    """
+    A pixelization is light: it can be in front of the mass, but one behind it needs a second lens plane. The other
+    fits do not support a lens with a pixelization.
+    """
+
+    def fit_at(redshift):
+        satellite = al.Galaxy(
+            redshift=redshift,
+            pixelization=al.Pixelization(
+                mesh=al.mesh.RectangularUniform(shape=(3, 3)),
+                regularization=al.reg.MaternKernel(coefficient=1.0, scale=1.0, nu=2.5),
+            ),
+        )
+        return fit_from(
+            "imaging", datasets, lens=al.Galaxies([lens_from(), satellite])
+        )
+
+    assert fit_at(redshift=0.3).log_evidence == pytest.approx(
+        fit_at(redshift=0.5).log_evidence, rel=1.0e-10
+    )
+
+    with pytest.raises(ValueError, match="one lens plane"):
+        fit_at(redshift=0.7).log_evidence
 
 
 @pytest.mark.parametrize(

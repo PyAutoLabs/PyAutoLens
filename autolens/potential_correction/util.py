@@ -241,6 +241,26 @@ def lens_galaxies_from(lens):
     return list(lens) if isinstance(lens, Galaxies) else [lens]
 
 
+def source_redshift_from(lens) -> float:
+    """
+    A redshift for the source of a potential correction fit, which is behind every galaxy of the lens.
+
+    It is not the redshift of the true source and does not change the fit, so it is not an input. The deflections of a
+    lens are in units of those at the last plane of a tracer, so with one lens plane the source is deflected by exactly
+    these whatever its redshift is, as long as it is behind the lens. A source which is not is fitted without lensing.
+
+    It is 1.0, unless a galaxy of the lens is there or further.
+
+    Parameters
+    ----------
+    lens
+        The lens of the starting model: one `Galaxy`, or the `Galaxies` in the plane of the lens.
+    """
+    redshift = max(galaxy.redshift for galaxy in lens_galaxies_from(lens))
+
+    return 1.0 if redshift < 1.0 else 2.0 * redshift
+
+
 def _includes_profile(profiles, cls) -> bool:
     """
     Whether any of the profiles is a `cls`, where a `Basis` is what it has in it: its own class is that of a light and
@@ -261,7 +281,7 @@ def check_one_lens_plane(galaxies):
 
     The potential correction fits of an image ray-trace all galaxies of the lens in one plane, which would leave out
     the deflection of that galaxy. The redshift of a galaxy with only light in front of all mass, or with no light and
-    no mass, does not change the fit.
+    no mass, does not change the fit. A pixelization is light too.
     """
     mass_redshifts, light_redshifts = [
         [
@@ -269,7 +289,7 @@ def check_one_lens_plane(galaxies):
             for galaxy in galaxies
             if _includes_profile(galaxy.cls_list_from(cls=cls), cls)
         ]
-        for cls in (MassProfile, LightProfile)
+        for cls in (MassProfile, (LightProfile, aa.Pixelization))
     ]
 
     if (
@@ -277,8 +297,8 @@ def check_one_lens_plane(galaxies):
         and max(mass_redshifts + light_redshifts) - min(mass_redshifts) > 1.0e-8
     ):
         raise ValueError(
-            "The galaxies of `lens_start` which have mass must have the same redshift, and none which has light can be "
-            "behind them, because a potential correction fit uses one lens plane."
+            "The galaxies of `lens_start` which have mass must have the same redshift, and none which has light "
+            "(or a pixelization) can be behind them, because a potential correction fit uses one lens plane."
         )
 
 

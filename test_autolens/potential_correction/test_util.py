@@ -244,3 +244,24 @@ def test__source_constant_mode_from__two_free_levels__raises():
         True,
         True,
     ]
+
+
+@pytest.mark.parametrize(
+    "redshifts, source_redshift",
+    [
+        ([0.5], 1.0),
+        ([0.2, 0.99], 1.0),
+        ([1], 2.0),
+        ([1.2], 2.4),
+        ([1.5, 0.5], 3.0),
+        ([0.5, 1.5], 3.0),
+    ],
+)
+def test__source_redshift_from__behind_every_lens_galaxy(redshifts, source_redshift):
+    """
+    It stays 1.0 for a lens in front of that, so the results of such a lens are those of older versions.
+    """
+    galaxies = [al.Galaxy(redshift=redshift) for redshift in redshifts]
+    lens = galaxies[0] if len(galaxies) == 1 else al.Galaxies(galaxies)
+
+    assert pc_util.source_redshift_from(lens=lens) == source_redshift
