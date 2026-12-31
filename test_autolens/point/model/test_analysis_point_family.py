@@ -373,25 +373,48 @@ def _log_likelihoods(graph, model_vector, jnp):
     return jnp.stack(values), shared is not None
 
 
-def _compare(fit_positions_cls, solver, n=2, solved=True, gradient=False, expect_shared=True, fallback=False, model=None):
-    import jax
+def _compare(
+    fit_positions_cls,
+    solver,
+    n=2,
+    solved=True,
+    gradient=False,
+    fallback=False,
+    model=None,
+    alone_solver=None,
+):
+    """
+    The shared graph gives the log likelihoods (and, if `gradient`, the gradient) of the analyses built one by one.
+
+    If `alone_solver` is input, the analyses built one by one use it instead of `solver`, and are evaluated by JAX
+    outside `jax.jit`. Every family then calls the same compiled solve, where a program of the graph holds one copy of
+    the solve per family.
+    """
     import jax.numpy as jnp
 
     model = _model(n=n, solved=solved) if model is None else model
-    kwargs = dict(solver=solver, fit_positions_cls=fit_positions_cls, use_jax=True)
+    kwargs = dict(fit_positions_cls=fit_positions_cls, use_jax=True)
 
-    alone = _graph([al.AnalysisPoint(dataset=d, **kwargs) for d in _dataset_list(n)], model)
-    shared = _graph(al.AnalysisPoint.list_from(dataset_list=_dataset_list(n), **kwargs), model)
+    alone = _graph(
+        [
+            al.AnalysisPoint(dataset=d, solver=alone_solver or solver, **kwargs)
+            for d in _dataset_list(n)
+        ],
+        model,
+    )
+    shared = _graph(
+        al.AnalysisPoint.list_from(dataset_list=_dataset_list(n), solver=solver, **kwargs), model
+    )
     if fallback:
         alone, shared = alone.fallback_analysis(), shared.fallback_analysis()
 
     vector = jnp.asarray(alone.global_prior_model.physical_values_from_prior_medians)
 
     # One program per graph gives both the log likelihoods and the gradient: each program is seconds of tracing.
-    a, used_a, grad_a = _evaluate(alone, vector, gradient=gradient)
+    a, used_a, grad_a = _evaluate(alone, vector, gradient=gradient, jit=alone_solver is None)
     b, used_b, grad_b = _evaluate(shared, vector, gradient=gradient)
 
-    assert (used_a, used_b) == ([False] * n, [expect_shared] * n), (used_a, used_b)
+    assert (used_a, used_b) == ([False] * n, [True] * n), (used_a, used_b)
     assert len(a) == n and np.all(np.isfinite(a)), a
     np.testing.assert_allclose(b, a, rtol=1e-10, atol=0)
 
@@ -403,7 +426,7 @@ def _compare(fit_positions_cls, solver, n=2, solved=True, gradient=False, expect
         )
 
 
-def _evaluate(graph, vector, gradient):
+def _evaluate(graph, vector, gradient, jit=True):
     """
     The log likelihood of every factor in one evaluation of `graph.log_likelihood_function`, whether each factor was
     passed a shared state, and the forward-mode gradient of the graph's log likelihood (`None` if not `gradient`).
@@ -430,7 +453,7 @@ def _evaluate(graph, vector, gradient):
     al.AnalysisPoint.log_likelihood_function = recorded
     try:
         function = jax.jacfwd(total, has_aux=True) if gradient else total
-        grad, (log_likelihood, log_likelihoods) = jax.jit(function)(vector)
+        grad, (log_likelihood, log_likelihoods) = (jax.jit(function) if jit else function)(vector)
     finally:
         al.AnalysisPoint.log_likelihood_function = original
 
@@ -474,17 +497,21 @@ def _check_cluster():
 
 
 def _check_image_plane_gradient():
-    # image plane, certified solver: one batched solve
-    _compare(al.FitPositionsImagePairRepeatSolved, _certified(), gradient=True)
+    # image plane, certified solver: one batched solve. Without the local refinement, as in `_check_image_plane`
+    _compare(al.FitPositionsImagePairRepeatSolved, _certified(refine_levels=0), gradient=True)
     print("JAX_OK image_plane_gradient")
 
 
 def _check_image_plane():
-    _compare(al.FitPositionsImagePairAll, _certified(), solved=False)
-    # the fallback-settings graph shares too. No solve here has a cell for the local refinement, which is nearly half
-    # of what is traced for a solver
+    # The shared solve of the default solver, which has the local refinement on. No solve here has a cell for it, so the
+    # solves it is compared with do without: the refinement is nearly half of what is traced and compiled for a solver
+    unrefined = _certified(refine_levels=0)
     _compare(
-        al.FitPositionsImagePairRepeatSolved, _certified(refine_levels=0), fallback=True
+        al.FitPositionsImagePairAll, _certified(), solved=False, alone_solver=unrefined
+    )
+    # the fallback-settings graph shares too
+    _compare(
+        al.FitPositionsImagePairRepeatSolved, unrefined, fallback=True, alone_solver=unrefined
     )
     print("JAX_OK image_plane")
 
@@ -624,8 +651,8 @@ def _compare_mixed(names):
     print(names, float(value), expected)
 
 
-# Nearly all of a check's time is JAX tracing in Python, which no compile cache saves, so the checks are spread over
-# three subprocesses that run at the same time. The image-plane checks are in one, because they share a solver.
+# A check's time is JAX tracing in Python and, unless the compile cache was filled on a CPU with the same features (its
+# key holds them), XLA compilation. So the checks are spread over three subprocesses that run at the same time.
 JAX_CHECKS = {
     "source_plane": _check_source_plane,
     "cluster": _check_cluster,
