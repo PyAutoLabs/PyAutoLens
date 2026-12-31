@@ -404,7 +404,10 @@ class FitDpsiSrcImaging(LensLightImaging):
         model, caching its mapper, operated mapping matrix and
         regularization matrix as the source blocks of the joint inversion.
         """
-        source_galaxy = Galaxy(redshift=1.0, pixelization=self.src_pixelization)
+        source_galaxy = Galaxy(
+            redshift=pc_util.source_redshift_from(lens=self.lens_start),
+            pixelization=self.src_pixelization,
+        )
 
         adapt_kwargs = {}
         if self.adapt_image is not None:
