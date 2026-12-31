@@ -37,7 +37,7 @@ One per-panel draw function, :func:`draw_point_solver_panel`, is shared by the 2
 the teaching animation (``point_solver.gif``, one panel per frame), so the two cannot drift apart.
 
 The figure is NumPy-only: the steps are re-solved with ``xp=numpy`` even for a solver built with ``use_jax=True``,
-because the JAX path pads every step to ``MAX_CONTAINING_SIZE`` triangles and, inside ``jax.jit``, hides the steps
+because the JAX path pads every step to a fixed number of triangles and, inside ``jax.jit``, hides the steps
 behind the implicit-differentiation rule.
 """
 
@@ -58,6 +58,7 @@ from autolens.point.plot.positions_panel import (
     adjacent_number_placements_from,
     image_order_from,
 )
+from autolens.point.solver.shape_solver import jax_kept_limit_from
 
 logger = logging.getLogger(__name__)
 
@@ -139,6 +140,8 @@ class PointSolverFigureData:
         The (y,x) observed positions, or ``None``.
     max_kept
         The largest number of triangles kept at any step of the solver's own solve.
+    max_jax_fraction
+        The largest ratio, over those steps, of the triangles kept to the most the JAX path keeps at that step.
     radial_lines
         The radial critical-curve lines, each a (N, 2) array of (y,x) coordinates.
     display_pixel_scale
@@ -156,6 +159,7 @@ class PointSolverFigureData:
     lines: List[np.ndarray]
     positions: Optional[np.ndarray]
     max_kept: int
+    max_jax_fraction: float = 0.0
     radial_lines: List[np.ndarray] = field(default_factory=list)
     display_pixel_scale: Optional[float] = None
 
@@ -531,6 +535,8 @@ def point_solver_data_from(
                     f"images, so the solver's own steps are drawn."
                 )
 
+    kept = [len(triangles_xy_from(step.filtered_triangles)) for step in real.steps]
+
     radial_lines = []
     if image_plane_lines is None:
         from autolens.point.plot.point_sources import curves_for_planes
@@ -552,7 +558,11 @@ def point_solver_data_from(
         extent=extent,
         lines=lines,
         positions=positions,
-        max_kept=max(len(triangles_xy_from(s.filtered_triangles)) for s in real.steps),
+        max_kept=max(kept),
+        max_jax_fraction=max(
+            n / jax_kept_limit_from(number=number, n_steps=len(kept))
+            for number, n in enumerate(kept)
+        ),
         radial_lines=radial_lines,
         display_pixel_scale=display_pixel_scale,
     )
@@ -947,18 +957,17 @@ def legend_handles_from(
 
 def warn_if_near_jax_cap(data: PointSolverFigureData, fraction: float = 0.8):
     """
-    Logs a warning when a step keeps nearly as many triangles as the JAX solver's static ``MAX_CONTAINING_SIZE``.
+    Logs a warning when a step keeps nearly as many triangles as the JAX solver can keep at that step.
 
-    The JAX path truncates every step to that many kept triangles, so a model which keeps more (many images, or a
-    source near a caustic) can lose images under JAX that this NumPy re-solve still shows.
+    The JAX path has a static limit per step (see ``jax_kept_limit_from``) and drops the triangles beyond it, so a
+    model which keeps more (many images, or images which almost form a ring) can lose images under JAX that this
+    NumPy re-solve still shows.
     """
-    from autoarray.structures.triangles.array import MAX_CONTAINING_SIZE
-
-    if data.max_kept >= fraction * MAX_CONTAINING_SIZE:
+    if data.max_jax_fraction >= fraction:
         logger.warning(
-            f"PointSolver figure: a refinement step kept {data.max_kept} triangles, close to (or above) the JAX "
-            f"solver's MAX_CONTAINING_SIZE ({MAX_CONTAINING_SIZE}). The JAX path truncates each step to "
-            f"{MAX_CONTAINING_SIZE} kept triangles, so a JAX model-fit may lose images this NumPy figure shows."
+            f"PointSolver figure: a refinement step kept {data.max_jax_fraction:.0%} of the triangles the JAX solver "
+            f"can keep at that step. The JAX path drops the triangles beyond its limit, so a JAX model-fit may lose "
+            f"images this NumPy figure shows."
         )
 
 

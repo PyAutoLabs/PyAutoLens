@@ -244,15 +244,16 @@ def test__plot_point_solver__animate_without_path_returns_animation(solver, trac
 def test__warn_if_near_jax_cap(data, caplog):
     import logging
 
-    data.max_kept = 3
+    # The first step of a simple lens is far below the limit of the JAX path.
+    assert 0.0 < data.max_jax_fraction < 0.8
     with caplog.at_level(logging.WARNING):
         psp.warn_if_near_jax_cap(data)
-    assert "MAX_CONTAINING_SIZE" not in caplog.text
+    assert "JAX" not in caplog.text
 
-    data.max_kept = 19
+    data.max_jax_fraction = 0.95
     with caplog.at_level(logging.WARNING):
         psp.warn_if_near_jax_cap(data)
-    assert "MAX_CONTAINING_SIZE" in caplog.text
+    assert "95% of the triangles the JAX solver can keep" in caplog.text
 
 
 def _number_texts(ax):
