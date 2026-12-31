@@ -21,6 +21,9 @@ from autoarray.operators.derivative_util import cleaned_mask_from
 
 from autogalaxy.galaxy.galaxies import Galaxies
 from autogalaxy.interferometer.fit_interferometer import _has_light_profile_non_linear
+from autogalaxy.profiles.basis import Basis
+from autogalaxy.profiles.light.abstract import LightProfile
+from autogalaxy.profiles.mass.abstract.abstract import MassProfile
 
 from autolens.lens.tracer import Tracer
 from autolens.potential_correction import dense_util
@@ -236,6 +239,47 @@ def lens_galaxies_from(lens):
     The galaxies of the lens, which is one `Galaxy` or the `Galaxies` in the plane of the lens.
     """
     return list(lens) if isinstance(lens, Galaxies) else [lens]
+
+
+def _includes_profile(profiles, cls) -> bool:
+    """
+    Whether any of the profiles is a `cls`, where a `Basis` is what it has in it: its own class is that of a light and
+    a mass profile, whatever that is.
+    """
+    return any(
+        _includes_profile(profile.profile_list, cls)
+        if isinstance(profile, Basis)
+        else isinstance(profile, cls)
+        for profile in profiles
+    )
+
+
+def check_one_lens_plane(galaxies):
+    """
+    Raises a `ValueError` if any galaxy of the lens is behind the mass of another, by more than the rounding of a
+    redshift.
+
+    The potential correction fits of an image ray-trace all galaxies of the lens in one plane, which would leave out
+    the deflection of that galaxy. The redshift of a galaxy with only light in front of all mass, or with no light and
+    no mass, does not change the fit.
+    """
+    mass_redshifts, light_redshifts = [
+        [
+            galaxy.redshift
+            for galaxy in galaxies
+            if _includes_profile(galaxy.cls_list_from(cls=cls), cls)
+        ]
+        for cls in (MassProfile, LightProfile)
+    ]
+
+    if (
+        mass_redshifts
+        and max(mass_redshifts + light_redshifts) - min(mass_redshifts) > 1.0e-8
+    ):
+        raise ValueError(
+            "The galaxies of `lens_start` which have mass must have the same redshift, and none which has light can be "
+            "behind them, because a potential correction fit uses one lens plane."
+        )
 
 
 def lens_light_fit_from(fit_cls, dataset, galaxies):

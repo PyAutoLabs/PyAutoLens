@@ -288,6 +288,9 @@ class LensLightImaging:
         if it has none (see ``util.lens_light_fit_from``).
         """
         if not hasattr(self, "_lens_light_fit"):
+            pc_util.check_one_lens_plane(
+                galaxies=pc_util.lens_galaxies_from(self.lens_start)
+            )
             self._lens_light_fit = pc_util.lens_light_fit_from(
                 fit_cls=FitImaging,
                 dataset=self._masked_imaging_input,

@@ -305,11 +305,182 @@ def test__several_lens_galaxies__same_as_one_with_all_their_profiles(
     assert log_evidence_list[0] == pytest.approx(log_evidence_list[1], rel=1.0e-10)
 
 
-def test__several_lens_galaxies__interferometer_fit_needs_one_redshift(datasets):
+@pytest.mark.parametrize(
+    "kind",
+    ["interferometer", pytest.param("interferometer_iterative", marks=requires_jax)],
+)
+def test__several_lens_galaxies__interferometer_fits_need_one_redshift(kind, datasets):
     lens = al.Galaxies([lens_from(), al.Galaxy(redshift=0.7)])
 
     with pytest.raises(ValueError, match="same redshift"):
-        log_evidence_from(fit_from("interferometer", datasets, lens=lens))
+        log_evidence_from(fit_from(kind, datasets, lens=lens))
+
+
+SATELLITE_LIGHT = dict(bulge=al.lp.Sersic(centre=(0.5, 0.4), intensity=0.3))
+SATELLITE_MASS = dict(mass=al.mp.IsothermalSph(centre=(0.5, 0.4), einstein_radius=0.2))
+
+
+def satellite_basis_from(profile=None):
+    """
+    A `Basis` is a mass profile by its class, whatever is in it. With a `profile` it has another `Basis` in it.
+    """
+    basis = al.lp_basis.Basis(
+        profile_list=[
+            al.lp.Gaussian(centre=(0.5, 0.4), intensity=0.2, sigma=sigma)
+            for sigma in (0.3, 0.8)
+        ]
+    )
+    if profile is not None:
+        basis = al.lp_basis.Basis(
+            profile_list=[basis, al.lp_basis.Basis(profile_list=[profile])]
+        )
+    return dict(bulge=basis)
+
+
+SATELLITE_LIGHT_AND_MASS = al.lmp.Sersic(
+    centre=(0.5, 0.4), intensity=0.3, mass_to_light_ratio=0.5
+)
+
+
+@pytest.mark.parametrize("kind", ["imaging", "imaging_iterative"])
+@pytest.mark.parametrize(
+    "redshift, profiles",
+    [
+        (0.3, SATELLITE_LIGHT),
+        (0.3, satellite_basis_from()),
+        (0.3, satellite_basis_from(al.lp.SersicSph(centre=(0.5, 0.4)))),
+        (0.7, {}),
+        # The redshift of the lens apart from rounding, where 0.1 + 0.7 - 0.3 is not 0.5.
+        (0.1 + 0.7 - 0.3, SATELLITE_MASS),
+    ],
+)
+def test__several_lens_galaxies__imaging_fits_of_redshifts_which_do_not_matter(
+    kind, redshift, profiles, datasets
+):
+    """
+    The lens has the redshift 0.5. Light in front of all mass is not lensed, like light in the plane of the lens.
+    """
+    log_evidence, log_evidence_one_redshift = [
+        log_evidence_from(
+            fit_from(
+                kind,
+                datasets,
+                lens=al.Galaxies(
+                    [lens_from(), al.Galaxy(redshift=satellite_redshift, **profiles)]
+                ),
+            )
+        )
+        for satellite_redshift in (redshift, 0.5)
+    ]
+
+    assert log_evidence == pytest.approx(log_evidence_one_redshift, rel=1.0e-10)
+
+
+def test__several_lens_galaxies__imaging_fit_with_a_regularized_basis_in_front(
+    datasets,
+):
+    log_evidence_list = [
+        fit_from(
+            "imaging",
+            datasets,
+            lens=al.Galaxies(
+                [
+                    lens_from(),
+                    al.Galaxy(
+                        redshift=redshift,
+                        bulge=lens_with_regularized_basis_from().bulge,
+                    ),
+                ]
+            ),
+        ).log_evidence
+        for redshift in (0.3, 0.5)
+    ]
+
+    assert log_evidence_list[0] == pytest.approx(log_evidence_list[1], rel=1.0e-10)
+
+
+@pytest.mark.parametrize("kind", ["imaging", "imaging_iterative"])
+@pytest.mark.parametrize(
+    "redshift, profiles",
+    [
+        (0.3, SATELLITE_MASS),
+        (0.7, SATELLITE_MASS),
+        (0.7, SATELLITE_LIGHT),
+        (0.3, satellite_basis_from(SATELLITE_MASS["mass"])),
+        (0.3, satellite_basis_from(SATELLITE_LIGHT_AND_MASS)),
+        (0.3, dict(bulge=SATELLITE_LIGHT_AND_MASS)),
+        (0.7, satellite_basis_from()),
+    ],
+)
+def test__several_lens_galaxies__imaging_fits_refuse_more_than_one_lens_plane(
+    kind, redshift, profiles, datasets
+):
+    lens = al.Galaxies([lens_from(), al.Galaxy(redshift=redshift, **profiles)])
+
+    with pytest.raises(ValueError, match="one lens plane"):
+        log_evidence_from(fit_from(kind, datasets, lens=lens))
+
+
+@pytest.mark.parametrize(
+    "cls",
+    [
+        al.pc.DpsiSrcInvInterferometerAnalysis,
+        al.pc.IterDpsiSrcInvInterferometerAnalysis,
+    ],
+)
+def test__interferometer_analysis__pickled_before_it_had_a_dpsi_mask(cls, datasets):
+    """
+    The checkpoint of a search holds the pickled analysis, so a search which was started before the attribute was added
+    resumes with an analysis without it.
+    """
+    kwargs = (
+        dict(source_start=None) if cls is al.pc.DpsiSrcInvInterferometerAnalysis else {}
+    )
+    analysis = cls(dataset=datasets.interferometer, lens_start=lens_from(), **kwargs)
+    del analysis.__dict__["dpsi_mask"]
+
+    assert pickle.loads(pickle.dumps(analysis)).dpsi_mask is None
+
+
+@requires_jax
+@pytest.mark.parametrize("kind", ["interferometer", "interferometer_iterative"])
+def test__interferometer_analysis__dpsi_mask(kind, datasets):
+    interferometer = datasets.interferometer
+    dpsi_mask = np.array(interferometer.real_space_mask)
+
+    # A real-space mask which is larger than that of the corrections.
+    datasets.interferometer = al.Interferometer(
+        data=interferometer.data,
+        noise_map=interferometer.noise_map,
+        uv_wavelengths=interferometer.uv_wavelengths,
+        real_space_mask=al.Mask2D.circular(
+            shape_native=(7, 7), pixel_scales=1.0, radius=2.5
+        ),
+        transformer_class=type(interferometer.transformer),
+    )
+    dataset = datasets.interferometer.apply_sparse_operator()
+
+    fit = fit_from(kind, datasets, dpsi_mask=dpsi_mask)
+    kwargs = dict(dataset=dataset, lens_start=fit.lens_start, dpsi_mask=dpsi_mask)
+
+    if kind == "interferometer":
+        analysis = al.pc.DpsiSrcInvInterferometerAnalysis(
+            source_start=fit.source_start, use_sparse_operator=False, **kwargs
+        )
+    else:
+        analysis = al.pc.IterDpsiSrcInvInterferometerAnalysis(
+            n_iter=1, gauge_constraints=False, **kwargs
+        )
+
+    instance = al.pc.DpsiSrcPixelization(
+        dpsi_pixelization=fit.dpsi_pixelization, src_pixelization=fit.src_pixelization
+    )
+    log_likelihood = analysis.log_likelihood_function(instance=instance)
+
+    assert log_likelihood == pytest.approx(log_evidence_from(fit), rel=1.0e-8)
+    assert log_likelihood != pytest.approx(
+        log_evidence_from(fit_from(kind, datasets)), rel=1.0e-6
+    )
 
 
 @requires_jax

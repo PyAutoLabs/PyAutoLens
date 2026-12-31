@@ -17,11 +17,17 @@ requires_jax = pytest.mark.skipif(
 
 
 def iter_fit_from(
-    dataset, gauge_constraints=False, n_iter=2, src_coefficient=1.0, **kwargs
+    dataset,
+    gauge_constraints=False,
+    n_iter=2,
+    src_coefficient=1.0,
+    light=None,
+    **kwargs,
 ):
     lens = al.Galaxy(
         redshift=0.5,
         mass=al.mp.IsothermalSph(centre=(0.0, 0.0), einstein_radius=1.0),
+        **(light or {}),
     )
     dpsi_pixelization = al.pc.DpsiPixelization(
         mesh=al.pc.RegularDpsiMesh(factor=1),
@@ -113,6 +119,64 @@ def test__cost_identity_matches_direct_visibility_chi2(interferometer_7):
     )
 
     assert chi2_half == pytest.approx(chi2_direct, rel=1e-3)
+
+
+@requires_jax
+@pytest.mark.parametrize(
+    "light", [{}, {"bulge": al.lp.GaussianSph(intensity=0.5, sigma=0.8)}]
+)
+def test__primary_beam__is_in_the_normal_equations(interferometer_beamed, light):
+    """
+    The curvature matrix and data vector are those of the response pushed through the transformer, which applies the
+    primary beam.
+    """
+    dataset = interferometer_beamed.apply_sparse_operator()
+    fit = iter_fit_from(dataset, light=light)
+
+    F, D, A = fit._normal_equations_from(*fit.solve_joint_optimization())
+
+    transformed = np.asarray(
+        interferometer_beamed.transformer.transform_mapping_matrix(A)
+    )
+    weights = 1.0 / np.asarray(dataset.noise_map).real ** 2
+    data = np.asarray(fit.lens_subtracted_data)
+
+    np.testing.assert_allclose(
+        F,
+        np.real(transformed.conj().T @ (transformed * weights[:, None])),
+        rtol=1e-6,
+        atol=1e-8,
+    )
+    np.testing.assert_allclose(
+        D, np.real(transformed.conj().T @ (data * weights)), rtol=1e-6, atol=1e-8
+    )
+
+
+@requires_jax
+def test__primary_beam__without_corrections_is_the_ordinary_fit(interferometer_beamed):
+    dataset = interferometer_beamed.apply_sparse_operator()
+    settings = al.Settings(use_positive_only_solver=False, use_border_relocator=True)
+
+    fit = iter_fit_from(
+        dataset,
+        n_iter=30,
+        settings_inversion=settings,
+        preloads={"dpsi_grad_mat": 0.0 * iter_fit_from(dataset).dpsi_gradient_matrix},
+    )
+    fit.solve_joint_optimization()
+
+    ordinary_fit = al.FitInterferometer(
+        dataset=interferometer_beamed,
+        tracer=al.Tracer(
+            galaxies=[
+                fit.lens_start,
+                al.Galaxy(redshift=1.0, pixelization=fit.src_pixelization),
+            ]
+        ),
+        settings=settings,
+    )
+
+    assert fit.log_evidence() == pytest.approx(ordinary_fit.log_evidence, rel=1e-6)
 
 
 @requires_jax
