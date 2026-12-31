@@ -17,6 +17,7 @@ it. The JAX tests skip
 on the NumPy-only (no ``[optional]`` extras) CI leg.
 """
 
+import functools
 import importlib
 
 import numpy as np
@@ -214,14 +215,19 @@ if importlib.util.find_spec("jax") is not None:
 
     from autolens.jax.registration import register_tracer_classes
 
-    def _jit_solve(solver, tracer_from, source, *args):
-        return np.asarray(
-            jax.jit(
-                lambda s, *a: solver.solve(
-                    tracer_from(*a), source_plane_coordinate=(s[0], s[1])
-                ).array
-            )(jnp.array(source), *args)
+    @functools.lru_cache(maxsize=None)
+    def _jitted_solve(residual_threshold):
+        """One compiled solve of the core fixture per threshold: tracing and compiling it is nearly all of its cost."""
+        solver = _solver(residual_threshold=residual_threshold, use_jax=True)
+
+        return jax.jit(
+            lambda s: solver.solve(
+                _core_tracer(), source_plane_coordinate=(s[0], s[1])
+            ).array
         )
+
+    def _jit_solve(residual_threshold, source):
+        return np.asarray(_jitted_solve(residual_threshold)(jnp.array(source)))
 
     def _point_tracer(einstein_radius):
         lens = al.Galaxy(
@@ -268,10 +274,8 @@ requires_jax = pytest.mark.skipif(
 def test__jit_default_residual_threshold_removes_the_spurious_candidate():
     register_tracer_classes(_core_tracer())
 
-    unfiltered = _jit_solve(
-        _solver(residual_threshold=None, use_jax=True), _core_tracer, SOURCE
-    )
-    filtered = _jit_solve(_solver(use_jax=True), _core_tracer, SOURCE)
+    unfiltered = _jit_solve(None, SOURCE)
+    filtered = _jit_solve(_solver().residual_threshold, SOURCE)
 
     assert unfiltered.shape == filtered.shape
     assert _near_member(_finite_sorted(unfiltered)).sum() == 1
@@ -302,7 +306,7 @@ def test__vmap_matches_scalar_solves_with_residual_threshold():
     )
 
     for i, source in enumerate(np.asarray(sources)):
-        scalar = _finite_sorted(_jit_solve(solver, _core_tracer, tuple(source)))
+        scalar = _finite_sorted(_jit_solve(solver.residual_threshold, source))
         assert not _near_member(scalar).any()
         np.testing.assert_allclose(
             _finite_sorted(batched[i]), scalar, rtol=0.0, atol=1e-10

@@ -83,9 +83,15 @@ def test__jax_finds_every_image_numpy_finds(solver, tracer):
     jax.config.update("jax_enable_x64", True)
 
     expected = solver.solve(tracer=tracer, source_plane_coordinate=SOURCE).array
-    padded = solver.solve(
-        tracer=tracer, source_plane_coordinate=SOURCE, xp=jnp, remove_infinities=False
-    ).array
+    # Compiled in one program, as in a likelihood: outside `jax.jit` every operation is a program of its own.
+    padded = jax.jit(
+        lambda source: solver.solve(
+            tracer=tracer,
+            source_plane_coordinate=(source[0], source[1]),
+            xp=jnp,
+            remove_infinities=False,
+        ).array
+    )(jnp.array(SOURCE))
     images = np.asarray(padded)[np.isfinite(padded).all(axis=1)]
 
     assert padded.shape == (MAX_CONTAINING_SIZE, 2)
