@@ -42,6 +42,29 @@ def isothermal_shear_tracer(einstein_radius=1.6):
     )
 
 
+def solve_and_result_from(solver, **kwargs):
+    """
+    The positions of ``solver.solve`` and the ``solve_result`` they came from.
+
+    ``solve`` makes the ``solve_result`` call itself. A traced test which calls both compiles the whole search twice.
+    """
+    results = []
+    solve_result = solver.solve_result
+
+    def recorded(**kwargs):
+        results.append(solve_result(**kwargs))
+        return results[-1]
+
+    solver.solve_result = recorded
+    try:
+        positions = solver.solve(**kwargs)
+    finally:
+        del solver.solve_result
+
+    (result,) = results
+    return positions, result
+
+
 def load_problem(name):
     return json.loads((FILES / f"{name}.json").read_text())
 

@@ -26,6 +26,7 @@ from autolens.point.solver.certified.solver import CertifiedSolveResult
 from test_autolens.point.solver.certified.helpers import (
     isothermal_shear_tracer,
     match_one_to_one,
+    solve_and_result_from,
 )
 
 SOURCES = [(0.05, 0.03), (0.2, -0.1), (-0.12, 0.08)]
@@ -388,9 +389,10 @@ def test__traced_solve_fails_closed_when_flagged(monkeypatch):
 
     def both(b):
         tracer = isothermal_shear_tracer(b)
-        result = small.solve_result(tracer=tracer, source_plane_coordinate=SOURCES[0])
-        positions = small.solve(tracer=tracer, source_plane_coordinate=SOURCES[0]).array
-        return result.flag, result.image_mask, positions
+        positions, result = solve_and_result_from(
+            small, tracer=tracer, source_plane_coordinate=SOURCES[0]
+        )
+        return result.flag, result.image_mask, positions.array
 
     flag, mask, positions = jax.jit(both)(1.6)
 

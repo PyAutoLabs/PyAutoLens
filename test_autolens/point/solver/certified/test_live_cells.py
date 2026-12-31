@@ -3,7 +3,12 @@ The search evaluates only its live cells: ``pooled`` gives every masked cell the
 the lattice's group bounds drop no triangle its own bound would keep.
 
 ``search.CHUNK`` cells are evaluated together. It sets the speed only: every setting must give the same answer.
+
+The solvers of this file have no local refinement (``refine_levels=0``): no solve here has a cell for it, and it is nearly
+half of what is traced and compiled (``test_refine.py`` checks it).
 """
+
+import functools
 
 import numpy as np
 import pytest
@@ -60,29 +65,13 @@ def test__pooled_under_vmap_runs_every_model_to_its_end():
     np.testing.assert_array_equal(out["value"], np.where(mask[..., None], x**2, 0.0))
 
 
-def test__the_group_bounds_change_nothing_the_search_returns(monkeypatch):
+def test__the_group_bounds_change_nothing_the_search_returns(monkeypatch, in_one_chunk):
     """An infinite margin makes every triangle a candidate, so each is judged by its own bound alone."""
-    record = load_problem("viz_cluster_dpie_nfw")
-    analysis = AD.analyse(
-        tracer_from_record(record), plane_redshift=record["sources"][0]["redshift"]
-    )
-    params = AD.params_from(analysis.profiles, analysis.structure)
-    betas = jnp.array([s["beta"] for s in record["sources"]])
-
-    def solve():
-        solver = al.CertifiedPointSolver.for_limits_and_scale(
-            scale=record["scale"], refine_levels=0, **record["field"]
-        )
-        out = solver._solve_batch(
-            params, analysis.structure, betas, jnp.ones(len(betas))
-        )
-        return {k: np.asarray(v) for k, v in out.items()}
-
-    grouped = solve()
+    grouped = in_one_chunk("viz_cluster_dpie_nfw")
     monkeypatch.setattr(SE, "GROUP_MARGIN", jnp.inf)
-    direct = solve()
+    direct = _solve(monkeypatch, 64, "viz_cluster_dpie_nfw")
 
-    assert grouped["image_valid"].sum() > len(betas)
+    assert grouped["image_valid"].sum() > len(grouped["image_valid"])
     for name in ("n_pass_levels", "n_cut_levels", "n_core_cut_levels", "image_valid"):
         np.testing.assert_array_equal(grouped[name], direct[name])
     valid = grouped["image_valid"]
@@ -117,7 +106,7 @@ def _solve(monkeypatch, chunk, name):
     ]
     _set_chunk(monkeypatch, chunk)
     solver = al.CertifiedPointSolver.for_limits_and_scale(
-        scale=record["scale"], **record["field"]
+        scale=record["scale"], refine_levels=0, **record["field"]
     )
     out = solver._solve_batch(
         AD.params_from(analysis.profiles, analysis.structure),
@@ -128,9 +117,23 @@ def _solve(monkeypatch, chunk, name):
     return {key: np.asarray(value) for key, value in out.items()}
 
 
+@pytest.fixture(name="in_one_chunk", scope="module")
+def make_in_one_chunk():
+    """The solve of a regression problem in chunks of 64, once per problem: most of its cost is its compilation."""
+
+    @functools.lru_cache(maxsize=None)
+    def solve(name):
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            return _solve(monkeypatch, 64, name)
+
+    return solve
+
+
 @pytest.mark.parametrize("name", ["galaxy_sie_shear", "viz_cluster_dpie_nfw"])
-def test__the_chunk_size_changes_nothing_the_solve_returns(monkeypatch, name):
-    every = _solve(monkeypatch, 64, name)
+def test__the_chunk_size_changes_nothing_the_solve_returns(
+    monkeypatch, in_one_chunk, name
+):
+    every = in_one_chunk(name)
     # In chunks of 5 a level needs several, the last one part full.
     assert every["n_pass_levels"][:, :-1].sum(axis=0).max() > 5
 
@@ -152,7 +155,7 @@ def test__batch_with_one_busy_source_gives_the_solve_of_each_source(monkeypatch)
     """Under ``vmap`` the chunks run until the fullest model is done, and leave the finished ones as they are."""
     _set_chunk(monkeypatch, 8)
     solver = al.CertifiedPointSolver.for_limits_and_scale(
-        y_min=-3.0, y_max=3.0, x_min=-3.0, x_max=3.0
+        y_min=-3.0, y_max=3.0, x_min=-3.0, x_max=3.0, refine_levels=0
     )
     mass = al.mp.Isothermal(
         centre=(0.0, 0.0), ell_comps=(0.1, 0.05), einstein_radius=1.6
@@ -184,7 +187,7 @@ def test__batch_with_one_busy_source_gives_the_solve_of_each_source(monkeypatch)
 def test__gradient_does_not_depend_on_the_chunk_size(monkeypatch):
     """The search carries no derivative, so reverse mode never meets its loop. The finish carries all of it."""
     solver = al.CertifiedPointSolver.for_limits_and_scale(
-        y_min=-3.0, y_max=3.0, x_min=-3.0, x_max=3.0
+        y_min=-3.0, y_max=3.0, x_min=-3.0, x_max=3.0, refine_levels=0
     )
     mass = al.mp.Isothermal(
         centre=(0.0, 0.0), ell_comps=(0.1, 0.05), einstein_radius=1.6
