@@ -497,8 +497,16 @@ def _check_cluster():
 
 
 def _check_image_plane_gradient():
-    # image plane, certified solver: one batched solve. Without the local refinement, as in `_check_image_plane`
-    _compare(al.FitPositionsImagePairRepeatSolved, _certified(refine_levels=0), gradient=True)
+    # image plane, certified solver: one batched solve. Without the local refinement, as in `_check_image_plane`. The
+    # free `H0` makes each family's distance ratio a traced value
+    model = _model()
+    model.cosmology = af.Model(al.cosmo.FlatLambdaCDM, H0=af.UniformPrior(0.0, 150.0))
+    _compare(
+        al.FitPositionsImagePairRepeatSolved,
+        _certified(refine_levels=0),
+        gradient=True,
+        model=model,
+    )
     print("JAX_OK image_plane_gradient")
 
 

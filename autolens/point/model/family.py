@@ -412,12 +412,10 @@ class PointFamilySharedState:
                 )
             )
             ratios.append(
-                float(
-                    adapters.distance_ratio(
-                        tracer,
-                        analysis.redshift_lens,
-                        self.plane_redshifts[family["plane_index"]],
-                    )
+                adapters.distance_ratio(
+                    tracer,
+                    analysis.redshift_lens,
+                    self.plane_redshifts[family["plane_index"]],
                 )
             )
 
