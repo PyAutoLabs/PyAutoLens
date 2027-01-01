@@ -238,8 +238,8 @@ class FitPositionsImagePairAll(AbstractFitPositionsImagePair):
             ).any(axis=1)
         )
 
-        # With no finite model positions `n_permutations` is 0, so `-log(0)` is `+inf` while the
-        # permutation sum is `-inf`, and the two combine to NaN. `fitness.py` converts a NaN
+        # With no finite model positions the number of permutations is 0, so `-log(0)` is `+inf`
+        # while the permutation sum is `-inf`, and the two combine to NaN. `fitness.py` converts a NaN
         # log-likelihood into `resample_figure_of_merit`, so the model would be silently rejected
         # rather than scored -- the exact outcome `no_image_residual` exists to avoid.
         #
@@ -258,12 +258,14 @@ class FitPositionsImagePairAll(AbstractFitPositionsImagePair):
 
         has_image = n_non_nan_model_positions > 0
 
-        n_permutations = (
+        # The log of `n_model_positions ** n_data`, without forming that integer: it overflows
+        # 64 bits from e.g. 5 model and 28 observed positions.
+        log_n_permutations = len(self.data) * self._xp.log(
             self._xp.where(has_image, n_non_nan_model_positions, 1)
-        ) ** len(self.data)
+        )
 
         chi_squared = -2.0 * (
-            -self._xp.log(n_permutations)
+            -log_n_permutations
             + self._xp.sum(self.all_permutations_log_likelihoods())
         )
 

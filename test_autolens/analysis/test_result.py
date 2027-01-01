@@ -302,6 +302,30 @@ def test__image_plane_multiple_image_positions_for_single_image_from__counts_fin
     assert positions.in_list == [(0.3, 0.2), (-0.3, -0.2)]
 
 
+def test__image_plane_multiple_image_positions__single_image_recovery_uses_plane_redshift(
+    monkeypatch, analysis_imaging_7x7
+):
+    """
+    With more than one source plane, the inward walk which recovers extra images must
+    trace to the plane that was asked for, not to the last plane of the tracer.
+    """
+    redshifts = []
+
+    def _solve(self, *args, plane_redshift=None, **kwargs):
+        redshifts.append(plane_redshift)
+        if len(redshifts) == 1:
+            return np.array([[1.0, 0.5]])
+        return np.array([[0.3, 0.2], [-0.3, -0.2]])
+
+    result = _result_with_stubbed_solver(monkeypatch, analysis_imaging_7x7, None)
+    monkeypatch.setattr(res.PointSolver, "solve", _solve)
+
+    positions = result.image_plane_multiple_image_positions(plane_redshift=1.0)
+
+    assert redshifts == [1.0, 1.0]
+    assert positions.in_list == [(0.3, 0.2), (-0.3, -0.2)]
+
+
 def test__positions_threshold_from(analysis_imaging_7x7):
     tracer = al.Tracer(
         galaxies=[
