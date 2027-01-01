@@ -153,7 +153,9 @@ class Result(AgResultDataset):
         multiple_images = self._finite_multiple_images_from(multiple_images)
 
         if multiple_images.shape[0] <= 1:
-            return self.image_plane_multiple_image_positions_for_single_image_from()
+            return self.image_plane_multiple_image_positions_for_single_image_from(
+                plane_redshift=plane_redshift
+            )
 
         return aa.Grid2DIrregular(values=multiple_images)
 

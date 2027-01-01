@@ -427,3 +427,44 @@ def test__padded_model_positions__log_likelihoods_identical_to_padding_removed()
 
     np.testing.assert_array_equal(padded_np, expected)
     np.testing.assert_allclose(np.asarray(padded_jax), expected, rtol=1e-14)
+
+
+@pytest.mark.parametrize("use_jax", [False, True])
+@pytest.mark.parametrize(
+    "total_model, total_data", [(5, 28), (8, 21), (8, 22), (4, 32)]
+)
+def test__many_positions__permutation_penalty_does_not_overflow(
+    total_model, total_data, use_jax
+):
+    """
+    The permutation penalty is `total_data * log(total_model)`. Forming
+    `total_model ** total_data` first overflows a 64-bit integer, which gave a wrong
+    penalty, an infinite log likelihood or a NaN depending on the wrapped value.
+    """
+    xp = np
+
+    if use_jax:
+        jax = pytest.importorskip("jax")
+        import jax.numpy as xp
+
+        jax.config.update("jax_enable_x64", True)
+
+    fit = al.FitPositionsImagePairAll(
+        name="point_0",
+        data=al.Grid2DIrregular(
+            [(y, 0.0) for y in np.linspace(-1.0, 1.0, total_data)]
+        ),
+        noise_map=al.ArrayIrregular(values=np.ones(total_data)),
+        tracer=tracer,
+        solver=al.mock.MockPointSolver(
+            al.Grid2DIrregular([(0.1 * i, 0.5) for i in range(total_model)])
+        ),
+        xp=xp,
+    )
+
+    expected = -2.0 * (
+        np.sum(np.asarray(fit.all_permutations_log_likelihoods()))
+        - total_data * np.log(total_model)
+    )
+
+    assert float(fit.chi_squared) == pytest.approx(expected, rel=1.0e-5)
