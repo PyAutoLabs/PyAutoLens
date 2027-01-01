@@ -19,7 +19,7 @@ import json
 import logging
 import os
 import numpy as np
-from typing import List, Optional, Union
+from typing import List, Optional, Tuple, Union
 
 import autoarray as aa
 import autogalaxy as ag
@@ -38,6 +38,59 @@ from autolens.point.solver import PointSolver
 from autonerves.test_mode import is_test_mode, skip_checks
 
 logger = logging.getLogger(__name__)
+
+
+def _mass_profiles_from(profiles) -> List[ag.mp.MassProfile]:
+    """
+    The mass profiles of a list of profiles, in order, where a `Basis` (a mass profile by its class, whatever is in it)
+    is replaced by those it has in it.
+    """
+    return [
+        mass_profile
+        for profile in profiles
+        for mass_profile in (
+            _mass_profiles_from(profile.profile_list)
+            if isinstance(profile, ag.lp_basis.Basis)
+            else [profile]
+        )
+        if isinstance(mass_profile, ag.mp.MassProfile)
+    ]
+
+
+def mass_centre_from(tracer: Tracer) -> Tuple[float, float]:
+    """
+    Returns the centre of the mass of a tracer, which is that of its first mass profile with a centre of mass.
+
+    An `ExternalShear`, `ExternalPotential` or `MassSheet` has none: its `centre` is only the origin of its coordinates.
+    Neither has a profile given by values on a grid, e.g. an `InputPotential`. They are left out wherever they are in
+    the model, and so is a `Basis` which has only light profiles.
+
+    If the tracer has no other mass profile, the `centre` of the first is returned.
+
+    Parameters
+    ----------
+    tracer
+        The tracer whose galaxies and fields, in the order they were input, have the mass profiles.
+    """
+    for mass_profile in _mass_profiles_from(
+        profile
+        for member in tracer.members
+        for profile in member.cls_list_from(cls=ag.mp.MassProfile)
+    ):
+        if not isinstance(
+            mass_profile,
+            (
+                ag.mp.ExternalShear,
+                ag.mp.ExternalPotential,
+                ag.mp.MassSheet,
+                ag.mp.InputDeflections,
+                ag.mp.InputPotential,
+                ag.mp.GaussianRandomField,
+            ),
+        ):
+            return mass_profile.centre
+
+    return tracer.extract_attribute(cls=ag.mp.MassProfile, attr_name="centre")[0]
 
 
 class Result(AgResultDataset):
@@ -452,7 +505,9 @@ class Result(AgResultDataset):
         mass_centre_radial_distance_min
             The minimum radial distance from the mass model centre that a multiple image position must be to be
             included in the likelihood penalty or resampling. If `None` all positions are used. This is an additional
-            method to remove central images that may make it through the point solver's magnification threshold.
+            method to remove central images that may make it through the point solver's magnification threshold. The
+            centre is that of the first mass profile which has one, so not that of an `ExternalShear` or `MassSheet`,
+            also if the lens has several galaxies.
         plane_redshift
             The plane redshift of the lensed source, which is only required when a double (or triple) source plane lens
             system is being analysed where the specific plane via its redshift is required to define whihch source
@@ -506,12 +561,8 @@ class Result(AgResultDataset):
             )
 
         if mass_centre_radial_distance_min is not None:
-            mass_centre = self.max_log_likelihood_tracer.extract_attribute(
-                cls=ag.mp.MassProfile, attr_name="centre"
-            )
-
             distances = positions.distances_to_coordinate_from(
-                coordinate=mass_centre[0]
+                coordinate=mass_centre_from(tracer=self.max_log_likelihood_tracer)
             )
 
             positions = positions[distances > mass_centre_radial_distance_min]

@@ -489,6 +489,62 @@ def test__positions_likelihood_from__mass_centre_radial_distance_min(
     )
 
 
+MASS_PROFILES = {
+    "mass": al.mp.Isothermal(centre=(0.5, 0.0), einstein_radius=1.0),
+    "shear": al.mp.ExternalShear(gamma_1=0.05),
+    "sheet": al.mp.MassSheet(centre=(0.1, 0.0), kappa=0.05),
+    "external": al.mp.ExternalPotential(gamma_1=0.05),
+    "light": al.lp_basis.Basis(
+        profile_list=[al.lp.Gaussian(centre=(0.0, 0.0), intensity=1.0)]
+    ),
+    "satellite": al.mp.IsothermalSph(centre=(1.5, 0.0), einstein_radius=0.1),
+}
+
+
+@pytest.mark.parametrize(
+    "names_of_galaxies, positions_kept",
+    [
+        # The position at (0.52, 0.0) is the central image of the mass.
+        ([["mass"]], [1.5, -0.5]),
+        ([["mass", "shear"]], [1.5, -0.5]),
+        ([["shear", "mass"]], [1.5, -0.5]),
+        ([["shear", "sheet", "external", "light", "mass"]], [1.5, -0.5]),
+        ([["shear"], ["mass"]], [1.5, -0.5]),
+        # In a group, the first mass profile with a centre counts.
+        ([["mass", "shear"], ["satellite"]], [1.5, -0.5]),
+        ([["shear", "satellite"], ["mass"]], [0.52, -0.5]),
+        # Without any, the coordinate origin of the first counts.
+        ([["shear"]], [0.52, 1.5, -0.5]),
+    ],
+)
+def test__positions_likelihood_from__mass_centre_is_not_that_of_a_shear_or_sheet(
+    names_of_galaxies, positions_kept, analysis_imaging_7x7
+):
+    tracer = al.Tracer(
+        galaxies=[
+            *(
+                al.Galaxy(redshift=0.5, **{name: MASS_PROFILES[name] for name in names})
+                for names in names_of_galaxies
+            ),
+            al.Galaxy(redshift=1.0, bulge=al.lp.SersicSph(centre=(0.0, 0.01))),
+        ]
+    )
+
+    result = res.Result(
+        samples_summary=al.m.MockSamplesSummary(max_log_likelihood_instance=tracer),
+        analysis=analysis_imaging_7x7,
+    )
+
+    positions_likelihood = result.positions_likelihood_from(
+        factor=1.0,
+        minimum_threshold=0.2,
+        positions=al.Grid2DIrregular([(0.52, 0.0), (1.5, 0.0), (-0.5, 0.0)]),
+        mass_centre_radial_distance_min=0.1,
+    )
+
+    assert positions_likelihood.positions.array[:, 0] == pytest.approx(positions_kept)
+
+
 def test__results_include_mask__available_as_property(
     analysis_imaging_7x7, masked_imaging_7x7, samples_summary_with_result
 ):
