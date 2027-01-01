@@ -16,15 +16,23 @@ import autogalaxy as ag
 import autolens as al
 from autolens import exc
 
-from test_autolens.point.solver.certified.helpers import ell_comps_from_q, tracer_of
+from test_autolens.point.solver.certified.helpers import (
+    ell_comps_from_q,
+    solve_and_result_from,
+    tracer_of,
+)
 
 SOURCE = (0.05, 0.03)
 
 
 @pytest.fixture(name="solver", scope="module")
 def make_solver():
+    """
+    Without the local refinement, which is nearly half of what is traced and compiled: no source here is refined,
+    because a refused model never is and the valid ones have no cell for it.
+    """
     return al.CertifiedPointSolver.for_limits_and_scale(
-        y_min=-3.0, y_max=3.0, x_min=-3.0, x_max=3.0
+        y_min=-3.0, y_max=3.0, x_min=-3.0, x_max=3.0, refine_levels=0
     )
 
 
@@ -142,10 +150,10 @@ def make_under_jit(solver):
     """One compiled function for every traced case: (solve_result.refused, solve positions)."""
 
     def refused_and_positions(values):
-        tracer = _domain_tracer(*values)
-        result = solver.solve_result(tracer=tracer, source_plane_coordinate=SOURCE)
-        positions = solver.solve(tracer=tracer, source_plane_coordinate=SOURCE).array
-        return result.refused, positions
+        positions, result = solve_and_result_from(
+            solver, tracer=_domain_tracer(*values), source_plane_coordinate=SOURCE
+        )
+        return result.refused, positions.array
 
     return jax.jit(refused_and_positions)
 
@@ -269,9 +277,21 @@ def test__refused_result_returns_no_image_although_its_search_found_some(solver)
     assert not np.asarray(result.certified).any()
     assert np.all(np.isinf(np.asarray(result.positions)))
     assert np.all(np.isnan(np.asarray(result.magnifications)))
-    # a statically refused model of the same kind has the same number of rows
+    # a statically refused model of the same kind has the same number of rows, with and without the local refinement
     static = tracer_of(
         al.mp.PowerLaw(centre=(0.0, 0.0), einstein_radius=1.2, slope=2.1)
     )
     refused = solver.solve_result(tracer=static, source_plane_coordinate=SOURCE)
     assert refused.positions.shape == result.positions.shape
+
+    default = al.CertifiedPointSolver.for_limits_and_scale(
+        y_min=-3.0, y_max=3.0, x_min=-3.0, x_max=3.0
+    )
+    refused = default.solve_result(tracer=static, source_plane_coordinate=SOURCE)
+    solved = jax.eval_shape(
+        lambda: default.solve_result(
+            tracer=tracer_of(_isothermal()), source_plane_coordinate=SOURCE
+        )
+    )
+    assert refused.positions.shape == solved.positions.shape
+    assert solved.positions.shape[0] > result.positions.shape[0]
