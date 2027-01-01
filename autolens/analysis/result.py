@@ -61,17 +61,16 @@ def mass_centre_from(
     tracer: Tracer, plane_redshift: Optional[float] = None
 ) -> Tuple[float, float]:
     """
-    Returns the centre of the mass of the lens, which is that of the first mass profile in the lens plane with a centre
-    of mass.
-
-    The lens plane is that of the first mass profile, of any type, in front of the source. The mass of the source is
-    therefore never used, and nor is that of the first source of a double source plane lens, which is in front of the
-    second, unless it is listed before the lens.
+    Returns the centre of the mass of the lens, which is that of the first mass profile with a centre of mass in front
+    of the source, whose own mass is never used.
 
     An `ExternalShear`, `ExternalPotential` or `MassSheet` has no centre of mass: its `centre` is only the origin of its
     coordinates. Neither has a profile given by values on a grid, e.g. an `InputPotential`. They are left out wherever
-    they are in the lens plane, and so is a `Basis` which has only light profiles. If the lens plane has no other mass
-    profile, the `centre` of the first is returned.
+    they are in the model, and so is a `Basis` which has only light profiles. If there is no other mass profile in front
+    of the source, the `centre` of the first is returned.
+
+    The first source of a double source plane lens is in front of the second. Its mass is used for the images of the
+    second if it is listed before that of the lens, or if the lens has no centre of mass.
 
     Parameters
     ----------
@@ -84,46 +83,33 @@ def mass_centre_from(
         plane_redshift = max(tracer.plane_redshifts)
 
     # Not `cls_list_from`, which the line-of-sight fields refuse because they are not the sum of their shears.
-    mass_profiles_of_members = [
-        (member.redshift, _mass_profiles_from(member.__dict__.values()))
+    profiles_in_front = [
+        value
         for member in tracer.members
         if member.redshift < plane_redshift - 1.0e-8
+        for value in member.__dict__.values()
+        if isinstance(value, ag.mp.MassProfile)
     ]
 
-    lens_redshift = next(
-        (redshift for redshift, profiles in mass_profiles_of_members if profiles), None
-    )
+    for mass_profile in _mass_profiles_from(profiles_in_front):
+        if not isinstance(
+            mass_profile,
+            (
+                ag.mp.ExternalShear,
+                ag.mp.ExternalPotential,
+                ag.mp.MassSheet,
+                ag.mp.InputDeflections,
+                ag.mp.InputPotential,
+                ag.mp.GaussianRandomField,
+            ),
+        ):
+            return mass_profile.centre
 
-    if lens_redshift is None:
-        # No mass is in front of the source, so this is not a lens.
-        return tuple(
-            tracer.extract_attribute(cls=ag.mp.MassProfile, attr_name="centre")[0]
-        )
+    if profiles_in_front:
+        return profiles_in_front[0].centre
 
-    mass_profiles = [
-        profile
-        for redshift, profiles in mass_profiles_of_members
-        if abs(redshift - lens_redshift) <= 1.0e-8
-        for profile in profiles
-    ]
-
-    without_centre = (
-        ag.mp.ExternalShear,
-        ag.mp.ExternalPotential,
-        ag.mp.MassSheet,
-        ag.mp.InputDeflections,
-        ag.mp.InputPotential,
-        ag.mp.GaussianRandomField,
-    )
-
-    return next(
-        (
-            profile.centre
-            for profile in mass_profiles
-            if not isinstance(profile, without_centre)
-        ),
-        mass_profiles[0].centre,
-    )
+    # No mass is in front of the source, so this is not a lens.
+    return tuple(tracer.extract_attribute(cls=ag.mp.MassProfile, attr_name="centre")[0])
 
 
 class Result(AgResultDataset):
@@ -539,8 +525,8 @@ class Result(AgResultDataset):
             The minimum radial distance from the mass model centre that a multiple image position must be to be
             included in the likelihood penalty or resampling. If `None` all positions are used. This is an additional
             method to remove central images that may make it through the point solver's magnification threshold. The
-            centre is that of the first mass profile in the lens plane which has one, so not that of an `ExternalShear`
-            or `MassSheet`, also if the lens has several galaxies (see `mass_centre_from`).
+            centre is that of the first mass profile in front of the source which has one, so not that of an
+            `ExternalShear` or `MassSheet`, also if the lens has several galaxies (see `mass_centre_from`).
         plane_redshift
             The plane redshift of the lensed source, which is only required when a double (or triple) source plane lens
             system is being analysed where the specific plane via its redshift is required to define whihch source

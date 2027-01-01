@@ -579,22 +579,39 @@ def test__mass_centre_from__line_of_sight_field(field_cls):
 @pytest.mark.parametrize(
     "galaxies, plane_redshift, centre",
     [
+        # "mass" is at (0.5, 0.0), "satellite" at (1.5, 0.0), and the coordinate origin of "sheet" is (0.1, 0.0).
+        ([(0.5, "mass", "shear"), (1.0,)], None, (0.5, 0.0)),
+        ([(0.5, "shear", "mass"), (1.0,)], None, (0.5, 0.0)),
+        # Another plane in front of the lens, or behind it.
+        ([(0.3, "sheet"), (0.5, "mass"), (1.0,)], None, (0.5, 0.0)),
+        ([(0.3, "shear"), (0.5, "mass"), (1.0,)], None, (0.5, 0.0)),
+        ([(0.7, "sheet"), (0.5, "mass"), (1.0,)], None, (0.5, 0.0)),
+        ([(0.5, "mass"), (0.3, "sheet", "satellite"), (1.0,)], None, (0.5, 0.0)),
+        ([(0.3, "sheet", "satellite"), (0.5, "mass"), (1.0,)], None, (1.5, 0.0)),
         # The mass of the source is not that of the lens, also if the lens has no centre of mass.
         ([(0.5, "shear"), (0.8, "mass")], None, (0.0, 0.0)),
         ([(0.5, "sheet", "shear"), (0.8, "mass")], None, (0.1, 0.0)),
+        ([(0.5, "light", "sheet"), (0.8, "mass")], None, (0.0, 0.0)),
         ([(0.8, "mass"), (0.5, "shear")], None, (0.0, 0.0)),
+        ([(0.5, "shear", "satellite"), (0.8, "mass")], None, (1.5, 0.0)),
         ([(0.8, "mass"), (0.5, "shear", "satellite")], None, (1.5, 0.0)),
-        # Two source planes, of which the first has mass.
-        ([(0.5, "shear"), (0.8, "mass"), (2.0,)], None, (0.0, 0.0)),
-        ([(0.5, "shear"), (0.8, "mass"), (2.0,)], 2.0, (0.0, 0.0)),
-        ([(0.5, "shear"), (0.8, "mass"), (2.0,)], 0.8, (0.0, 0.0)),
+        # Two sources. The mass of the first is in front of the second, and counts for its images like any other.
+        ([(0.5, "shear", "satellite"), (0.8, "mass"), (2.0,)], None, (1.5, 0.0)),
         ([(0.5, "shear", "satellite"), (0.8, "mass"), (2.0,)], 2.0, (1.5, 0.0)),
+        ([(0.5, "shear", "satellite"), (0.8, "mass"), (2.0,)], 0.8, (1.5, 0.0)),
+        ([(0.8, "mass"), (0.5, "shear", "satellite"), (2.0,)], None, (0.5, 0.0)),
+        ([(0.8, "mass"), (0.5, "shear", "satellite"), (2.0,)], 2.0, (0.5, 0.0)),
         ([(0.8, "mass"), (0.5, "shear", "satellite"), (2.0,)], 0.8, (1.5, 0.0)),
+        ([(0.5, "shear"), (0.8, "mass"), (2.0,)], None, (0.5, 0.0)),
+        ([(0.5, "shear"), (0.8, "mass"), (2.0,)], 2.0, (0.5, 0.0)),
+        ([(0.5, "shear"), (0.8, "mass"), (2.0,)], 0.8, (0.0, 0.0)),
         # Without mass in front of the source there is only that of the source.
         ([(0.5,), (0.8, "mass")], None, (0.5, 0.0)),
     ],
 )
-def test__mass_centre_from__is_that_of_the_lens_plane(galaxies, plane_redshift, centre):
+def test__mass_centre_from__is_the_first_in_front_of_the_source(
+    galaxies, plane_redshift, centre
+):
     tracer = al.Tracer(galaxies=[galaxy_from(*galaxy) for galaxy in galaxies])
 
     assert (
