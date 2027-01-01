@@ -1438,29 +1438,16 @@ class Tracer(ABC, ag.OperateImageGalaxies):
             The class type of object whose attribute is extracted (e.g. light profile, mass profile).
         attr_name
             The name of the attribute which is extracted from the class type (e.g. axis_ratio, centre).
+        filter_nones
+            If True, None entries, which stand for profiles without the attribute, are removed. They are always removed
+            from a `Grid2DIrregular`, which cannot hold them.
         """
-
-        def extract(value, name):
-            try:
-                return getattr(value, name)
-            except (AttributeError, IndexError):
-                return None
 
         # Members, not galaxies: this lists the *attributes of profiles* (e.g. every mass profile centre),
         # so a field's profiles are included alongside the galaxies'.
-        attributes = [
-            extract(value, attr_name)
-            for galaxy in self.members
-            for value in galaxy.__dict__.values()
-            if isinstance(value, cls)
-        ]
-
-        if attributes == []:
-            return None
-        elif isinstance(attributes[0], float):
-            return aa.ArrayIrregular(values=attributes)
-        elif isinstance(attributes[0], tuple):
-            return aa.Grid2DIrregular(values=attributes)
+        return ag.Galaxies(galaxies=self.members).extract_attribute(
+            cls=cls, attr_name=attr_name, filter_nones=filter_nones
+        )
 
     def extract_attributes_of_planes(
         self, cls: Type, attr_name: str, filter_nones: Optional[bool] = False
