@@ -57,41 +57,73 @@ def _mass_profiles_from(values) -> List[ag.mp.MassProfile]:
     ]
 
 
-def mass_centre_from(tracer: Tracer) -> Tuple[float, float]:
+def mass_centre_from(
+    tracer: Tracer, plane_redshift: Optional[float] = None
+) -> Tuple[float, float]:
     """
-    Returns the centre of the mass of a tracer, which is that of its first mass profile with a centre of mass.
+    Returns the centre of the mass of the lens, which is that of the first mass profile in the lens plane with a centre
+    of mass.
 
-    An `ExternalShear`, `ExternalPotential` or `MassSheet` has none: its `centre` is only the origin of its coordinates.
-    Neither has a profile given by values on a grid, e.g. an `InputPotential`. They are left out wherever they are in
-    the model, and so is a `Basis` which has only light profiles.
+    The lens plane is that of the first mass profile, of any type, in front of the source. The mass of the source is
+    therefore never used, and nor is that of the first source of a double source plane lens, which is in front of the
+    second, unless it is listed before the lens.
 
-    If the tracer has no other mass profile, the `centre` of the first is returned.
+    An `ExternalShear`, `ExternalPotential` or `MassSheet` has no centre of mass: its `centre` is only the origin of its
+    coordinates. Neither has a profile given by values on a grid, e.g. an `InputPotential`. They are left out wherever
+    they are in the lens plane, and so is a `Basis` which has only light profiles. If the lens plane has no other mass
+    profile, the `centre` of the first is returned.
 
     Parameters
     ----------
     tracer
         The tracer whose galaxies and fields, in the order they were input, have the mass profiles.
+    plane_redshift
+        The redshift of the source whose multiple images are used. If `None` it is that of the last plane.
     """
-    for mass_profile in _mass_profiles_from(
-        # Not `cls_list_from`, which the line-of-sight fields refuse because they are not the sum of their shears.
-        value
-        for member in tracer.members
-        for value in member.__dict__.values()
-    ):
-        if not isinstance(
-            mass_profile,
-            (
-                ag.mp.ExternalShear,
-                ag.mp.ExternalPotential,
-                ag.mp.MassSheet,
-                ag.mp.InputDeflections,
-                ag.mp.InputPotential,
-                ag.mp.GaussianRandomField,
-            ),
-        ):
-            return mass_profile.centre
+    if plane_redshift is None:
+        plane_redshift = max(tracer.plane_redshifts)
 
-    return tracer.extract_attribute(cls=ag.mp.MassProfile, attr_name="centre")[0]
+    # Not `cls_list_from`, which the line-of-sight fields refuse because they are not the sum of their shears.
+    mass_profiles_of_members = [
+        (member.redshift, _mass_profiles_from(member.__dict__.values()))
+        for member in tracer.members
+        if member.redshift < plane_redshift - 1.0e-8
+    ]
+
+    lens_redshift = next(
+        (redshift for redshift, profiles in mass_profiles_of_members if profiles), None
+    )
+
+    if lens_redshift is None:
+        # No mass is in front of the source, so this is not a lens.
+        return tuple(
+            tracer.extract_attribute(cls=ag.mp.MassProfile, attr_name="centre")[0]
+        )
+
+    mass_profiles = [
+        profile
+        for redshift, profiles in mass_profiles_of_members
+        if abs(redshift - lens_redshift) <= 1.0e-8
+        for profile in profiles
+    ]
+
+    without_centre = (
+        ag.mp.ExternalShear,
+        ag.mp.ExternalPotential,
+        ag.mp.MassSheet,
+        ag.mp.InputDeflections,
+        ag.mp.InputPotential,
+        ag.mp.GaussianRandomField,
+    )
+
+    return next(
+        (
+            profile.centre
+            for profile in mass_profiles
+            if not isinstance(profile, without_centre)
+        ),
+        mass_profiles[0].centre,
+    )
 
 
 class Result(AgResultDataset):
@@ -507,8 +539,8 @@ class Result(AgResultDataset):
             The minimum radial distance from the mass model centre that a multiple image position must be to be
             included in the likelihood penalty or resampling. If `None` all positions are used. This is an additional
             method to remove central images that may make it through the point solver's magnification threshold. The
-            centre is that of the first mass profile which has one, so not that of an `ExternalShear` or `MassSheet`,
-            also if the lens has several galaxies.
+            centre is that of the first mass profile in the lens plane which has one, so not that of an `ExternalShear`
+            or `MassSheet`, also if the lens has several galaxies (see `mass_centre_from`).
         plane_redshift
             The plane redshift of the lensed source, which is only required when a double (or triple) source plane lens
             system is being analysed where the specific plane via its redshift is required to define whihch source
@@ -563,7 +595,10 @@ class Result(AgResultDataset):
 
         if mass_centre_radial_distance_min is not None:
             distances = positions.distances_to_coordinate_from(
-                coordinate=mass_centre_from(tracer=self.max_log_likelihood_tracer)
+                coordinate=mass_centre_from(
+                    tracer=self.max_log_likelihood_tracer,
+                    plane_redshift=plane_redshift,
+                )
             )
 
             positions = positions[distances > mass_centre_radial_distance_min]
