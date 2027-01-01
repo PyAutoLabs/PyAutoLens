@@ -40,18 +40,18 @@ from autonerves.test_mode import is_test_mode, skip_checks
 logger = logging.getLogger(__name__)
 
 
-def _mass_profiles_from(profiles) -> List[ag.mp.MassProfile]:
+def _mass_profiles_from(values) -> List[ag.mp.MassProfile]:
     """
-    The mass profiles of a list of profiles, in order, where a `Basis` (a mass profile by its class, whatever is in it)
+    The mass profiles in a list of any objects, in order, where a `Basis` (a mass profile by its class, whatever is in it)
     is replaced by those it has in it.
     """
     return [
         mass_profile
-        for profile in profiles
+        for value in values
         for mass_profile in (
-            _mass_profiles_from(profile.profile_list)
-            if isinstance(profile, ag.lp_basis.Basis)
-            else [profile]
+            _mass_profiles_from(value.profile_list)
+            if isinstance(value, ag.lp_basis.Basis)
+            else [value]
         )
         if isinstance(mass_profile, ag.mp.MassProfile)
     ]
@@ -73,9 +73,10 @@ def mass_centre_from(tracer: Tracer) -> Tuple[float, float]:
         The tracer whose galaxies and fields, in the order they were input, have the mass profiles.
     """
     for mass_profile in _mass_profiles_from(
-        profile
+        # Not `cls_list_from`, which the line-of-sight fields refuse because they are not the sum of their shears.
+        value
         for member in tracer.members
-        for profile in member.cls_list_from(cls=ag.mp.MassProfile)
+        for value in member.__dict__.values()
     ):
         if not isinstance(
             mass_profile,
