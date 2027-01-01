@@ -837,10 +837,40 @@ def test__extract_attribute__three_galaxies_multiple_profiles__returns_all_value
     assert values.in_list == [0.9, 0.8, 0.7, 0.6]
 
 
-def test__extract_attribute__incorrect_attr_name__does_not_raise():
+def test__extract_attribute__incorrect_attr_name__returns_none():
     g0 = al.Galaxy(redshift=0.5, mp_0=al.m.MockMassProfile(value=0.9, value1=(1.0, 1.0)))
     tracer = al.Tracer(galaxies=[g0])
-    tracer.extract_attribute(cls=al.mp.MassProfile, attr_name="incorrect_value")
+    values = tracer.extract_attribute(cls=al.mp.MassProfile, attr_name="incorrect_value")
+    assert values is None
+
+
+@pytest.mark.parametrize("shear_first", [True, False])
+def test__extract_attribute__one_galaxy_without_it__order_and_filter_nones(shear_first):
+    shear = al.Galaxy(redshift=0.5, shear=al.mp.ExternalShear(gamma_1=0.05))
+    mass = al.Galaxy(redshift=0.5, mass=al.mp.IsothermalSph(einstein_radius=1.3))
+
+    tracer = al.Tracer(galaxies=[shear, mass] if shear_first else [mass, shear])
+
+    values = tracer.extract_attribute(
+        cls=al.mp.MassProfile, attr_name="einstein_radius"
+    )
+    assert values.in_list == ([None, 1.3] if shear_first else [1.3, None])
+
+    values = tracer.extract_attribute(
+        cls=al.mp.MassProfile, attr_name="einstein_radius", filter_nones=True
+    )
+    assert values.in_list == [1.3]
+
+
+def test__extract_attribute__coordinates__galaxy_without_them_is_left_out():
+    g0 = al.Galaxy(redshift=0.5, mp_0=al.m.MockMassProfile(value=0.9))
+    g1 = al.Galaxy(redshift=0.5, mp_0=al.m.MockMassProfile(value=0.8, value1=(2.0, 2.0)))
+
+    for galaxies in ([g0, g1], [g1, g0]):
+        values = al.Tracer(galaxies=galaxies).extract_attribute(
+            cls=al.mp.MassProfile, attr_name="value1"
+        )
+        assert values.in_list == [(2.0, 2.0)]
 
 
 # ── extract_attributes_of_plane ───────────────────────────────────────────────
@@ -904,6 +934,20 @@ def test__extract_attributes_of_plane__filter_nones_true__excludes_none_entries(
     assert values[0] == 0.9
     assert values[1] == 0.8
     assert values[2].in_list == [0.7, 0.6]
+
+
+def test__extract_attributes_of_plane__filter_nones_true__keeps_zero():
+    tracer = al.Tracer(
+        galaxies=[
+            al.Galaxy(redshift=0.5, mp_0=al.m.MockMassProfile(value=0.0)),
+            al.Galaxy(redshift=1.0),
+        ]
+    )
+    values = tracer.extract_attributes_of_planes(
+        cls=al.mp.MassProfile, attr_name="value", filter_nones=True
+    )
+
+    assert [value.in_list for value in values] == [[0.0]]
 
 
 # ── extract_attributes_of_galaxies ───────────────────────────────────────────
