@@ -265,3 +265,62 @@ def test__source_redshift_from__behind_every_lens_galaxy(redshifts, source_redsh
     lens = galaxies[0] if len(galaxies) == 1 else al.Galaxies(galaxies)
 
     assert pc_util.source_redshift_from(lens=lens) == source_redshift
+
+
+_MASK = al.Mask2D.circular(shape_native=(7, 7), pixel_scales=0.5, radius=1.5)
+_INPUT_GRID = dict(
+    image_plane_grid=np.asarray(al.Grid2D.from_mask(mask=_MASK)), mask=_MASK
+)
+
+
+@pytest.mark.parametrize(
+    "profile, has_deflections",
+    [
+        (al.mp.Isothermal(einstein_radius=0.0), False),
+        (al.mp.Isothermal(centre=(0.3, -0.7), einstein_radius=1.0e-6), True),
+        (al.mp.PointMass(einstein_radius=0.0), False),
+        (al.mp.NFWSph(kappa_s=0.0), False),
+        (al.mp.NFWSph(kappa_s=1.0e-6), True),
+        (al.mp.ExternalShear(gamma_1=0.0, gamma_2=0.0), False),
+        (al.mp.ExternalShear(gamma_1=0.0, gamma_2=1.0e-6), True),
+        (al.mp.MassSheet(kappa=0.0), False),
+        (al.mp.MassSheet(kappa=-1.0e-6), True),
+        # The values can be zero in one place and not in another, so they are not looked at.
+        (al.mp.InputPotential(np.zeros(_MASK.pixels_in_mask), **_INPUT_GRID), True),
+        # Profiles which cancel each other in one place need not elsewhere.
+        (
+            al.lp_basis.Basis(
+                profile_list=[
+                    al.mp.MassSheet(kappa=0.1),
+                    al.mp.MassSheet(kappa=-0.1),
+                ]
+            ),
+            True,
+        ),
+        (
+            al.lp_basis.Basis(
+                profile_list=[al.lp.Gaussian(), al.mp.MassSheet(kappa=0.0)]
+            ),
+            False,
+        ),
+    ],
+)
+def test__has_deflections(profile, has_deflections):
+    assert pc_util._has_deflections(profile) is has_deflections
+
+
+def test__galaxies_in_one_plane_from__does_not_change_the_input():
+    lens = al.Galaxies(
+        [
+            al.Galaxy(redshift=0.3, bulge=al.lp.Sersic()),
+            al.Galaxy(redshift=0.5, mass=al.mp.Isothermal()),
+        ]
+    )
+
+    galaxies = pc_util.galaxies_in_one_plane_from(lens=lens)
+
+    assert [galaxy.redshift for galaxy in galaxies] == [0.3, 0.3]
+    assert galaxies[1].mass is lens[1].mass
+    assert [galaxy.redshift for galaxy in lens] == [0.3, 0.5]
+
+    assert pc_util.galaxies_in_one_plane_from(lens=lens[0])[0] is lens[0]

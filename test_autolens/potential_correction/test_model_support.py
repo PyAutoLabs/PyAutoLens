@@ -25,6 +25,12 @@ FITS = [
     pytest.param("interferometer_iterative", marks=requires_jax),
 ]
 
+# With both routes of the one-shot fit of visibilities.
+FITS_ALL_ROUTES = [
+    *FITS,
+    pytest.param("interferometer_sparse", marks=requires_jax),
+]
+
 
 class Datasets:
     def __init__(self, imaging, interferometer):
@@ -86,11 +92,11 @@ def fit_from(kind, datasets, lens=None, mesh=None, regularization=None, **kwargs
         return al.pc.IterFitDpsiSrcImaging(
             masked_imaging=datasets.imaging, **{"n_iter": 1, **kwargs}
         )
-    if kind == "interferometer":
+    if kind in ("interferometer", "interferometer_sparse"):
         return al.pc.FitDpsiSrcInterferometer(
-            dataset=datasets.interferometer,
+            dataset=dataset_from(kind, datasets),
             source_start=source_start,
-            use_sparse_operator=False,
+            use_sparse_operator=kind == "interferometer_sparse",
             **kwargs,
         )
     return al.pc.IterFitDpsiSrcInterferometer(
@@ -365,7 +371,7 @@ def test__source_is_behind_the_lens__same_fit_whatever_the_redshift_of_the_lens(
     assert log_evidence == pytest.approx(log_evidence_nearby, rel=1.0e-10)
 
 
-@pytest.mark.parametrize("kind", ["imaging", "imaging_iterative"])
+@pytest.mark.parametrize("kind", FITS_ALL_ROUTES)
 @pytest.mark.parametrize("is_first", [False, True])
 def test__source_is_behind_the_lens__galaxy_without_profiles_further_than_the_lens(
     kind, is_first, datasets
@@ -378,19 +384,11 @@ def test__source_is_behind_the_lens__galaxy_without_profiles_further_than_the_le
     )
 
 
-@pytest.mark.parametrize(
-    "kind",
-    ["interferometer", pytest.param("interferometer_iterative", marks=requires_jax)],
-)
-def test__several_lens_galaxies__interferometer_fits_need_one_redshift(kind, datasets):
-    lens = al.Galaxies([lens_from(), al.Galaxy(redshift=0.7)])
-
-    with pytest.raises(ValueError, match="same redshift"):
-        log_evidence_from(fit_from(kind, datasets, lens=lens))
-
-
 SATELLITE_LIGHT = dict(bulge=al.lp.Sersic(centre=(0.5, 0.4), intensity=0.3))
 SATELLITE_MASS = dict(mass=al.mp.IsothermalSph(centre=(0.5, 0.4), einstein_radius=0.2))
+SATELLITE_ZERO_MASS = dict(
+    mass=al.mp.IsothermalSph(centre=(0.5, 0.4), einstein_radius=0.0)
+)
 
 
 def satellite_basis_from(profile=None):
@@ -415,34 +413,38 @@ SATELLITE_LIGHT_AND_MASS = al.lmp.Sersic(
 )
 
 
-@pytest.mark.parametrize("kind", ["imaging", "imaging_iterative"])
+@pytest.mark.parametrize("kind", FITS_ALL_ROUTES)
+@pytest.mark.parametrize("is_first", [False, True])
 @pytest.mark.parametrize(
     "redshift, profiles",
     [
         (0.3, SATELLITE_LIGHT),
         (0.3, satellite_basis_from()),
         (0.3, satellite_basis_from(al.lp.SersicSph(centre=(0.5, 0.4)))),
+        (0.3, {}),
         (0.7, {}),
+        # A mass profile of zero strength is no mass, with or without light in its galaxy.
+        (0.3, SATELLITE_ZERO_MASS),
+        (0.7, SATELLITE_ZERO_MASS),
+        (0.3, {**SATELLITE_LIGHT, **SATELLITE_ZERO_MASS}),
+        (0.3, satellite_basis_from(SATELLITE_ZERO_MASS["mass"])),
         # The redshift of the lens apart from rounding, where 0.1 + 0.7 - 0.3 is not 0.5.
         (0.1 + 0.7 - 0.3, SATELLITE_MASS),
     ],
 )
-def test__several_lens_galaxies__imaging_fits_of_redshifts_which_do_not_matter(
-    kind, redshift, profiles, datasets
+def test__several_lens_galaxies__redshifts_which_do_not_matter(
+    kind, redshift, profiles, is_first, datasets
 ):
     """
     The lens has the redshift 0.5. Light in front of all mass is not lensed, like light in the plane of the lens.
     """
+
+    def lens_at(satellite_redshift):
+        galaxies = [lens_from(), al.Galaxy(redshift=satellite_redshift, **profiles)]
+        return al.Galaxies(galaxies[::-1] if is_first else galaxies)
+
     log_evidence, log_evidence_one_redshift = [
-        log_evidence_from(
-            fit_from(
-                kind,
-                datasets,
-                lens=al.Galaxies(
-                    [lens_from(), al.Galaxy(redshift=satellite_redshift, **profiles)]
-                ),
-            )
-        )
+        log_evidence_from(fit_from(kind, datasets, lens=lens_at(satellite_redshift)))
         for satellite_redshift in (redshift, 0.5)
     ]
 
@@ -472,7 +474,7 @@ def test__several_lens_galaxies__imaging_fit_with_a_regularized_basis_in_front(
     assert log_evidence_list[0] == pytest.approx(log_evidence_list[1], rel=1.0e-10)
 
 
-@pytest.mark.parametrize("kind", ["imaging", "imaging_iterative"])
+@pytest.mark.parametrize("kind", FITS_ALL_ROUTES)
 @pytest.mark.parametrize(
     "redshift, profiles",
     [
@@ -483,9 +485,11 @@ def test__several_lens_galaxies__imaging_fit_with_a_regularized_basis_in_front(
         (0.3, satellite_basis_from(SATELLITE_LIGHT_AND_MASS)),
         (0.3, dict(bulge=SATELLITE_LIGHT_AND_MASS)),
         (0.7, satellite_basis_from()),
+        (0.7, {**SATELLITE_LIGHT, **SATELLITE_ZERO_MASS}),
+        (0.3, dict(**SATELLITE_ZERO_MASS, shear=al.mp.ExternalShear(gamma_1=0.01))),
     ],
 )
-def test__several_lens_galaxies__imaging_fits_refuse_more_than_one_lens_plane(
+def test__several_lens_galaxies__refuse_more_than_one_lens_plane(
     kind, redshift, profiles, datasets
 ):
     lens = al.Galaxies([lens_from(), al.Galaxy(redshift=redshift, **profiles)])
