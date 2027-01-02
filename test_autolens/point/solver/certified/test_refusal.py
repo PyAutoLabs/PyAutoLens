@@ -1,8 +1,8 @@
 """
-Refusals of the certified point solver: static (an unsupported class, mass in two planes, mass fields, a galaxy subclass)
-at call time, and the
-traced parameter-domain rule (q < 0.2 for the elliptical dPIE and the elliptical NFW, ra = rs, negative amplitudes),
-concrete and under ``jax.jit``; fp64 is required.
+Refusals of the certified point solver: static (an unsupported profile, mass in two planes, a subclass of a galaxy or
+mass field) at call time, and the traced parameter-domain rule (q < 0.2 for the elliptical dPIE and the elliptical
+NFW, ra = rs, negative amplitudes), concrete and under ``jax.jit``; fp64 is required. Shear in a mass field, which was
+once refused, is solved.
 """
 
 import numpy as np
@@ -12,7 +12,6 @@ jax = pytest.importorskip("jax")
 jax.config.update("jax_enable_x64", True)
 import jax.numpy as jnp
 
-import autogalaxy as ag
 import autolens as al
 from autolens import exc
 
@@ -40,9 +39,27 @@ class _GalaxySubclass(al.Galaxy):
     """A galaxy subclass: it could deflect differently from the sum of its mass profiles, so it is refused."""
 
 
+class _MassFieldSubclass(al.MassField):
+    """A mass field subclass, refused for the same reason (a ``LineOfSightField`` is one)."""
+
+
 def _isothermal():
     return al.mp.Isothermal(
         centre=(0.0, 0.0), ell_comps=(0.05, 0.02), einstein_radius=1.2
+    )
+
+
+def _shear():
+    return al.mp.ExternalShear(gamma_1=0.05, gamma_2=-0.03)
+
+
+def _tracer_with(*fields, **lens_profiles):
+    return al.Tracer(
+        galaxies=[
+            al.Galaxy(redshift=0.5, mass=_isothermal(), **lens_profiles),
+            al.Galaxy(redshift=1.0),
+        ],
+        fields=list(fields),
     )
 
 
@@ -71,21 +88,16 @@ def _isothermal():
             "mass in 2 planes",
         ),
         (
-            al.Tracer(
-                galaxies=[
-                    al.Galaxy(redshift=0.5, mass=_isothermal()),
-                    al.Galaxy(redshift=1.0),
-                ],
-                fields=[
-                    ag.MassField(
-                        redshift=0.5,
-                        mass=al.mp.IsothermalSph(
-                            centre=(0.0, 0.0), einstein_radius=0.6
-                        ),
-                    )
-                ],
-            ),
-            "mass field",
+            _tracer_with(al.MassField(redshift=0.3, shear=_shear())),
+            "mass in 2 planes",
+        ),
+        (
+            _tracer_with(_MassFieldSubclass(redshift=0.5, shear=_shear())),
+            "unsupported mass field class",
+        ),
+        (
+            _tracer_with(al.MassField(redshift=0.5, sheet=al.mp.MassSheet(kappa=0.1))),
+            "unsupported mass profile class",
         ),
         (
             al.Tracer(
@@ -97,7 +109,14 @@ def _isothermal():
             "unsupported galaxy class",
         ),
     ],
-    ids=["power_law", "two_planes", "mass_field", "galaxy_subclass"],
+    ids=[
+        "power_law",
+        "two_planes",
+        "field_at_another_redshift",
+        "field_subclass",
+        "field_profile",
+        "galaxy_subclass",
+    ],
 )
 def test__static_refusal(solver, tracer, reason):
     reasons = solver.refusal_reasons_from(tracer)
@@ -211,25 +230,74 @@ def test__x64_off_raises(solver):
     assert jax.config.jax_enable_x64
 
 
-def test__mass_field_was_left_out_before_the_refusal(solver):
-    """The field deflects: with it the true images differ by far more than the solver's tolerance from those of the
-    galaxies alone, so solving without the refusal would have returned wrong images unflagged.
+def test__mass_field_is_solved_as_the_same_mass_on_the_lens_galaxy(solver):
+    """Including with a second field at the target plane, which does not deflect the light that reaches it."""
+    tracer = _tracer_with(
+        al.MassField(redshift=0.5, shear=_shear()),
+        al.MassField(redshift=1.0, shear=_shear()),
+    )
+
+    positions = solver.solve(tracer=tracer, source_plane_coordinate=SOURCE)
+    on_galaxy = solver.solve(
+        tracer=_tracer_with(shear=_shear()), source_plane_coordinate=SOURCE
+    )
+
+    assert len(positions) == 4
+    np.testing.assert_allclose(
+        np.asarray(positions), np.asarray(on_galaxy), rtol=0, atol=1e-12
+    )
+    # every image satisfies the tracer's own lens equation, which images found without the shear would not
+    traced = np.asarray(tracer.traced_grid_2d_list_from(grid=positions)[-1])
+    np.testing.assert_allclose(traced, [SOURCE] * 4, rtol=0, atol=1e-8)
+
+
+def test__traced_shear_in_a_field_and_traced_h0(solver):
     """
-    lens = al.Galaxy(redshift=0.5, mass=_isothermal())
-    field = ag.MassField(
-        redshift=0.5, mass=al.mp.IsothermalSph(centre=(0.0, 0.0), einstein_radius=0.6)
-    )
-    with_field = al.Tracer(galaxies=[lens, al.Galaxy(redshift=1.0)], fields=[field])
-    without = al.Tracer(galaxies=[lens, al.Galaxy(redshift=1.0)])
-    grid = al.Grid2DIrregular([[1.2, 0.3]])
+    A model with free shear in a ``MassField`` and a free ``H0``: the jitted fit has the value of the concrete one, and
+    its gradient with respect to the shear is its finite difference.
+    """
+    import autofit as af
 
-    shift = np.asarray(with_field.traced_grid_2d_list_from(grid=grid)[-1]) - np.asarray(
-        without.traced_grid_2d_list_from(grid=grid)[-1]
+    model = af.Collection(
+        galaxies=af.Collection(
+            lens=af.Model(al.Galaxy, redshift=0.5, mass=_isothermal()),
+            source=af.Model(al.Galaxy, redshift=1.0, point_0=al.ps.PointSolved),
+        ),
+        fields=af.Model(
+            al.MassField, redshift=0.5, shear=af.Model(al.mp.ExternalShear)
+        ),
+        cosmology=af.Model(al.cosmo.FlatLambdaCDM, H0=af.UniformPrior(0.0, 150.0)),
+    )
+    assert model.prior_count == 3
+    values = {"gamma_1": 0.05, "gamma_2": -0.03, "H0": 70.0}
+    vector = np.array([values[path[-1]] for path in model.paths])
+    shear = [model.paths.index(path) for path in model.paths if path[-1] != "H0"]
+
+    images = solver.solve(
+        tracer=_tracer_with(shear=_shear()), source_plane_coordinate=SOURCE
+    )
+    dataset = al.PointDataset(
+        name="point_0",
+        positions=al.Grid2DIrregular(np.asarray(images) + 0.01),
+        positions_noise_map=al.ArrayIrregular([0.05] * len(images)),
     )
 
-    assert np.hypot(*shift[0]) > 0.1
-    assert solver.refusal_reasons_from(with_field)
-    assert solver.refusal_reasons_from(without) == ()
+    def log_likelihood(vector, xp=np):
+        return al.AnalysisPoint(
+            dataset=dataset, solver=solver, use_jax=xp is jnp
+        ).log_likelihood_function(model.instance_from_vector(vector, xp=xp))
+
+    value, gradient = jax.jit(
+        jax.value_and_grad(lambda vector: log_likelihood(vector, xp=jnp))
+    )(jnp.asarray(vector))
+
+    assert float(value) == pytest.approx(float(log_likelihood(vector)), rel=1e-8)
+    for index in shear:
+        step = np.zeros(3)
+        step[index] = 1e-5
+        difference = log_likelihood(vector + step) - log_likelihood(vector - step)
+        assert abs(difference) > 1e-6
+        assert float(gradient[index]) == pytest.approx(difference / 2e-5, rel=1e-4)
 
 
 def _values(**change):

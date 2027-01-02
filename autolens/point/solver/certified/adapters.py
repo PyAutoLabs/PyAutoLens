@@ -3,11 +3,12 @@ Tracer -> mass profiles -> stacked parameters for the certified point solver.
 
 Two halves:
 
-- **Static (Python side)**: which plane is solved for, which galaxies lens it, which profile classes they carry and
-  what the static structure of the stacked parameters is (per-family counts, the number of elliptical dPIEs and,
-  for each, whether it is zero-core). A model the solver can never solve (an unsupported profile class, mass in more
-  than one plane in front of the target, no mass at all) gets a non-empty tuple of refusal reasons. Nothing here
-  reads a parameter value except an elliptical dPIE's ``ra`` when it is a concrete value (not a JAX tracer).
+- **Static (Python side)**: which plane is solved for, which galaxies and mass fields lens it, which profile classes
+  they carry and what the static structure of the stacked parameters is (per-family counts, the number of elliptical
+  dPIEs and, for each, whether it is zero-core). A model the solver can never solve (an unsupported profile class,
+  mass in more than one plane in front of the target, no mass at all) gets a non-empty tuple of refusal reasons.
+  Nothing here reads a parameter value except an elliptical dPIE's ``ra`` when it is a concrete value (not a JAX
+  tracer).
 - **Traced**: the stacked parameters themselves and the parameter-domain predicate ``domain_ok``. They accept JAX
   tracers (they run under ``jit`` and ``vmap``), so no parameter is ever converted to a Python float; ``jax`` is
   imported inside these functions only.
@@ -150,10 +151,10 @@ def plane_index_from(tracer, plane_redshift=None) -> int:
 
 def analyse(tracer, plane_redshift=None) -> Analysis:
     """
-    The static analysis of a tracer: target plane, lens plane, the mass profiles in front of the target (galaxy
-    order, then each galaxy's ``cls_list_from(cls=MassProfile)`` order), their structure and the static refusal
-    reasons (empty when the model is supported). A tracer with mass fields, or a galaxy in front of the target whose
-    class is not exactly ``Galaxy``, is refused: their deflections are not adapted.
+    The static analysis of a tracer: target plane, lens plane, the mass profiles in front of the target (the galaxies'
+    then the fields', each in its ``cls_list_from(cls=MassProfile)`` order), their structure and the static refusal
+    reasons (empty when the model is supported). A galaxy or field in front of the target whose class is not exactly
+    ``Galaxy`` or ``MassField`` is refused: its deflections are not adapted.
     """
     import autogalaxy as ag
 
@@ -162,26 +163,21 @@ def analyse(tracer, plane_redshift=None) -> Analysis:
     fam_of = family_of_class()
     profiles, zs, reasons = [], [], []
     # Every deflection the tracer applies comes from its plane members (tracer_util.traced_grid_2d_list_from):
-    # its galaxies and its fields, each summing the MassProfile attributes of its __dict__. Galaxies are adapted
-    # below; fields are not adapted yet and a galaxy subclass may deflect differently, so both are refused.
-    fields = list(getattr(tracer, "fields", None) or [])
-    if fields:
-        reasons.append(
-            f"the tracer has {len(fields)} mass field(s) (Tracer(fields=...)); the solver does not adapt "
-            f"MassField objects"
-        )
-    for galaxy in tracer.galaxies:
-        if float(galaxy.redshift) >= z_target:
+    # its galaxies and its fields, each summing the MassProfile attributes of its __dict__. A subclass may deflect
+    # differently (a LineOfSightField also moves where light crosses the lens plane), so it is refused.
+    for member in tracer.members:
+        if float(member.redshift) >= z_target:
             continue
-        if type(galaxy) is not ag.Galaxy:
+        if type(member) not in (ag.Galaxy, ag.MassField):
+            kind = "mass field" if isinstance(member, ag.MassField) else "galaxy"
             reasons.append(
-                f"unsupported galaxy class {type(galaxy).__module__}.{type(galaxy).__qualname__} in front of "
-                f"the target plane (exact type Galaxy required)"
+                f"unsupported {kind} class {type(member).__module__}.{type(member).__qualname__} in front of "
+                f"the target plane (exact type Galaxy or MassField required)"
             )
             continue
-        mps = galaxy.cls_list_from(cls=ag.mp.MassProfile)
+        mps = member.cls_list_from(cls=ag.mp.MassProfile)
         if mps:
-            zs.append(float(galaxy.redshift))
+            zs.append(float(member.redshift))
         profiles.extend(mps)
     planes = sorted(set(zs))
     if len(planes) > 1:
@@ -237,11 +233,18 @@ def n_edpie_of(profiles) -> int:
     return sum(1 for p in profiles if fam_of.get(type(p)) == "edpie")
 
 
-def distance_ratio(tracer, redshift_lens, redshift_target, xp=np):
+def distance_ratio(tracer, redshift_lens, redshift_target):
     """
     r with beta = theta - r sum_p alpha_p(theta) on the target plane: the cosmology's scaling factor between the
     lens plane and the target, relative to the last plane (exactly 1 for the last plane).
+
+    It uses NumPy for a fixed cosmology and ``jax.numpy`` when a cosmology parameter is traced (a free ``H0`` under
+    ``jit`` / ``vmap``).
     """
+    xp = np
+    if any(_is_tracer(value) for value in vars(tracer.cosmology).values()):
+        import jax.numpy as xp
+
     return tracer.cosmology.scaling_factor_between_redshifts_from(
         redshift_0=redshift_lens,
         redshift_1=redshift_target,
