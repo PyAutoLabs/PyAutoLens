@@ -489,6 +489,165 @@ def test__positions_likelihood_from__mass_centre_radial_distance_min(
     )
 
 
+MASS_PROFILES = {
+    "mass": al.mp.Isothermal(centre=(0.5, 0.0), einstein_radius=1.0),
+    "shear": al.mp.ExternalShear(gamma_1=0.05),
+    "sheet": al.mp.MassSheet(centre=(0.1, 0.0), kappa=0.05),
+    "external": al.mp.ExternalPotential(gamma_1=0.05),
+    "light": al.lp_basis.Basis(
+        profile_list=[al.lp.Gaussian(centre=(0.0, 0.0), intensity=1.0)]
+    ),
+    "satellite": al.mp.IsothermalSph(centre=(1.5, 0.0), einstein_radius=0.1),
+}
+
+
+@pytest.mark.parametrize(
+    "names_of_galaxies, positions_kept",
+    [
+        # The position at (0.52, 0.0) is the central image of the mass.
+        ([["mass"]], [1.5, -0.5]),
+        ([["mass", "shear"]], [1.5, -0.5]),
+        ([["shear", "mass"]], [1.5, -0.5]),
+        ([["shear", "sheet", "external", "light", "mass"]], [1.5, -0.5]),
+        ([["shear"], ["mass"]], [1.5, -0.5]),
+        # In a group, the first mass profile with a centre counts.
+        ([["mass", "shear"], ["satellite"]], [1.5, -0.5]),
+        ([["shear", "satellite"], ["mass"]], [0.52, -0.5]),
+        # Without any, the coordinate origin of the first counts.
+        ([["shear"]], [0.52, 1.5, -0.5]),
+    ],
+)
+def test__positions_likelihood_from__mass_centre_is_not_that_of_a_shear_or_sheet(
+    names_of_galaxies, positions_kept, analysis_imaging_7x7
+):
+    tracer = al.Tracer(
+        galaxies=[
+            *(
+                al.Galaxy(redshift=0.5, **{name: MASS_PROFILES[name] for name in names})
+                for names in names_of_galaxies
+            ),
+            al.Galaxy(redshift=1.0, bulge=al.lp.SersicSph(centre=(0.0, 0.01))),
+        ]
+    )
+
+    result = res.Result(
+        samples_summary=al.m.MockSamplesSummary(max_log_likelihood_instance=tracer),
+        analysis=analysis_imaging_7x7,
+    )
+
+    positions_likelihood = result.positions_likelihood_from(
+        factor=1.0,
+        minimum_threshold=0.2,
+        positions=al.Grid2DIrregular([(0.52, 0.0), (1.5, 0.0), (-0.5, 0.0)]),
+        mass_centre_radial_distance_min=0.1,
+    )
+
+    assert positions_likelihood.positions.array[:, 0] == pytest.approx(positions_kept)
+
+
+def galaxy_from(redshift, *names):
+    return al.Galaxy(
+        redshift=redshift, **{name: MASS_PROFILES[name] for name in names}
+    )
+
+
+@pytest.mark.parametrize("field_cls", ["LineOfSightField", "LineOfSightMinimalField"])
+def test__mass_centre_from__line_of_sight_field(field_cls):
+    """
+    The line-of-sight fields have shears, but refuse `cls_list_from` because their effect is not the sum of these.
+    """
+    shear = MASS_PROFILES["shear"]
+    shears = (
+        dict(shear_od=shear, shear_os=shear, shear_ds=shear)
+        if field_cls == "LineOfSightField"
+        else dict(shear_los=shear, shear_od=shear, omega_los=0.01)
+    )
+    field = getattr(al, field_cls)(redshift=0.5, **shears)
+
+    for names, centre in [
+        (["mass"], (0.5, 0.0)),
+        (["shear", "mass"], (0.5, 0.0)),
+        (["light"], (0.0, 0.0)),
+    ]:
+        tracer = al.Tracer(
+            galaxies=[galaxy_from(0.5, *names), al.Galaxy(redshift=1.0)],
+            fields=[field],
+        )
+        assert tuple(res.mass_centre_from(tracer=tracer)) == centre
+
+
+@pytest.mark.parametrize(
+    "galaxies, plane_redshift, centre",
+    [
+        # "mass" is at (0.5, 0.0), "satellite" at (1.5, 0.0), and the coordinate origin of "sheet" is (0.1, 0.0).
+        ([(0.5, "mass", "shear"), (1.0,)], None, (0.5, 0.0)),
+        ([(0.5, "shear", "mass"), (1.0,)], None, (0.5, 0.0)),
+        # Another plane in front of the lens, or behind it.
+        ([(0.3, "sheet"), (0.5, "mass"), (1.0,)], None, (0.5, 0.0)),
+        ([(0.3, "shear"), (0.5, "mass"), (1.0,)], None, (0.5, 0.0)),
+        ([(0.7, "sheet"), (0.5, "mass"), (1.0,)], None, (0.5, 0.0)),
+        ([(0.5, "mass"), (0.3, "sheet", "satellite"), (1.0,)], None, (0.5, 0.0)),
+        ([(0.3, "sheet", "satellite"), (0.5, "mass"), (1.0,)], None, (1.5, 0.0)),
+        # The mass of the source is not that of the lens, also if the lens has no centre of mass.
+        ([(0.5, "shear"), (0.8, "mass")], None, (0.0, 0.0)),
+        ([(0.5, "sheet", "shear"), (0.8, "mass")], None, (0.1, 0.0)),
+        ([(0.5, "light", "sheet"), (0.8, "mass")], None, (0.0, 0.0)),
+        ([(0.8, "mass"), (0.5, "shear")], None, (0.0, 0.0)),
+        ([(0.5, "shear", "satellite"), (0.8, "mass")], None, (1.5, 0.0)),
+        ([(0.8, "mass"), (0.5, "shear", "satellite")], None, (1.5, 0.0)),
+        # Two sources. The mass of the first is in front of the second, and counts for its images like any other.
+        ([(0.5, "shear", "satellite"), (0.8, "mass"), (2.0,)], None, (1.5, 0.0)),
+        ([(0.5, "shear", "satellite"), (0.8, "mass"), (2.0,)], 2.0, (1.5, 0.0)),
+        ([(0.5, "shear", "satellite"), (0.8, "mass"), (2.0,)], 0.8, (1.5, 0.0)),
+        ([(0.8, "mass"), (0.5, "shear", "satellite"), (2.0,)], None, (0.5, 0.0)),
+        ([(0.8, "mass"), (0.5, "shear", "satellite"), (2.0,)], 2.0, (0.5, 0.0)),
+        ([(0.8, "mass"), (0.5, "shear", "satellite"), (2.0,)], 0.8, (1.5, 0.0)),
+        ([(0.5, "shear"), (0.8, "mass"), (2.0,)], None, (0.5, 0.0)),
+        ([(0.5, "shear"), (0.8, "mass"), (2.0,)], 2.0, (0.5, 0.0)),
+        ([(0.5, "shear"), (0.8, "mass"), (2.0,)], 0.8, (0.0, 0.0)),
+        # Without mass in front of the source there is only that of the source.
+        ([(0.5,), (0.8, "mass")], None, (0.5, 0.0)),
+    ],
+)
+def test__mass_centre_from__is_the_first_in_front_of_the_source(
+    galaxies, plane_redshift, centre
+):
+    tracer = al.Tracer(galaxies=[galaxy_from(*galaxy) for galaxy in galaxies])
+
+    assert (
+        res.mass_centre_from(tracer=tracer, plane_redshift=plane_redshift) == centre
+    )
+
+
+def test__positions_likelihood_from__mass_centre_uses_the_plane_redshift(
+    analysis_imaging_7x7,
+):
+    """
+    The first of two sources is listed first. Its mass is in front of the second, but not of itself.
+    """
+    tracer = al.Tracer(
+        galaxies=[
+            galaxy_from(0.8, "satellite"),
+            galaxy_from(0.5, "shear", "mass"),
+            al.Galaxy(redshift=2.0),
+        ]
+    )
+    result = res.Result(
+        samples_summary=al.m.MockSamplesSummary(max_log_likelihood_instance=tracer),
+        analysis=analysis_imaging_7x7,
+    )
+
+    positions_likelihood = result.positions_likelihood_from(
+        factor=1.0,
+        minimum_threshold=0.2,
+        positions=al.Grid2DIrregular([(0.52, 0.0), (1.5, 0.0), (-0.5, 0.0)]),
+        mass_centre_radial_distance_min=0.1,
+        plane_redshift=0.8,
+    )
+
+    assert positions_likelihood.positions.array[:, 0] == pytest.approx([1.5, -0.5])
+
+
 def test__results_include_mask__available_as_property(
     analysis_imaging_7x7, masked_imaging_7x7, samples_summary_with_result
 ):

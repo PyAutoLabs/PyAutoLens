@@ -11,6 +11,8 @@ materials are provided at
 https://github.com/caoxiaoyue/potential_correction_paper.
 """
 
+import copy
+
 import numpy as np
 from scipy.sparse import csr_matrix, csc_matrix, diags, vstack
 from scipy.sparse.linalg import splu
@@ -24,6 +26,9 @@ from autogalaxy.interferometer.fit_interferometer import _has_light_profile_non_
 from autogalaxy.profiles.basis import Basis
 from autogalaxy.profiles.light.abstract import LightProfile
 from autogalaxy.profiles.mass.abstract.abstract import MassProfile
+from autogalaxy.profiles.mass.input.gaussian_random_field import GaussianRandomField
+from autogalaxy.profiles.mass.input.input_deflections import InputDeflections
+from autogalaxy.profiles.mass.input.input_potential import InputPotential
 
 from autolens.lens.tracer import Tracer
 from autolens.potential_correction import dense_util
@@ -274,22 +279,54 @@ def _includes_profile(profiles, cls) -> bool:
     )
 
 
+def _has_deflections(profile) -> bool:
+    """
+    Whether a mass profile deflects light, which one of zero strength (e.g. an `einstein_radius` of zero) does not.
+
+    The profiles have no common parameter for their strength, so this is whether their deflections are exactly zero at
+    a few points around their centre, which are on no axis of symmetry. Those of a profile given by values on a grid can
+    be zero there and not elsewhere, so such a profile always counts as one which deflects, and so does one whose
+    deflections are not finite.
+    """
+    if isinstance(profile, Basis):
+        return any(_has_deflections(profile) for profile in profile.mass_profile_list)
+
+    if isinstance(profile, (InputPotential, InputDeflections, GaussianRandomField)):
+        return True
+
+    offsets = np.array([(0.01, 0.02), (0.3, -0.7), (1.1, 0.4), (-3.0, 5.0)])
+    grid = aa.Grid2DIrregular(values=np.asarray(profile.centre) + offsets)
+
+    return bool(np.any(profile.deflections_yx_2d_from(grid=grid).array != 0.0))
+
+
 def check_one_lens_plane(galaxies):
     """
     Raises a `ValueError` if any galaxy of the lens is behind the mass of another, by more than the rounding of a
     redshift.
 
-    The potential correction fits of an image ray-trace all galaxies of the lens in one plane, which would leave out
-    the deflection of that galaxy. The redshift of a galaxy with only light in front of all mass, or with no light and
-    no mass, does not change the fit. A pixelization is light too.
+    The potential correction fits ray-trace all galaxies of the lens in one plane, which would leave out the deflection
+    of that galaxy. The redshift of a galaxy with only light in front of all mass, or with no light and no mass, does
+    not change the fit. A pixelization is light too, and a mass profile of zero strength is no mass.
     """
-    mass_redshifts, light_redshifts = [
-        [
-            galaxy.redshift
-            for galaxy in galaxies
-            if _includes_profile(galaxy.cls_list_from(cls=cls), cls)
-        ]
-        for cls in (MassProfile, (LightProfile, aa.Pixelization))
+    redshifts = [galaxy.redshift for galaxy in galaxies]
+
+    if max(redshifts) - min(redshifts) <= 1.0e-8:
+        return
+
+    mass_redshifts = [
+        galaxy.redshift
+        for galaxy in galaxies
+        if any(
+            _has_deflections(profile)
+            for profile in galaxy.cls_list_from(cls=MassProfile)
+        )
+    ]
+    light_cls = (LightProfile, aa.Pixelization)
+    light_redshifts = [
+        galaxy.redshift
+        for galaxy in galaxies
+        if _includes_profile(galaxy.cls_list_from(cls=light_cls), light_cls)
     ]
 
     if (
@@ -300,6 +337,34 @@ def check_one_lens_plane(galaxies):
             "The galaxies of `lens_start` which have mass must have the same redshift, and none which has light "
             "(or a pixelization) can be behind them, because a potential correction fit uses one lens plane."
         )
+
+
+def galaxies_in_one_plane_from(lens):
+    """
+    The galaxies of the lens, all at the redshift of the first, so that a tracer puts them in one plane.
+
+    They are the input galaxies if these have one redshift, and otherwise copies of them. The redshift is the
+    `redshift` of a `Galaxies`, at which the imaging fits put all of it. Raises a `ValueError` if this would change the
+    fit (see `check_one_lens_plane`).
+
+    Parameters
+    ----------
+    lens
+        The lens of the starting model: one `Galaxy`, or the `Galaxies` in the plane of the lens.
+    """
+    galaxies = lens_galaxies_from(lens)
+
+    check_one_lens_plane(galaxies=galaxies)
+
+    if len({galaxy.redshift for galaxy in galaxies}) == 1:
+        return galaxies
+
+    galaxies_in_one_plane = [copy.copy(galaxy) for galaxy in galaxies]
+
+    for galaxy in galaxies_in_one_plane:
+        galaxy.redshift = galaxies[0].redshift
+
+    return galaxies_in_one_plane
 
 
 def lens_light_fit_from(fit_cls, dataset, galaxies):
